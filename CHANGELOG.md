@@ -1,0 +1,25 @@
+# 변경 기록
+
+이 프로젝트는 [Semantic Versioning](https://semver.org/)을 따릅니다.
+
+## 0.1.0 - 개발 중
+
+- KODFC 저장소와 Python 패키지 기본 구조
+- 메타데이터 카탈로그 JSON Schema v0.1
+- Dataset Fitness Card JSON Schema v0.1
+- 로컬 프로파일 집계 보고서 JSON Schema v0.1
+- 카탈로그·카드 검증, 카탈로그 검색과 카드 초안 CLI
+- JSON·CSV 메타데이터 수집·정규화 프레임워크와 CLI
+- JSONL·CSV·TSV·TXT 로컬 프로파일러와 JSON·YAML·Markdown 출력
+- 단일 안전 스냅샷 기반 프로파일링, 열 이름 기본 비공개 처리와 교차 필드 무결성 검증
+- 카탈로그 공개 URL의 인증정보 차단과 경로 경합에 안전한 원자적 출력
+- 분석 원본·분석 디렉터리 보호 및 기존 프로파일 보고서 no-clobber 출력
+- 중복 ID, 안전한 카드 경로와 근거 참조 의미 검증
+- 카탈로그에 연결되지 않은 Fitness Card 탐지와 카드 초안 연결 안내
+- 입력 크기·문서 깊이 제한, 중복 키·YAML alias 거부
+- 카탈로그 메타데이터와 카드의 디렉터리 이탈·심볼릭 링크 방어
+- 읽기 전용 `DatasetCatalogService`와 저장소 통합 CLI
+- MCP Python SDK v2 기반 로컬 stdio 읽기 전용 실험판
+- MCP 인메모리 프로토콜 및 실제 stdio 프로세스 테스트
+- AIHub 공식 메타데이터 3건과 문서 기반 Fitness Card 초안 2건
+- 테스트, 문서, GitHub 기여 템플릿

@@ -1,0 +1,85 @@
+$schema: ../../schemas/fitness-card.schema.json
+schema_version: 0.1.0
+card_id: example-korean-text
+dataset_id: example-korean-text
+title:
+  ko: 예시 한국어 텍스트 데이터셋 활용성 평가 카드
+  en: Example Korean Text Dataset Fitness Card
+summary:
+  ko: 스키마와 CLI 테스트에 사용하는 가상 카드입니다.
+review:
+  status: draft
+  level: documentation
+  reviewed_at: "2026-07-25"
+  reviewers:
+    - kodfc-test
+  evidence:
+    - id: official-doc
+      type: source_documentation
+      description: 가상 데이터셋 공식 설명 문서
+      uri: https://example.com/datasets/korean-text/docs
+  limitations:
+    - 실제 원본 데이터는 검토하지 않았습니다.
+access:
+  status: verified
+  summary: 공개 다운로드로 안내되어 있습니다.
+  requirements: []
+  evidence_refs:
+    - official-doc
+usage_rights:
+  status: partially_verified
+  summary: 라이선스 표시는 확인했으나 실제 배포 파일은 검토하지 않았습니다.
+  requirements:
+    - 결과물에 출처를 표시해야 합니다.
+  evidence_refs:
+    - official-doc
+  redistribution: allowed
+  commercial_use: allowed
+  attribution_required: true
+documentation:
+  status: verified
+  summary: 데이터 개요와 스키마 문서가 제공됩니다.
+  requirements: []
+  evidence_refs:
+    - official-doc
+  available_items:
+    - overview
+    - schema
+    - license
+  missing_items:
+    - quality_process
+data_profile:
+  scope: metadata_only
+  sample_strategy: null
+  sample_size: null
+  observations:
+    - name: declared_sample_count
+      value: 1000
+      unit: records
+      method: 공식 문서 기재값
+      evidence_refs:
+        - official-doc
+quality_signals:
+  status: not_assessed
+  summary: 원본 데이터를 분석하지 않아 품질 신호를 평가하지 않았습니다.
+  findings: []
+pytorch:
+  status: not_assessed
+  supported_tasks:
+    - classification
+    - retrieval
+  tested_environments: []
+  artifacts: []
+  notes:
+    - 데이터 로더 검증은 후속 단계에서 수행합니다.
+use_cases:
+  recommended:
+    - 한국어 텍스트 분류 실습 후보
+  not_recommended:
+    - 원본 확인 없이 운영 벤치마크로 사용하는 경우
+caveats:
+  - 이 카드는 실제 데이터셋이 아닌 테스트 fixture입니다.
+references:
+  - title: 가상 데이터셋 공식 문서
+    url: https://example.com/datasets/korean-text/docs
+    accessed_at: "2026-07-25"

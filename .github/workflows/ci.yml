@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.12"
+          - "3.13"
+
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      - name: uv 설치
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+
+      - name: 의존성 설치
+        run: uv sync --all-groups --frozen
+
+      - name: Ruff 검사
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: mypy 검사
+        run: uv run mypy
+
+      - name: pytest 실행
+        run: uv run pytest --cov=kodfc --cov-report=term-missing --cov-fail-under=80
+
+      - name: 실제 카탈로그와 카드 무결성 검사
+        run: uv run kodfc repository status --repository-root .
+
+      - name: 배포 아티팩트 빌드
+        run: uv build --no-build-isolation --offline

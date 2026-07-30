@@ -1,0 +1,69 @@
+name: 데이터셋 등록 제안
+description: KODFC 카탈로그 또는 Fitness Card에 추가할 데이터셋을 제안합니다.
+title: "[Dataset] "
+labels:
+  - dataset
+  - triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        데이터 원본을 첨부하지 말고 제공기관의 공식 페이지와 확인 가능한 정보만 작성해 주세요.
+  - type: input
+    id: dataset_name
+    attributes:
+      label: 데이터셋 이름
+      placeholder: 공식 데이터셋 이름
+    validations:
+      required: true
+  - type: input
+    id: dataset_url
+    attributes:
+      label: 공식 데이터셋 주소
+      placeholder: https://...
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: 제공처
+      options:
+        - AIHub
+        - 공공데이터포털
+        - 서울 열린데이터광장
+        - 기타 공공기관
+        - 커뮤니티 공개 데이터셋
+    validations:
+      required: true
+  - type: input
+    id: modality
+    attributes:
+      label: 데이터 유형
+      description: text, image, audio, video, multimodal, tabular 중 해당 값을 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: intended_use
+    attributes:
+      label: 예상 활용 분야
+      description: 이 데이터셋이 어떤 AI/PyTorch 작업에 유용한지 설명해 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: access_and_license
+    attributes:
+      label: 접근 및 이용 조건
+      description: 신청·승인 여부, 라이선스, 재배포 조건 등 확인한 내용을 출처와 함께 적어 주세요.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 확인 사항
+      options:
+        - label: 원본 데이터나 승인받은 샘플을 이 이슈에 첨부하지 않았습니다.
+          required: true
+        - label: 공식 출처 또는 신뢰할 수 있는 1차 출처를 포함했습니다.
+          required: true
+        - label: 확인하지 않은 라이선스 조건을 추정하지 않았습니다.
+          required: true

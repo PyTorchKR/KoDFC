@@ -1,0 +1,43 @@
+schema_version: 0.1.0
+
+modalities:
+  - text
+  - image
+  - audio
+  - video
+  - multimodal
+  - tabular
+  - other
+
+tasks:
+  - classification
+  - regression
+  - retrieval
+  - question_answering
+  - generation
+  - object_detection
+  - segmentation
+  - ocr
+  - speech_recognition
+  - text_to_speech
+  - captioning
+  - visual_question_answering
+  - recommendation
+  - time_series
+  - other
+
+domains:
+  - general
+  - korean_language
+  - culture
+  - education
+  - finance
+  - healthcare
+  - law
+  - manufacturing
+  - mobility
+  - public_administration
+  - safety_environment
+  - science_technology
+  - agriculture_fisheries
+  - other

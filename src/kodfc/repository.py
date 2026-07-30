@@ -1,0 +1,841 @@
+"""카탈로그와 Fitness Card를 안전하게 조회하는 읽기 전용 서비스 계층."""
+
+from __future__ import annotations
+
+import copy
+import os
+import re
+import stat
+import weakref
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, Final, cast
+
+import yaml
+
+from kodfc.catalog import CatalogEntry, search_catalog
+from kodfc.collectors.models import NormalizationError
+from kodfc.collectors.urls import validate_public_url
+from kodfc.errors import KODFCError
+from kodfc.schema_store import available_schemas, load_schema
+from kodfc.validation import (
+    MAX_CARD_BYTES,
+    MAX_CATALOG_BYTES,
+    ValidationIssue,
+    load_yaml_document,
+    parse_and_validate_card_content,
+    parse_and_validate_catalog_content,
+)
+
+DATASET_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9._-]{2,127}$")
+CARD_SUFFIXES: Final[frozenset[str]] = frozenset({".yaml", ".yml", ".json"})
+DEFAULT_RESULT_LIMIT = 20
+MAX_QUERY_LENGTH = 200
+MAX_METADATA_BYTES = 4 * 1024 * 1024
+MAX_PUBLIC_SOURCES = 1_000
+MAX_TAXONOMY_VALUES = 1_000
+MAX_CARD_FILES = 10_000
+MAX_CARD_DIRECTORY_DEPTH = 4
+PUBLIC_METADATA_SCHEMA_VERSION = "0.1.0"
+SOURCE_DOCUMENT_FIELDS: Final[frozenset[str]] = frozenset({"schema_version", "sources"})
+SOURCE_ITEM_FIELDS: Final[frozenset[str]] = frozenset({"id", "name", "homepage", "kind"})
+TAXONOMY_DOCUMENT_FIELDS: Final[frozenset[str]] = frozenset(
+    {"schema_version", "modalities", "tasks", "domains"}
+)
+TAXONOMY_VALUE_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+@dataclass(frozen=True, slots=True)
+class RepositoryConfig:
+    """KODFC 데이터 저장소의 명시적 실행 설정."""
+
+    repository_root: Path
+    max_results: int = 50
+
+    def __post_init__(self) -> None:
+        root = self.repository_root.expanduser().resolve()
+        object.__setattr__(self, "repository_root", root)
+        if not 1 <= self.max_results <= 100:
+            raise ValueError("max_results는 1 이상 100 이하여야 합니다.")
+
+
+@dataclass(frozen=True, slots=True)
+class RepositoryReport:
+    """카탈로그와 연결된 카드 전체의 무결성 검사 결과."""
+
+    dataset_count: int
+    linked_card_count: int
+    valid_card_count: int
+    issues: tuple[ValidationIssue, ...]
+
+    @property
+    def is_valid(self) -> bool:
+        """저장소 연결 무결성 문제가 없으면 ``True``이다."""
+
+        return not self.issues
+
+    def as_dict(self) -> dict[str, Any]:
+        """MCP와 CLI가 공유할 수 있는 JSON 직렬화 형태를 반환한다."""
+
+        return {
+            "dataset_count": self.dataset_count,
+            "linked_card_count": self.linked_card_count,
+            "valid_card_count": self.valid_card_count,
+            "issue_count": len(self.issues),
+            "is_valid": self.is_valid,
+            "issues": [
+                {"location": issue.location, "message": issue.message} for issue in self.issues
+            ],
+        }
+
+
+class DatasetCatalogService:
+    """검증된 카탈로그 스냅샷과 연결 카드를 읽기 전용으로 제공한다."""
+
+    def __init__(self, config: RepositoryConfig) -> None:
+        self.config = config
+        self.root = config.repository_root
+        try:
+            root_descriptor = _open_repository_root(self.root)
+            catalog_descriptor = _open_child_directory(
+                root_descriptor,
+                "catalog",
+                missing_code="CATALOG_NOT_FOUND",
+            )
+            cards_descriptor = _open_child_directory(
+                root_descriptor,
+                "cards",
+                missing_code="CARDS_ROOT_NOT_FOUND",
+            )
+        except BaseException:
+            _close_descriptors(
+                tuple(
+                    descriptor
+                    for descriptor in (
+                        locals().get("cards_descriptor", -1),
+                        locals().get("catalog_descriptor", -1),
+                        locals().get("root_descriptor", -1),
+                    )
+                    if isinstance(descriptor, int) and descriptor >= 0
+                )
+            )
+            raise
+
+        self._root_descriptor = root_descriptor
+        self._catalog_descriptor = catalog_descriptor
+        self._cards_descriptor = cards_descriptor
+        try:
+            self._sources = _normalize_sources_document(
+                self._load_yaml_mapping("sources.yaml", label="제공처 목록")
+            )
+            self._taxonomy = _normalize_taxonomy_document(
+                self._load_yaml_mapping("taxonomy.yaml", label="분류체계")
+            )
+            self._entries = self._load_validated_entries()
+            self._index = {
+                cast(str, entry["dataset_id"]): entry
+                for entry in self._entries
+                if isinstance(entry.get("dataset_id"), str)
+            }
+            self._validate_references()
+        except BaseException:
+            _close_descriptors(
+                (self._cards_descriptor, self._catalog_descriptor, self._root_descriptor)
+            )
+            raise
+        self._descriptor_finalizer = weakref.finalize(
+            self,
+            _close_descriptors,
+            (self._cards_descriptor, self._catalog_descriptor, self._root_descriptor),
+        )
+
+    def _load_yaml_mapping(self, filename: str, *, label: str) -> dict[str, Any]:
+        try:
+            content = _read_relative_text(
+                self._catalog_descriptor,
+                (filename,),
+                max_bytes=MAX_METADATA_BYTES,
+                missing_code="REPOSITORY_INVALID",
+                invalid_code="REPOSITORY_INVALID",
+                label=label,
+            )
+            document = load_yaml_document(Path(filename), content=content)
+        except (OSError, RecursionError, ValueError, yaml.YAMLError) as error:
+            raise KODFCError(f"REPOSITORY_INVALID: {label}을 읽을 수 없습니다.") from error
+        if not isinstance(document, dict):
+            raise KODFCError(f"REPOSITORY_INVALID: {label}의 최상위 값은 객체여야 합니다.")
+        return cast(dict[str, Any], document)
+
+    def _load_validated_entries(self) -> list[CatalogEntry]:
+        content = _read_relative_text(
+            self._catalog_descriptor,
+            ("datasets.jsonl",),
+            max_bytes=MAX_CATALOG_BYTES,
+            missing_code="CATALOG_NOT_FOUND",
+            invalid_code="REPOSITORY_INVALID",
+            label="데이터셋 카탈로그",
+        )
+        entries, report = parse_and_validate_catalog_content(content)
+        if not report.is_valid:
+            raise KODFCError(
+                "CATALOG_INVALID: 카탈로그 검증에 실패했습니다. "
+                f"문제 {len(report.issues)}개를 로컬 CLI로 확인하세요."
+            )
+        return entries
+
+    def _validate_references(self) -> None:
+        source_ids = _object_ids(self._sources.get("sources"))
+        taxonomy_values = {
+            "domains": _string_set(self._taxonomy.get("domains")),
+            "modalities": _string_set(self._taxonomy.get("modalities")),
+            "tasks": _string_set(self._taxonomy.get("tasks")),
+        }
+        issues: list[str] = []
+        for entry in self._entries:
+            dataset_id = cast(str, entry["dataset_id"])
+            source = entry.get("source")
+            source_id = source.get("id") if isinstance(source, dict) else None
+            if source_id not in source_ids:
+                issues.append(f"{dataset_id}: 알 수 없는 source.id {source_id!r}")
+            for field, allowed in taxonomy_values.items():
+                for value in _string_list(entry.get(field)):
+                    if value not in allowed:
+                        issues.append(f"{dataset_id}: 알 수 없는 {field} 값 {value!r}")
+
+        if issues:
+            details = "; ".join(issues[:5])
+            if len(issues) > 5:
+                details += f"; 그 외 {len(issues) - 5}개"
+            raise KODFCError(f"CATALOG_INVALID: 분류체계 참조가 올바르지 않습니다. {details}")
+
+    def search_datasets(
+        self,
+        *,
+        query: str | None = None,
+        source: str | None = None,
+        modality: str | None = None,
+        task: str | None = None,
+        language: str | None = None,
+        access_type: str | None = None,
+        offset: int = 0,
+        limit: int = DEFAULT_RESULT_LIMIT,
+    ) -> dict[str, Any]:
+        """조건에 맞는 데이터셋을 안정적인 카탈로그 순서로 검색한다."""
+
+        if query is not None and len(query) > MAX_QUERY_LENGTH:
+            raise KODFCError(f"INVALID_QUERY: query는 {MAX_QUERY_LENGTH}자를 초과할 수 없습니다.")
+        if offset < 0:
+            raise KODFCError("INVALID_OFFSET: offset은 0 이상이어야 합니다.")
+        if not 1 <= limit <= self.config.max_results:
+            raise KODFCError(
+                f"INVALID_LIMIT: limit은 1 이상 {self.config.max_results} 이하여야 합니다."
+            )
+
+        matches = search_catalog(
+            self._entries,
+            query=query,
+            source=source,
+            modality=modality,
+            task=task,
+            language=language,
+        )
+        if access_type:
+            matches = [
+                entry for entry in matches if _nested_text(entry, "access", "type") == access_type
+            ]
+
+        page = matches[offset : offset + limit]
+        return {
+            "items": copy.deepcopy(page),
+            "total": len(matches),
+            "offset": offset,
+            "limit": limit,
+        }
+
+    def get_dataset(self, dataset_id: str) -> CatalogEntry:
+        """안정적인 ID로 카탈로그 항목 하나를 조회한다."""
+
+        _validate_dataset_id(dataset_id)
+        try:
+            entry = self._index[dataset_id]
+        except KeyError as error:
+            raise KODFCError(
+                f"DATASET_NOT_FOUND: 데이터셋을 찾을 수 없습니다: {dataset_id}"
+            ) from error
+        return copy.deepcopy(entry)
+
+    def get_fitness_card(self, dataset_id: str) -> dict[str, Any]:
+        """카탈로그가 연결한 Fitness Card를 안전하게 읽고 검증한다."""
+
+        entry = self.get_dataset(dataset_id)
+        card_path = entry.get("card_path")
+        if not isinstance(card_path, str):
+            raise KODFCError(f"CARD_NOT_AVAILABLE: 연결된 Fitness Card가 없습니다: {dataset_id}")
+
+        content, suffix = self._read_card_snapshot(card_path)
+        document, report = parse_and_validate_card_content(content, suffix=suffix)
+        if not report.is_valid:
+            raise KODFCError(
+                f"CARD_INVALID: Fitness Card 구조·무결성 검증에 실패했습니다: {dataset_id}. "
+                f"문제 {len(report.issues)}개를 로컬 CLI로 확인하세요."
+            )
+        if not isinstance(document, dict):
+            raise KODFCError(f"CARD_INVALID: Fitness Card는 객체여야 합니다: {dataset_id}")
+        if document.get("dataset_id") != dataset_id:
+            raise KODFCError(
+                f"CARD_INVALID: 카드의 dataset_id가 카탈로그와 일치하지 않습니다: {dataset_id}"
+            )
+        return copy.deepcopy(cast(dict[str, Any], document))
+
+    def _read_card_snapshot(self, card_path: str) -> tuple[str, str]:
+        candidate = PurePosixPath(card_path)
+        if (
+            candidate.is_absolute()
+            or candidate.parts[:1] != ("cards",)
+            or ".." in candidate.parts
+            or "\\" in card_path
+            or candidate.suffix.casefold() not in CARD_SUFFIXES
+        ):
+            raise KODFCError("CARD_PATH_INVALID: 안전하지 않은 Fitness Card 경로입니다.")
+
+        return (
+            _read_relative_text(
+                self._cards_descriptor,
+                candidate.parts[1:],
+                max_bytes=MAX_CARD_BYTES,
+                missing_code="CARD_NOT_AVAILABLE",
+                invalid_code="CARD_PATH_INVALID",
+                label="Fitness Card",
+            ),
+            candidate.suffix.casefold(),
+        )
+
+    def validate_repository(self) -> RepositoryReport:
+        """연결된 카드와 연결되지 않은 카드 파일의 무결성을 모두 검사한다."""
+
+        discovered_cards, discovery_issues = _discover_card_paths(self._cards_descriptor)
+        issues: list[ValidationIssue] = list(discovery_issues)
+        linked_card_count = 0
+        valid_card_count = 0
+        seen_card_ids: dict[str, str] = {}
+        linked_card_paths: set[str] = set()
+
+        for entry in self._entries:
+            dataset_id = cast(str, entry["dataset_id"])
+            card_path = entry.get("card_path")
+            if not isinstance(card_path, str):
+                continue
+            linked_card_count += 1
+            linked_card_paths.add(card_path)
+            try:
+                content, suffix = self._read_card_snapshot(card_path)
+                document, report = parse_and_validate_card_content(content, suffix=suffix)
+            except KODFCError as error:
+                issues.append(
+                    ValidationIssue(location=f"{dataset_id}.card_path", message=str(error))
+                )
+                continue
+
+            if not report.is_valid:
+                issues.append(
+                    ValidationIssue(
+                        location=f"{dataset_id}.card",
+                        message=(
+                            "Fitness Card 구조·무결성 검증에 실패했습니다. "
+                            f"로컬 CLI에서 문제 {len(report.issues)}개를 확인하세요."
+                        ),
+                    )
+                )
+                continue
+
+            if not isinstance(document, dict):
+                issues.append(
+                    ValidationIssue(
+                        location=f"{dataset_id}.card",
+                        message="Fitness Card의 최상위 값은 객체여야 합니다.",
+                    )
+                )
+                continue
+            card_dataset_id = document.get("dataset_id")
+            if card_dataset_id != dataset_id:
+                issues.append(
+                    ValidationIssue(
+                        location=f"{dataset_id}.card.dataset_id",
+                        message="카드의 dataset_id가 카탈로그와 일치하지 않습니다.",
+                    )
+                )
+                continue
+            card_id = document.get("card_id")
+            if isinstance(card_id, str):
+                first_dataset = seen_card_ids.get(card_id)
+                if first_dataset is not None:
+                    issues.append(
+                        ValidationIssue(
+                            location=f"{dataset_id}.card.card_id",
+                            message=f"card_id가 {first_dataset} 카드와 중복됩니다.",
+                        )
+                    )
+                    continue
+                seen_card_ids[card_id] = dataset_id
+            valid_card_count += 1
+
+        orphan_cards = sorted(discovered_cards - linked_card_paths)
+        for card_path in orphan_cards:
+            issues.append(
+                ValidationIssue(
+                    location=card_path,
+                    message=(
+                        "카탈로그의 card_path에 연결되지 않은 Fitness Card입니다. "
+                        "해당 데이터셋 항목에 카드 경로를 연결하세요."
+                    ),
+                )
+            )
+
+        return RepositoryReport(
+            dataset_count=len(self._entries),
+            linked_card_count=linked_card_count,
+            valid_card_count=valid_card_count,
+            issues=tuple(issues),
+        )
+
+    def get_catalog_status(self) -> dict[str, Any]:
+        """카탈로그와 카드 연결 상태 요약을 반환한다."""
+
+        report = self.validate_repository()
+        return {
+            **report.as_dict(),
+            "schema_version": "0.1.0",
+            "read_only": True,
+        }
+
+    def get_schema(self, name: str) -> dict[str, Any]:
+        """번들된 KODFC JSON Schema를 반환한다."""
+
+        if name not in available_schemas():
+            choices = ", ".join(available_schemas())
+            raise KODFCError(f"SCHEMA_NOT_FOUND: name은 {choices} 중 하나여야 합니다.")
+        return copy.deepcopy(load_schema(name))
+
+    def get_taxonomy(self) -> dict[str, Any]:
+        """출처, 도메인, 모달리티와 태스크 분류체계를 반환한다."""
+
+        return {
+            "sources": copy.deepcopy(self._sources),
+            "taxonomy": copy.deepcopy(self._taxonomy),
+        }
+
+
+def _normalize_sources_document(document: dict[str, Any]) -> dict[str, Any]:
+    if set(document) != SOURCE_DOCUMENT_FIELDS:
+        raise _public_metadata_error("제공처 목록")
+    if document.get("schema_version") != PUBLIC_METADATA_SCHEMA_VERSION:
+        raise _public_metadata_error("제공처 목록")
+
+    source_items = document.get("sources")
+    if not isinstance(source_items, list) or len(source_items) > MAX_PUBLIC_SOURCES:
+        raise _public_metadata_error("제공처 목록")
+
+    normalized_sources: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for item in source_items:
+        if not isinstance(item, dict) or set(item) != SOURCE_ITEM_FIELDS:
+            raise _public_metadata_error("제공처 목록")
+        source_id = _public_text(item, "id", max_length=128)
+        name = _public_text(item, "name", max_length=200)
+        homepage_value = _public_text(item, "homepage", max_length=2_048)
+        kind = _public_text(item, "kind", max_length=64)
+        if (
+            not DATASET_ID_PATTERN.fullmatch(source_id)
+            or not TAXONOMY_VALUE_PATTERN.fullmatch(kind)
+            or source_id in seen_ids
+        ):
+            raise _public_metadata_error("제공처 목록")
+        try:
+            homepage = validate_public_url(homepage_value, field="source homepage")
+        except NormalizationError as error:
+            raise _public_metadata_error("제공처 목록") from error
+        seen_ids.add(source_id)
+        normalized_sources.append(
+            {
+                "id": source_id,
+                "name": name,
+                "homepage": homepage,
+                "kind": kind,
+            }
+        )
+
+    return {
+        "schema_version": PUBLIC_METADATA_SCHEMA_VERSION,
+        "sources": normalized_sources,
+    }
+
+
+def _normalize_taxonomy_document(document: dict[str, Any]) -> dict[str, Any]:
+    if set(document) != TAXONOMY_DOCUMENT_FIELDS:
+        raise _public_metadata_error("분류체계")
+    if document.get("schema_version") != PUBLIC_METADATA_SCHEMA_VERSION:
+        raise _public_metadata_error("분류체계")
+
+    normalized: dict[str, Any] = {"schema_version": PUBLIC_METADATA_SCHEMA_VERSION}
+    for field in ("modalities", "tasks", "domains"):
+        values = document.get(field)
+        if not isinstance(values, list) or len(values) > MAX_TAXONOMY_VALUES:
+            raise _public_metadata_error("분류체계")
+        normalized_values: list[str] = []
+        seen_values: set[str] = set()
+        for value in values:
+            if (
+                not isinstance(value, str)
+                or not TAXONOMY_VALUE_PATTERN.fullmatch(value)
+                or value in seen_values
+            ):
+                raise _public_metadata_error("분류체계")
+            seen_values.add(value)
+            normalized_values.append(value)
+        normalized[field] = normalized_values
+    return normalized
+
+
+def _public_text(
+    document: dict[object, object],
+    key: str,
+    *,
+    max_length: int,
+) -> str:
+    value = document.get(key)
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > max_length
+        or not value.isprintable()
+    ):
+        raise _public_metadata_error("공개 메타데이터")
+    return value
+
+
+def _public_metadata_error(label: str) -> KODFCError:
+    return KODFCError(f"REPOSITORY_INVALID: {label} 구조가 공개 허용목록과 일치하지 않습니다.")
+
+
+def _secure_open_flags(*, directory: bool = False) -> int:
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    directory_flag = getattr(os, "O_DIRECTORY", None)
+    if (
+        not isinstance(no_follow, int)
+        or not isinstance(directory_flag, int)
+        or os.open not in os.supports_dir_fd
+    ):
+        raise KODFCError("REPOSITORY_INVALID: 안전한 저장소 파일 열기를 지원하지 않는 환경입니다.")
+    flags = os.O_RDONLY | no_follow | getattr(os, "O_CLOEXEC", 0)
+    if directory:
+        flags |= directory_flag
+    return flags
+
+
+def _open_repository_root(path: Path) -> int:
+    flags = _secure_open_flags(directory=True)
+    descriptor = -1
+    try:
+        initial = path.lstat()
+        if not stat.S_ISDIR(initial.st_mode):
+            raise KODFCError("REPOSITORY_NOT_FOUND: 지정한 저장소 루트를 찾을 수 없습니다.")
+        descriptor = os.open(path, flags)
+        opened = os.fstat(descriptor)
+        if not stat.S_ISDIR(opened.st_mode) or (opened.st_dev, opened.st_ino) != (
+            initial.st_dev,
+            initial.st_ino,
+        ):
+            raise KODFCError("REPOSITORY_INVALID: 저장소 루트가 검사 중 변경되었습니다.")
+        return descriptor
+    except KODFCError:
+        if descriptor >= 0:
+            os.close(descriptor)
+        raise
+    except FileNotFoundError as error:
+        if descriptor >= 0:
+            os.close(descriptor)
+        raise KODFCError("REPOSITORY_NOT_FOUND: 지정한 저장소 루트를 찾을 수 없습니다.") from error
+    except OSError as error:
+        if descriptor >= 0:
+            os.close(descriptor)
+        raise KODFCError("REPOSITORY_INVALID: 저장소 루트를 안전하게 열 수 없습니다.") from error
+
+
+def _open_child_directory(
+    parent_descriptor: int,
+    name: str,
+    *,
+    missing_code: str,
+) -> int:
+    descriptor = -1
+    try:
+        descriptor = os.open(
+            name,
+            _secure_open_flags(directory=True),
+            dir_fd=parent_descriptor,
+        )
+        if not stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise KODFCError(f"{missing_code}: 필수 디렉터리를 찾을 수 없습니다.")
+        return descriptor
+    except KODFCError:
+        if descriptor >= 0:
+            os.close(descriptor)
+        raise
+    except FileNotFoundError as error:
+        if descriptor >= 0:
+            os.close(descriptor)
+        raise KODFCError(f"{missing_code}: 필수 디렉터리를 찾을 수 없습니다.") from error
+    except OSError as error:
+        if descriptor >= 0:
+            os.close(descriptor)
+        raise KODFCError(
+            "REPOSITORY_INVALID: 저장소 디렉터리를 안전하게 열 수 없습니다."
+        ) from error
+
+
+def _open_relative_file(directory_descriptor: int, parts: tuple[str, ...]) -> int:
+    if not parts or any(part in {"", ".", ".."} or "/" in part or "\\" in part for part in parts):
+        raise KODFCError("REPOSITORY_INVALID: 안전하지 않은 저장소 상대경로입니다.")
+
+    current_descriptor = os.dup(directory_descriptor)
+    try:
+        for component in parts[:-1]:
+            next_descriptor = os.open(
+                component,
+                _secure_open_flags(directory=True),
+                dir_fd=current_descriptor,
+            )
+            if not stat.S_ISDIR(os.fstat(next_descriptor).st_mode):
+                os.close(next_descriptor)
+                raise OSError("not a directory")
+            os.close(current_descriptor)
+            current_descriptor = next_descriptor
+        return os.open(
+            parts[-1],
+            _secure_open_flags(),
+            dir_fd=current_descriptor,
+        )
+    finally:
+        os.close(current_descriptor)
+
+
+def _discover_card_paths(
+    cards_descriptor: int,
+) -> tuple[set[str], tuple[ValidationIssue, ...]]:
+    """고정된 cards 디렉터리 FD 아래의 카드 후보를 안전하게 열거한다."""
+
+    discovered: set[str] = set()
+    issues: list[ValidationIssue] = []
+    stack: list[tuple[int, tuple[str, ...], int]] = [(os.dup(cards_descriptor), (), 0)]
+    try:
+        while stack:
+            directory_descriptor, relative_parts, depth = stack.pop()
+            try:
+                try:
+                    names = sorted(os.listdir(directory_descriptor))
+                except OSError:
+                    issues.append(
+                        ValidationIssue(
+                            location="cards",
+                            message="카드 디렉터리 내용을 안전하게 열거할 수 없습니다.",
+                        )
+                    )
+                    continue
+                for name in names:
+                    if name in {".", ".."} or "/" in name or "\\" in name:
+                        issues.append(
+                            ValidationIssue(
+                                location="cards",
+                                message="안전하지 않은 카드 저장소 항목을 발견했습니다.",
+                            )
+                        )
+                        continue
+                    try:
+                        status_result = os.stat(
+                            name,
+                            dir_fd=directory_descriptor,
+                            follow_symlinks=False,
+                        )
+                    except OSError:
+                        issues.append(
+                            ValidationIssue(
+                                location="cards",
+                                message="카드 저장소 항목을 안전하게 확인할 수 없습니다.",
+                            )
+                        )
+                        continue
+
+                    if stat.S_ISLNK(status_result.st_mode):
+                        issues.append(
+                            ValidationIssue(
+                                location="cards",
+                                message="카드 저장소의 심볼릭 링크는 지원하지 않습니다.",
+                            )
+                        )
+                        continue
+
+                    if stat.S_ISDIR(status_result.st_mode):
+                        if depth >= MAX_CARD_DIRECTORY_DEPTH or not DATASET_ID_PATTERN.fullmatch(
+                            name
+                        ):
+                            issues.append(
+                                ValidationIssue(
+                                    location="cards",
+                                    message="지원하지 않는 카드 디렉터리 구조를 발견했습니다.",
+                                )
+                            )
+                            continue
+                        try:
+                            child_descriptor = os.open(
+                                name,
+                                _secure_open_flags(directory=True),
+                                dir_fd=directory_descriptor,
+                            )
+                            if not stat.S_ISDIR(os.fstat(child_descriptor).st_mode):
+                                os.close(child_descriptor)
+                                raise OSError("not a directory")
+                        except OSError:
+                            issues.append(
+                                ValidationIssue(
+                                    location="cards",
+                                    message="카드 디렉터리를 안전하게 열 수 없습니다.",
+                                )
+                            )
+                            continue
+                        stack.append(
+                            (
+                                child_descriptor,
+                                (*relative_parts, name),
+                                depth + 1,
+                            )
+                        )
+                        continue
+
+                    suffix = PurePosixPath(name).suffix.casefold()
+                    if suffix not in CARD_SUFFIXES:
+                        continue
+                    if not stat.S_ISREG(status_result.st_mode) or not DATASET_ID_PATTERN.fullmatch(
+                        PurePosixPath(name).stem
+                    ):
+                        issues.append(
+                            ValidationIssue(
+                                location="cards",
+                                message=(
+                                    "안전하지 않거나 이름이 잘못된 Fitness Card를 "
+                                    + "발견했습니다."
+                                ),
+                            )
+                        )
+                        continue
+
+                    discovered.add(PurePosixPath("cards", *relative_parts, name).as_posix())
+                    if len(discovered) > MAX_CARD_FILES:
+                        issues.append(
+                            ValidationIssue(
+                                location="cards",
+                                message=(
+                                    "Fitness Card 수가 허용 한도 "
+                                    + f"{MAX_CARD_FILES}개를 초과합니다."
+                                ),
+                            )
+                        )
+                        return discovered, tuple(issues)
+            finally:
+                os.close(directory_descriptor)
+    finally:
+        _close_descriptors(tuple(item[0] for item in stack))
+
+    return discovered, tuple(issues)
+
+
+def _read_relative_text(
+    directory_descriptor: int,
+    parts: tuple[str, ...],
+    *,
+    max_bytes: int,
+    missing_code: str,
+    invalid_code: str,
+    label: str,
+) -> str:
+    descriptor = -1
+    try:
+        descriptor = _open_relative_file(directory_descriptor, parts)
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode):
+            raise KODFCError(f"{invalid_code}: {label}은 일반 파일이어야 합니다.")
+        if before.st_size > max_bytes:
+            raise KODFCError(f"{invalid_code}: {label}이 허용 크기를 초과합니다.")
+
+        with os.fdopen(descriptor, "rb", closefd=True) as handle:
+            descriptor = -1
+            payload = handle.read(max_bytes + 1)
+            after = os.fstat(handle.fileno())
+        if _snapshot_identity(before) != _snapshot_identity(after):
+            raise KODFCError(f"{invalid_code}: {label}이 읽는 중 변경되었습니다.")
+    except KODFCError:
+        raise
+    except FileNotFoundError as error:
+        raise KODFCError(f"{missing_code}: {label} 파일을 찾을 수 없습니다.") from error
+    except OSError as error:
+        raise KODFCError(f"{invalid_code}: {label}을 안전하게 읽을 수 없습니다.") from error
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+    if len(payload) > max_bytes:
+        raise KODFCError(f"{invalid_code}: {label}이 허용 크기를 초과합니다.")
+    try:
+        return payload.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise KODFCError(f"{invalid_code}: {label}은 UTF-8이어야 합니다.") from error
+
+
+def _snapshot_identity(status_result: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (
+        status_result.st_dev,
+        status_result.st_ino,
+        status_result.st_size,
+        status_result.st_mtime_ns,
+        status_result.st_ctime_ns,
+    )
+
+
+def _close_descriptors(descriptors: tuple[int, ...]) -> None:
+    for descriptor in descriptors:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+
+
+def _validate_dataset_id(dataset_id: str) -> None:
+    if not DATASET_ID_PATTERN.fullmatch(dataset_id):
+        raise KODFCError("INVALID_DATASET_ID: dataset_id 형식이 올바르지 않습니다.")
+
+
+def _object_ids(value: object) -> set[str]:
+    if not isinstance(value, list):
+        return set()
+    return {
+        cast(str, item["id"])
+        for item in value
+        if isinstance(item, dict) and isinstance(item.get("id"), str)
+    }
+
+
+def _string_set(value: object) -> set[str]:
+    return set(_string_list(value))
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
+def _nested_text(entry: CatalogEntry, parent: str, child: str) -> str | None:
+    value = entry.get(parent)
+    if not isinstance(value, dict):
+        return None
+    nested = value.get(child)
+    return nested if isinstance(nested, str) else None

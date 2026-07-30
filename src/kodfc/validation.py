@@ -1,0 +1,483 @@
+"""카탈로그와 Fitness Card 검증."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, cast
+
+import yaml
+from jsonschema import Draft202012Validator, FormatChecker
+from yaml.nodes import MappingNode, Node, SequenceNode
+
+from kodfc.collectors.models import NormalizationError
+from kodfc.collectors.urls import validate_public_url
+from kodfc.schema_store import load_schema
+
+MAX_CATALOG_BYTES = 64 * 1024 * 1024
+MAX_CARD_BYTES = 16 * 1024 * 1024
+MAX_DOCUMENT_DEPTH = 100
+
+
+class DuplicateKeyError(ValueError):
+    """JSON/YAML 문서에서 중복 키를 발견했을 때 발생한다."""
+
+
+class UnsupportedYamlAliasError(ValueError):
+    """공유 또는 재귀 YAML alias를 발견했을 때 발생한다."""
+
+
+class DocumentDepthError(ValueError):
+    """문서 중첩 깊이가 안전 한도를 초과했을 때 발생한다."""
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationIssue:
+    """스키마 검증에서 발견한 한 가지 문제."""
+
+    location: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationReport:
+    """파일 하나에 대한 검증 결과."""
+
+    checked_items: int
+    issues: tuple[ValidationIssue, ...]
+
+    @property
+    def is_valid(self) -> bool:
+        """문제가 없으면 ``True``를 반환한다."""
+
+        return not self.issues
+
+
+def _format_path(path: Iterable[object]) -> str:
+    parts = [str(part) for part in path]
+    return ".".join(parts) if parts else "$"
+
+
+def _validate_instance(
+    instance: object,
+    *,
+    schema_name: str,
+    prefix: str = "",
+) -> list[ValidationIssue]:
+    validator = Draft202012Validator(load_schema(schema_name), format_checker=FormatChecker())
+    issues: list[ValidationIssue] = []
+    for error in sorted(validator.iter_errors(instance), key=lambda item: list(item.path)):
+        location = _format_path(error.path)
+        if prefix:
+            location = f"{prefix}:{location}"
+        issues.append(ValidationIssue(location=location, message=error.message))
+    return issues
+
+
+def _read_text_limited(path: Path, *, max_bytes: int) -> str:
+    size = path.stat().st_size
+    if size > max_bytes:
+        raise OSError(f"파일 크기가 허용 한도 {max_bytes}바이트를 초과합니다.")
+    return path.read_text(encoding="utf-8")
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise DuplicateKeyError(f"중복 JSON 키: {key}")
+        result[key] = value
+    return result
+
+
+def _ensure_document_depth(value: object, *, max_depth: int = MAX_DOCUMENT_DEPTH) -> None:
+    stack: list[tuple[object, int]] = [(value, 0)]
+    seen_containers: set[int] = set()
+    while stack:
+        current, depth = stack.pop()
+        if depth > max_depth:
+            raise DocumentDepthError(f"문서 중첩 깊이는 {max_depth}단계를 초과할 수 없습니다.")
+        if isinstance(current, dict):
+            identity = id(current)
+            if identity in seen_containers:
+                continue
+            seen_containers.add(identity)
+            stack.extend((child, depth + 1) for child in current.values())
+        elif isinstance(current, list):
+            identity = id(current)
+            if identity in seen_containers:
+                continue
+            seen_containers.add(identity)
+            stack.extend((child, depth + 1) for child in current)
+
+
+def _ensure_unique_yaml_keys(
+    node: Node,
+    *,
+    location: str = "$",
+    seen_nodes: set[int] | None = None,
+) -> None:
+    seen_nodes = seen_nodes if seen_nodes is not None else set()
+    node_identity = id(node)
+    if node_identity in seen_nodes:
+        raise UnsupportedYamlAliasError("YAML alias는 지원하지 않습니다.")
+    seen_nodes.add(node_identity)
+
+    if isinstance(node, MappingNode):
+        seen: set[str] = set()
+        for key_node, value_node in node.value:
+            key = getattr(key_node, "value", None)
+            if isinstance(key, str):
+                if key in seen:
+                    raise DuplicateKeyError(f"{location}의 중복 YAML 키: {key}")
+                seen.add(key)
+                child_location = f"{location}.{key}"
+            else:
+                child_location = location
+            _ensure_unique_yaml_keys(
+                value_node,
+                location=child_location,
+                seen_nodes=seen_nodes,
+            )
+    elif isinstance(node, SequenceNode):
+        for index, child in enumerate(node.value):
+            _ensure_unique_yaml_keys(
+                child,
+                location=f"{location}.{index}",
+                seen_nodes=seen_nodes,
+            )
+
+
+def parse_and_validate_catalog_content(
+    content: str,
+) -> tuple[list[dict[str, Any]], ValidationReport]:
+    """한 번 읽은 JSONL 문자열을 파싱하고 v0.1 스키마로 검증한다.
+
+    반환된 항목과 검증 결과는 동일한 ``content`` 스냅샷에서 만들어진다.
+    """
+
+    entries: list[dict[str, Any]] = []
+    issues: list[ValidationIssue] = []
+    checked_items = 0
+    seen_dataset_ids: dict[str, int] = {}
+
+    for line_number, line in enumerate(content.splitlines(), start=1):
+        if not line.strip():
+            continue
+        checked_items += 1
+        try:
+            instance = json.loads(line, object_pairs_hook=_unique_json_object)
+        except DuplicateKeyError as error:
+            issues.append(
+                ValidationIssue(
+                    location=f"line {line_number}",
+                    message=f"JSON 객체 키가 중복됩니다: {error}",
+                )
+            )
+            continue
+        except RecursionError:
+            issues.append(
+                ValidationIssue(
+                    location=f"line {line_number}",
+                    message="JSON 문서의 중첩 깊이가 너무 큽니다.",
+                )
+            )
+            continue
+        except json.JSONDecodeError as error:
+            issues.append(
+                ValidationIssue(
+                    location=f"line {line_number}",
+                    message=f"JSON을 해석할 수 없습니다: {error.msg}",
+                )
+            )
+            continue
+        try:
+            _ensure_document_depth(instance)
+        except DocumentDepthError as error:
+            issues.append(ValidationIssue(location=f"line {line_number}", message=str(error)))
+            continue
+        issues.extend(
+            _validate_instance(instance, schema_name="catalog", prefix=f"line {line_number}")
+        )
+        if not isinstance(instance, dict):
+            continue
+        entry = cast(dict[str, Any], instance)
+        entries.append(entry)
+        issues.extend(_validate_catalog_public_urls(entry, line_number=line_number))
+
+        dataset_id = entry.get("dataset_id")
+        if isinstance(dataset_id, str):
+            first_line = seen_dataset_ids.get(dataset_id)
+            if first_line is not None:
+                issues.append(
+                    ValidationIssue(
+                        location=f"line {line_number}:dataset_id",
+                        message=f"dataset_id가 line {first_line}과 중복됩니다: {dataset_id}",
+                    )
+                )
+            else:
+                seen_dataset_ids[dataset_id] = line_number
+
+        card_path = entry.get("card_path")
+        if isinstance(card_path, str) and not _is_safe_card_path(card_path):
+            issues.append(
+                ValidationIssue(
+                    location=f"line {line_number}:card_path",
+                    message="card_path는 cards/ 아래의 안전한 YAML 또는 JSON 상대경로여야 합니다.",
+                )
+            )
+
+    return entries, ValidationReport(checked_items=checked_items, issues=tuple(issues))
+
+
+def validate_catalog_file(path: Path) -> ValidationReport:
+    """JSONL 카탈로그의 각 행을 v0.1 스키마로 검증한다."""
+
+    try:
+        content = _read_text_limited(path, max_bytes=MAX_CATALOG_BYTES)
+    except OSError as error:
+        return ValidationReport(
+            checked_items=0,
+            issues=(ValidationIssue(location=str(path), message=str(error)),),
+        )
+    _, report = parse_and_validate_catalog_content(content)
+    return report
+
+
+def _is_safe_card_path(value: str) -> bool:
+    candidate = PurePosixPath(value)
+    return (
+        not candidate.is_absolute()
+        and candidate.parts[:1] == ("cards",)
+        and ".." not in candidate.parts
+        and candidate.suffix.casefold() in {".yaml", ".yml", ".json"}
+    )
+
+
+def _validate_catalog_public_urls(
+    entry: dict[str, object],
+    *,
+    line_number: int,
+) -> list[ValidationIssue]:
+    locations: list[tuple[str, object]] = []
+    source = entry.get("source")
+    access = entry.get("access")
+    license_document = entry.get("license")
+    provenance = entry.get("provenance")
+    if isinstance(source, dict):
+        locations.append(("source.dataset_url", source.get("dataset_url")))
+    if isinstance(access, dict):
+        locations.extend(
+            (
+                ("access.public_sample_url", access.get("public_sample_url")),
+                ("access.instructions_url", access.get("instructions_url")),
+            )
+        )
+    if isinstance(license_document, dict):
+        locations.append(("license.url", license_document.get("url")))
+    if isinstance(provenance, dict):
+        source_urls = provenance.get("source_urls")
+        if isinstance(source_urls, list):
+            locations.extend(
+                (f"provenance.source_urls.{index}", value)
+                for index, value in enumerate(source_urls)
+            )
+
+    issues: list[ValidationIssue] = []
+    for location, value in locations:
+        if not isinstance(value, str):
+            continue
+        try:
+            validate_public_url(value, field=location)
+        except NormalizationError as error:
+            issues.append(
+                ValidationIssue(
+                    location=f"line {line_number}:{location}",
+                    message=str(error),
+                )
+            )
+    return issues
+
+
+def load_card_document(path: Path) -> object:
+    """YAML 또는 JSON Fitness Card 문서를 파싱한다."""
+
+    content = _read_text_limited(path, max_bytes=MAX_CARD_BYTES)
+    if path.suffix.casefold() == ".json":
+        return json.loads(content, object_pairs_hook=_unique_json_object)
+    return load_yaml_document(path, content=content)
+
+
+def load_yaml_document(
+    path: Path,
+    *,
+    max_bytes: int = MAX_CARD_BYTES,
+    content: str | None = None,
+) -> object:
+    """중복 키와 YAML alias를 거부하며 YAML 문서를 읽는다."""
+
+    yaml_content = content if content is not None else _read_text_limited(path, max_bytes=max_bytes)
+    yaml_node = yaml.compose(yaml_content)
+    if yaml_node is not None:
+        _ensure_unique_yaml_keys(yaml_node)
+    document = cast(object, yaml.safe_load(yaml_content))
+    _ensure_document_depth(document)
+    return document
+
+
+def _evidence_reference_locations(card: dict[str, Any]) -> Iterable[tuple[str, object]]:
+    for section_name in ("access", "usage_rights", "documentation"):
+        section = card.get(section_name)
+        if isinstance(section, dict):
+            yield f"{section_name}.evidence_refs", section.get("evidence_refs")
+
+    data_profile = card.get("data_profile")
+    if isinstance(data_profile, dict):
+        observations = data_profile.get("observations")
+        if isinstance(observations, list):
+            for index, observation in enumerate(observations):
+                if isinstance(observation, dict):
+                    yield (
+                        f"data_profile.observations.{index}.evidence_refs",
+                        observation.get("evidence_refs"),
+                    )
+
+    quality_signals = card.get("quality_signals")
+    if isinstance(quality_signals, dict):
+        findings = quality_signals.get("findings")
+        if isinstance(findings, list):
+            for index, finding in enumerate(findings):
+                if isinstance(finding, dict):
+                    yield (
+                        f"quality_signals.findings.{index}.evidence_refs",
+                        finding.get("evidence_refs"),
+                    )
+
+
+def _validate_evidence_integrity(card: object) -> list[ValidationIssue]:
+    if not isinstance(card, dict):
+        return []
+
+    evidence_ids: set[str] = set()
+    issues: list[ValidationIssue] = []
+    review = card.get("review")
+    evidence = review.get("evidence") if isinstance(review, dict) else None
+    if isinstance(evidence, list):
+        for index, item in enumerate(evidence):
+            if not isinstance(item, dict):
+                continue
+            evidence_id = item.get("id")
+            if not isinstance(evidence_id, str):
+                continue
+            if evidence_id in evidence_ids:
+                issues.append(
+                    ValidationIssue(
+                        location=f"review.evidence.{index}.id",
+                        message=f"근거 ID가 중복됩니다: {evidence_id}",
+                    )
+                )
+            evidence_ids.add(evidence_id)
+
+    for location, references in _evidence_reference_locations(cast(dict[str, Any], card)):
+        if not isinstance(references, list):
+            continue
+        for index, reference in enumerate(references):
+            if isinstance(reference, str) and reference not in evidence_ids:
+                issues.append(
+                    ValidationIssue(
+                        location=f"{location}.{index}",
+                        message=f"존재하지 않는 근거 ID를 참조합니다: {reference}",
+                    )
+                )
+    return issues
+
+
+def _validate_card_public_urls(card: object) -> list[ValidationIssue]:
+    if not isinstance(card, dict):
+        return []
+    issues: list[ValidationIssue] = []
+    references = card.get("references")
+    if isinstance(references, list):
+        for index, reference in enumerate(references):
+            if not isinstance(reference, dict):
+                continue
+            value = reference.get("url")
+            if not isinstance(value, str):
+                continue
+            try:
+                validate_public_url(value, field="references.url")
+            except NormalizationError as error:
+                issues.append(
+                    ValidationIssue(
+                        location=f"references.{index}.url",
+                        message=str(error),
+                    )
+                )
+    return issues
+
+
+def parse_and_validate_card_content(
+    content: str,
+    *,
+    suffix: str,
+    error_location: str = "$",
+) -> tuple[object | None, ValidationReport]:
+    """한 번 읽은 카드 문자열을 파싱하고 v0.1 스키마로 검증한다."""
+
+    try:
+        if suffix.casefold() == ".json":
+            instance = json.loads(content, object_pairs_hook=_unique_json_object)
+        else:
+            instance = load_yaml_document(Path(f"card{suffix}"), content=content)
+        _ensure_document_depth(instance)
+    except (
+        DuplicateKeyError,
+        DocumentDepthError,
+        UnsupportedYamlAliasError,
+        json.JSONDecodeError,
+        yaml.YAMLError,
+    ) as error:
+        return None, ValidationReport(
+            checked_items=0,
+            issues=(
+                ValidationIssue(
+                    location=error_location,
+                    message=f"문서를 해석할 수 없습니다: {error}",
+                ),
+            ),
+        )
+    except RecursionError:
+        return None, ValidationReport(
+            checked_items=0,
+            issues=(
+                ValidationIssue(
+                    location=error_location,
+                    message="문서의 중첩 깊이가 너무 커서 안전하게 해석할 수 없습니다.",
+                ),
+            ),
+        )
+
+    issues = _validate_instance(instance, schema_name="fitness-card")
+    issues.extend(_validate_evidence_integrity(instance))
+    issues.extend(_validate_card_public_urls(instance))
+    return instance, ValidationReport(checked_items=1, issues=tuple(issues))
+
+
+def validate_card_file(path: Path) -> ValidationReport:
+    """YAML 또는 JSON Fitness Card를 v0.1 스키마로 검증한다."""
+
+    try:
+        content = _read_text_limited(path, max_bytes=MAX_CARD_BYTES)
+    except OSError as error:
+        return ValidationReport(
+            checked_items=0,
+            issues=(ValidationIssue(location=str(path), message=str(error)),),
+        )
+    _, report = parse_and_validate_card_content(
+        content,
+        suffix=path.suffix,
+        error_location=str(path),
+    )
+    return report

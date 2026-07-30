@@ -1,0 +1,118 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kodfc"
+version = "0.1.0"
+description = "한국 공공 AI 데이터셋의 활용 적합성을 문서화하고 검증하는 오픈소스 도구"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { file = "LICENSE" }
+authors = [
+  { name = "PyTorchKR contributors" },
+]
+keywords = [
+  "dataset",
+  "data-quality",
+  "pytorch",
+  "korean",
+  "open-data",
+]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Typing :: Typed",
+]
+dependencies = [
+  "jsonschema[format]>=4.23,<5",
+  "mcp>=2,<3",
+  "PyYAML>=6.0.2,<7",
+]
+
+[project.scripts]
+kodfc = "kodfc.cli:main"
+kodfc-mcp = "kodfc.mcp_server:main"
+
+[dependency-groups]
+dev = [
+  "hatchling>=1.27,<2",
+  "mypy>=1.15,<2",
+  "pytest>=8.3,<9",
+  "pytest-cov>=6,<7",
+  "ruff>=0.11,<1",
+  "types-jsonschema>=4.23",
+  "types-PyYAML>=6.0.12.20241230",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kodfc"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"schemas" = "kodfc/schemas"
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/.github",
+  "/AGENTS.md",
+  "/catalog",
+  "/cards",
+  "/docs",
+  "/examples",
+  "/schemas",
+  "/src",
+  "/tests",
+  "/CHANGELOG.md",
+  "/CODE_OF_CONDUCT.md",
+  "/CONTRIBUTING.md",
+  "/LICENSE",
+  "/README.md",
+  "/pyproject.toml",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+  "B",
+  "E",
+  "F",
+  "I",
+  "RUF",
+  "UP",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["kodfc"]
+
+[tool.pytest.ini_options]
+addopts = [
+  "--strict-config",
+  "--strict-markers",
+  "-ra",
+]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.coverage.run]
+branch = true
+source = ["kodfc"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

@@ -1,0 +1,45 @@
+name: 버그 신고
+description: KODFC CLI, 스키마 또는 문서의 재현 가능한 문제를 신고합니다.
+title: "[Bug] "
+labels:
+  - bug
+  - triage
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 문제 설명
+      description: 기대한 결과와 실제 결과를 함께 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 재현 방법
+      description: 제한 데이터와 개인정보를 제외한 최소 재현 절차를 적어 주세요.
+      placeholder: |
+        1. uv run kodfc ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: KODFC 버전
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 실행 환경
+      placeholder: Python 3.12, macOS / Ubuntu 등
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: 데이터 안전
+      options:
+        - label: 로그와 예제에 개인정보, API 키, 제한된 원본 데이터가 없음을 확인했습니다.
+          required: true

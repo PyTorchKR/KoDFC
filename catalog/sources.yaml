@@ -1,0 +1,18 @@
+schema_version: 0.1.0
+sources:
+  - id: aihub
+    name: AIHub
+    homepage: https://www.aihub.or.kr/
+    kind: public_ai_dataset_portal
+  - id: data-go-kr
+    name: 공공데이터포털
+    homepage: https://www.data.go.kr/
+    kind: public_data_portal
+  - id: seoul-open-data
+    name: 서울 열린데이터광장
+    homepage: https://data.seoul.go.kr/
+    kind: local_public_data_portal
+  - id: community
+    name: 커뮤니티 추천 공개 데이터셋
+    homepage: https://github.com/PyTorchKorea
+    kind: community_curated

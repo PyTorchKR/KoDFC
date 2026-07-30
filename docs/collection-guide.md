@@ -1,0 +1,82 @@
+# KODFC 메타데이터 수집·정규화 가이드
+
+`kodfc catalog collect`는 이미 확보한 로컬 JSON 또는 CSV 메타데이터를 KODFC
+카탈로그 v0.1 JSONL로 변환합니다. 이 명령은 네트워크에 접속하거나 원본 데이터셋을
+다운로드하지 않습니다.
+
+## 빠른 실행
+
+```bash
+uv run kodfc catalog collect examples/collectors/metadata.example.json \
+  --config examples/collectors/mapping.example.yaml \
+  --collected-at 2026-07-30 \
+  --output /tmp/kodfc-collected.jsonl
+
+uv run kodfc catalog validate /tmp/kodfc-collected.jsonl
+```
+
+기존 카탈로그와 ID 중복을 확인하려면 다음 옵션을 추가합니다.
+
+```bash
+--existing-catalog catalog/datasets.jsonl
+```
+
+한 레코드라도 실패하면 기본적으로 결과를 생성하지 않습니다. 성공한 항목만 별도로
+검토하려는 경우에만 `--allow-partial`을 사용합니다. 부분 결과의 오류 코드와 레코드
+번호는 표준 오류로 출력되지만 원시 레코드 값은 출력하지 않습니다.
+
+## Mapping 설정
+
+```yaml
+version: 0.1.0
+format: json
+source:
+  id: community
+  name: 커뮤니티 예시
+records_path: response.datasets
+fields:
+  dataset_url: url
+  source_dataset_id: id
+  name_ko: title
+  description_ko: description
+  domains: domains
+  modalities: modalities
+  tasks: tasks
+  languages: languages
+  access_type: access.type
+  sample_available: access.sample_available
+defaults:
+  domains: [other]
+  modalities: [other]
+  tasks: [other]
+  languages: [und]
+  access_type: unknown
+  redistribution: unknown
+  commercial_use: unknown
+  attribution_required: null
+  status: indexed
+```
+
+`fields` 값은 JSON 객체의 점 구분 경로 또는 CSV 헤더 이름입니다. 배열을 문자열로
+제공하는 CSV에서는 기본 `|` 구분자를 사용하며 `list_separator`로 변경할 수 있습니다.
+CSV 구분자는 `delimiter`로 문자 하나만 지정합니다.
+
+확인하지 못한 접근·라이선스 조건은 반드시 `unknown` 또는 `null`로 유지합니다.
+mapping은 사실을 새로 추론하지 않으며 원 제공처 필드를 공통 구조로 옮기는 역할만 합니다.
+
+## 안전 경계
+
+- 입력, mapping, 기존 카탈로그는 UTF-8 일반 파일만 허용합니다.
+- 심볼릭 링크와 32 MiB 초과 파일을 거부합니다.
+- JSON 중복 키, YAML alias·중복 키·과도한 중첩, CSV 중복 헤더를 거부합니다.
+- 같은 제공처의 안전한 영속 ID는 `<source>-<provider-id>`로 유지합니다.
+- ID가 스키마에 바로 맞지 않거나 URL만 있을 때는 정규화 slug와 해시를 사용합니다.
+- 공개 URL은 hostname이 있는 HTTP(S)만 허용하고 userinfo와 token·API key·서명 등
+  인증정보성 query parameter를 거부합니다. query 값은 ID의 표시용 slug에 넣지 않습니다.
+- 검증된 항목이 0개인 수집 결과는 빈 카탈로그 파일로 게시하지 않습니다.
+- 출력은 스키마와 중복 검사를 통과한 뒤 생성하며 기존 파일을 덮어쓰지 않습니다.
+- 출력 JSONL은 바로 병합하지 말고 공식 출처와 날짜, 접근·이용 조건을 사람이 검토합니다.
+
+사이트별 API 호출이나 HTML scraping은 이 코어 수집기의 범위가 아닙니다. 향후 제공처별
+어댑터도 네트워크 계층과 정규화 계층을 분리하고, 저장된 fixture로 재현 가능하게
+테스트해야 합니다.

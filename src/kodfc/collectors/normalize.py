@@ -1,0 +1,426 @@
+"""제공처별 필드 mapping을 KODFC 카탈로그 항목으로 정규화한다."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Literal, cast
+
+from kodfc.catalog import CatalogEntry
+from kodfc.collectors.ids import stable_dataset_id, validate_source_id
+from kodfc.collectors.models import NormalizationError, RawRecord
+from kodfc.collectors.urls import validate_public_url
+
+type AccessType = Literal[
+    "open",
+    "registration_required",
+    "application_required",
+    "approval_required",
+    "restricted",
+    "unknown",
+]
+type UsagePermission = Literal["allowed", "conditional", "prohibited", "unknown"]
+type CatalogStatus = Literal["draft", "indexed", "reviewed", "deprecated"]
+
+_MISSING = object()
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogFieldMapping:
+    """원시 레코드의 필드 경로를 KODFC 논리 필드에 연결한다."""
+
+    dataset_url: str
+    name_ko: str | None = None
+    name_en: str | None = None
+    description_ko: str | None = None
+    description_en: str | None = None
+    source_dataset_id: str | None = None
+    provider: str | None = None
+    domains: str | None = None
+    modalities: str | None = None
+    tasks: str | None = None
+    languages: str | None = None
+    access_type: str | None = None
+    sample_available: str | None = None
+    public_sample_url: str | None = None
+    instructions_url: str | None = None
+    access_notes: str | None = None
+    license_name: str | None = None
+    license_url: str | None = None
+    redistribution: str | None = None
+    commercial_use: str | None = None
+    attribution_required: str | None = None
+    license_notes: str | None = None
+    published_year: str | None = None
+    updated_at: str | None = None
+    sample_count: str | None = None
+    size_bytes: str | None = None
+    file_formats: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.dataset_url.strip():
+            raise ValueError("dataset_url mapping은 비어 있을 수 없습니다.")
+        if self.name_ko is None and self.name_en is None:
+            raise ValueError("name_ko 또는 name_en mapping이 필요합니다.")
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogDefaults:
+    """원 제공처가 명시하지 않은 안전한 카탈로그 기본값."""
+
+    domains: tuple[str, ...] = ("other",)
+    modalities: tuple[str, ...] = ("other",)
+    tasks: tuple[str, ...] = ("other",)
+    languages: tuple[str, ...] = ("und",)
+    access_type: AccessType = "unknown"
+    sample_available: bool = False
+    redistribution: UsagePermission = "unknown"
+    commercial_use: UsagePermission = "unknown"
+    attribution_required: bool | None = None
+    status: CatalogStatus = "indexed"
+
+
+@dataclass(frozen=True, slots=True)
+class MappingNormalizer:
+    """동일한 필드 mapping으로 JSON과 CSV 레코드를 정규화한다."""
+
+    source_id: str
+    source_name: str
+    fields: CatalogFieldMapping
+    defaults: CatalogDefaults = CatalogDefaults()
+    list_separator: str = "|"
+
+    def __post_init__(self) -> None:
+        validate_source_id(self.source_id)
+        if not self.source_name.strip():
+            raise ValueError("source_name은 비어 있을 수 없습니다.")
+        if not self.list_separator:
+            raise ValueError("list_separator는 비어 있을 수 없습니다.")
+
+    def normalize(self, record: RawRecord, *, collected_at: date) -> CatalogEntry:
+        """원시 레코드 하나를 v0.1 카탈로그 항목으로 변환한다."""
+
+        dataset_url = validate_public_url(
+            _required_text(record, self.fields.dataset_url, field="dataset_url"),
+            field="dataset_url",
+        )
+        source_dataset_id = _optional_identifier(record, self.fields.source_dataset_id)
+        name = _localized_text(
+            record,
+            ko_path=self.fields.name_ko,
+            en_path=self.fields.name_en,
+            required=True,
+            field="name",
+        )
+        description = _localized_text(
+            record,
+            ko_path=self.fields.description_ko,
+            en_path=self.fields.description_en,
+            required=False,
+            field="description",
+        )
+
+        entry: CatalogEntry = {
+            "schema_version": "0.1.0",
+            "dataset_id": stable_dataset_id(
+                self.source_id,
+                source_dataset_id=source_dataset_id,
+                dataset_url=dataset_url,
+            ),
+            "name": name,
+            "source": {
+                "id": self.source_id,
+                "name": self.source_name.strip(),
+                "dataset_url": dataset_url,
+                "provider": _optional_text(record, self.fields.provider),
+                "source_dataset_id": source_dataset_id,
+            },
+            "domains": _string_list(
+                record,
+                self.fields.domains,
+                default=self.defaults.domains,
+                separator=self.list_separator,
+                field="domains",
+            ),
+            "modalities": _string_list(
+                record,
+                self.fields.modalities,
+                default=self.defaults.modalities,
+                separator=self.list_separator,
+                field="modalities",
+            ),
+            "tasks": _string_list(
+                record,
+                self.fields.tasks,
+                default=self.defaults.tasks,
+                separator=self.list_separator,
+                field="tasks",
+            ),
+            "languages": _string_list(
+                record,
+                self.fields.languages,
+                default=self.defaults.languages,
+                separator=self.list_separator,
+                field="languages",
+            ),
+            "access": {
+                "type": _optional_text(record, self.fields.access_type)
+                or self.defaults.access_type,
+                "sample_available": _optional_bool(
+                    record,
+                    self.fields.sample_available,
+                    default=self.defaults.sample_available,
+                    field="sample_available",
+                ),
+            },
+            "license": {
+                "name": _optional_text(record, self.fields.license_name),
+                "redistribution": _optional_text(record, self.fields.redistribution)
+                or self.defaults.redistribution,
+                "commercial_use": _optional_text(record, self.fields.commercial_use)
+                or self.defaults.commercial_use,
+                "attribution_required": _optional_nullable_bool(
+                    record,
+                    self.fields.attribution_required,
+                    default=self.defaults.attribution_required,
+                    field="attribution_required",
+                ),
+            },
+            "status": self.defaults.status,
+            "provenance": {
+                "collected_at": collected_at.isoformat(),
+                "last_verified_at": collected_at.isoformat(),
+                "source_urls": [dataset_url],
+            },
+        }
+        if description:
+            entry["description"] = description
+
+        _add_optional_url(
+            cast(dict[str, object], entry["access"]),
+            "public_sample_url",
+            record,
+            self.fields.public_sample_url,
+            field="public_sample_url",
+        )
+        _add_optional_url(
+            cast(dict[str, object], entry["access"]),
+            "instructions_url",
+            record,
+            self.fields.instructions_url,
+            field="instructions_url",
+        )
+        _add_optional_text(
+            cast(dict[str, object], entry["access"]),
+            "notes",
+            record,
+            self.fields.access_notes,
+        )
+        _add_optional_url(
+            cast(dict[str, object], entry["license"]),
+            "url",
+            record,
+            self.fields.license_url,
+            field="license_url",
+        )
+        _add_optional_text(
+            cast(dict[str, object], entry["license"]),
+            "notes",
+            record,
+            self.fields.license_notes,
+        )
+
+        metadata = self._metadata(record)
+        if metadata:
+            entry["metadata"] = metadata
+        return entry
+
+    def _metadata(self, record: RawRecord) -> dict[str, object]:
+        metadata: dict[str, object] = {}
+        _add_optional_int(
+            metadata,
+            "published_year",
+            record,
+            self.fields.published_year,
+        )
+        _add_optional_text(metadata, "updated_at", record, self.fields.updated_at)
+        _add_optional_int(metadata, "sample_count", record, self.fields.sample_count)
+        _add_optional_int(metadata, "size_bytes", record, self.fields.size_bytes)
+        if self.fields.file_formats is not None:
+            formats = _string_list(
+                record,
+                self.fields.file_formats,
+                default=(),
+                separator=self.list_separator,
+                field="file_formats",
+            )
+            if formats:
+                metadata["file_formats"] = formats
+        return metadata
+
+
+def _lookup(record: RawRecord, path: str | None) -> object:
+    if path is None:
+        return _MISSING
+    if path in record:
+        return record[path]
+    current: object = record
+    for part in path.split("."):
+        if not part or not isinstance(current, Mapping) or part not in current:
+            return _MISSING
+        current = current[part]
+    return current
+
+
+def _required_text(record: RawRecord, path: str, *, field: str) -> str:
+    value = _lookup(record, path)
+    if not isinstance(value, str) or not value.strip():
+        raise NormalizationError(f"{field} 필드에 비어 있지 않은 문자열이 필요합니다.")
+    return value.strip()
+
+
+def _optional_text(record: RawRecord, path: str | None) -> str | None:
+    value = _lookup(record, path)
+    if value is _MISSING or value is None:
+        return None
+    if not isinstance(value, str):
+        raise NormalizationError("문자열 메타데이터 필드의 형식이 올바르지 않습니다.")
+    return value.strip() or None
+
+
+def _optional_identifier(record: RawRecord, path: str | None) -> str | None:
+    value = _lookup(record, path)
+    if value is _MISSING or value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise NormalizationError("source_dataset_id는 문자열 또는 정수여야 합니다.")
+    normalized = str(value).strip()
+    return normalized or None
+
+
+def _localized_text(
+    record: RawRecord,
+    *,
+    ko_path: str | None,
+    en_path: str | None,
+    required: bool,
+    field: str,
+) -> dict[str, str]:
+    localized: dict[str, str] = {}
+    ko = _optional_text(record, ko_path)
+    en = _optional_text(record, en_path)
+    if ko is not None:
+        localized["ko"] = ko
+    if en is not None:
+        localized["en"] = en
+    if required and not localized:
+        raise NormalizationError(f"{field} 필드에 한국어 또는 영어 문자열이 필요합니다.")
+    return localized
+
+
+def _string_list(
+    record: RawRecord,
+    path: str | None,
+    *,
+    default: Sequence[str],
+    separator: str,
+    field: str,
+) -> list[str]:
+    value = _lookup(record, path)
+    if value is _MISSING or value is None or value == "":
+        values = list(default)
+    elif isinstance(value, str):
+        values = [item.strip() for item in value.split(separator) if item.strip()]
+    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        if any(not isinstance(item, str) for item in value):
+            raise NormalizationError(f"{field} 배열은 문자열만 포함해야 합니다.")
+        values = [item.strip() for item in value if item.strip()]
+    else:
+        raise NormalizationError(f"{field} 필드는 문자열 또는 문자열 배열이어야 합니다.")
+    return list(dict.fromkeys(values))
+
+
+def _optional_bool(
+    record: RawRecord,
+    path: str | None,
+    *,
+    default: bool,
+    field: str,
+) -> bool:
+    value = _optional_nullable_bool(record, path, default=default, field=field)
+    return default if value is None else value
+
+
+def _optional_nullable_bool(
+    record: RawRecord,
+    path: str | None,
+    *,
+    default: bool | None,
+    field: str,
+) -> bool | None:
+    value = _lookup(record, path)
+    if value is _MISSING or value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in {0, 1}:
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().casefold()
+        if normalized in {"true", "yes", "y", "1"}:
+            return True
+        if normalized in {"false", "no", "n", "0"}:
+            return False
+    raise NormalizationError(f"{field} 필드를 불리언 값으로 해석할 수 없습니다.")
+
+
+def _optional_int(record: RawRecord, path: str | None, *, field: str) -> int | None:
+    value = _lookup(record, path)
+    if value is _MISSING or value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise NormalizationError(f"{field} 필드는 정수여야 합니다.")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError as error:
+            raise NormalizationError(f"{field} 필드는 정수여야 합니다.") from error
+    raise NormalizationError(f"{field} 필드는 정수여야 합니다.")
+
+
+def _add_optional_text(
+    target: dict[str, object],
+    key: str,
+    record: RawRecord,
+    path: str | None,
+) -> None:
+    value = _optional_text(record, path)
+    if value is not None:
+        target[key] = value
+
+
+def _add_optional_url(
+    target: dict[str, object],
+    key: str,
+    record: RawRecord,
+    path: str | None,
+    *,
+    field: str,
+) -> None:
+    value = _optional_text(record, path)
+    if value is not None:
+        target[key] = validate_public_url(value, field=field)
+
+
+def _add_optional_int(
+    target: dict[str, object],
+    key: str,
+    record: RawRecord,
+    path: str | None,
+) -> None:
+    value = _optional_int(record, path, field=key)
+    if value is not None:
+        target[key] = value

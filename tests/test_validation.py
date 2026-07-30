@@ -1,0 +1,267 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from kodfc.validation import validate_card_file, validate_catalog_file
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_valid_catalog_fixture() -> None:
+    report = validate_catalog_file(FIXTURES / "catalog-valid.jsonl")
+
+    assert report.is_valid
+    assert report.checked_items == 1
+    assert report.issues == ()
+
+
+def test_invalid_catalog_fixture() -> None:
+    report = validate_catalog_file(FIXTURES / "catalog-invalid.jsonl")
+
+    assert not report.is_valid
+    assert report.checked_items == 1
+    assert len(report.issues) >= 1
+
+
+def test_catalog_rejects_invalid_uri(tmp_path: Path) -> None:
+    fixture = FIXTURES / "catalog-valid.jsonl"
+    entry = json.loads(fixture.read_text(encoding="utf-8"))
+    entry["source"]["dataset_url"] = "not a uri"
+    catalog = tmp_path / "invalid-uri.jsonl"
+    catalog.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+
+    report = validate_catalog_file(catalog)
+
+    assert not report.is_valid
+    assert any("uri" in issue.message for issue in report.issues)
+
+
+@pytest.mark.parametrize(
+    ("location", "set_value"),
+    [
+        (
+            "source.dataset_url",
+            lambda entry, value: entry["source"].__setitem__("dataset_url", value),
+        ),
+        (
+            "access.public_sample_url",
+            lambda entry, value: entry["access"].__setitem__("public_sample_url", value),
+        ),
+        (
+            "license.url",
+            lambda entry, value: entry["license"].__setitem__("url", value),
+        ),
+        (
+            "provenance.source_urls.0",
+            lambda entry, value: entry["provenance"].__setitem__("source_urls", [value]),
+        ),
+    ],
+)
+def test_catalog_rejects_sensitive_public_urls_without_exposing_secret(
+    tmp_path: Path,
+    location: str,
+    set_value: object,
+) -> None:
+    fixture = FIXTURES / "catalog-valid.jsonl"
+    entry = json.loads(fixture.read_text(encoding="utf-8"))
+    secret = "NEVER-PRINT-THIS-TOKEN"
+    setter = set_value
+    assert callable(setter)
+    setter(entry, f"https://example.com/data?access_token={secret}")
+    catalog = tmp_path / "sensitive-url.jsonl"
+    catalog.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+
+    report = validate_catalog_file(catalog)
+
+    assert not report.is_valid
+    assert any(location in issue.location for issue in report.issues)
+    assert all(secret not in issue.message for issue in report.issues)
+
+
+def test_catalog_rejects_duplicate_json_key(tmp_path: Path) -> None:
+    catalog = tmp_path / "duplicate-key.jsonl"
+    catalog.write_text(
+        '{"schema_version":"0.1.0","schema_version":"0.1.0"}\n',
+        encoding="utf-8",
+    )
+
+    report = validate_catalog_file(catalog)
+
+    assert not report.is_valid
+    assert any("중복 JSON 키" in issue.message for issue in report.issues)
+
+
+def test_catalog_rejects_deeply_nested_json(tmp_path: Path) -> None:
+    nested: object = 0
+    for _ in range(120):
+        nested = [nested]
+    catalog = tmp_path / "deeply-nested.jsonl"
+    catalog.write_text(json.dumps({"value": nested}), encoding="utf-8")
+
+    report = validate_catalog_file(catalog)
+
+    assert not report.is_valid
+    assert any("중첩 깊이" in issue.message for issue in report.issues)
+
+
+def test_catalog_rejects_duplicate_dataset_id(tmp_path: Path) -> None:
+    fixture = FIXTURES / "catalog-valid.jsonl"
+    entry = json.loads(fixture.read_text(encoding="utf-8"))
+    catalog = tmp_path / "duplicate-dataset-id.jsonl"
+    serialized = json.dumps(entry, ensure_ascii=False)
+    catalog.write_text(f"{serialized}\n{serialized}\n", encoding="utf-8")
+
+    report = validate_catalog_file(catalog)
+
+    assert not report.is_valid
+    assert report.checked_items == 2
+    assert any(
+        issue.location == "line 2:dataset_id" and "중복" in issue.message for issue in report.issues
+    )
+
+
+@pytest.mark.parametrize(
+    "card_path",
+    [
+        "cards/../private/secret.yaml",
+        "/cards/community/example.yaml",
+        r"cards/community\example.yaml",
+    ],
+    ids=["traversal", "absolute", "backslash"],
+)
+def test_catalog_rejects_unsafe_card_path(tmp_path: Path, card_path: str) -> None:
+    fixture = FIXTURES / "catalog-valid.jsonl"
+    entry = json.loads(fixture.read_text(encoding="utf-8"))
+    entry["card_path"] = card_path
+    catalog = tmp_path / "unsafe-card-path.jsonl"
+    catalog.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+
+    report = validate_catalog_file(catalog)
+
+    assert not report.is_valid
+    assert any("card_path" in issue.location for issue in report.issues)
+
+
+def test_empty_catalog_is_valid(tmp_path: Path) -> None:
+    catalog = tmp_path / "datasets.jsonl"
+    catalog.write_text("", encoding="utf-8")
+
+    report = validate_catalog_file(catalog)
+
+    assert report.is_valid
+    assert report.checked_items == 0
+
+
+def test_valid_card_fixture() -> None:
+    report = validate_card_file(FIXTURES / "card-valid.yaml")
+
+    assert report.is_valid
+    assert report.checked_items == 1
+
+
+def test_invalid_card_fixture() -> None:
+    report = validate_card_file(FIXTURES / "card-invalid.yaml")
+
+    assert not report.is_valid
+    assert report.checked_items == 1
+    assert len(report.issues) >= 1
+
+
+def test_card_rejects_sensitive_reference_url_without_exposing_secret(tmp_path: Path) -> None:
+    card = yaml.safe_load((FIXTURES / "card-valid.yaml").read_text(encoding="utf-8"))
+    secret = "CARD-REFERENCE-SECRET"
+    card["references"][0]["url"] = f"https://example.com/doc?api_key={secret}"
+    path = tmp_path / "sensitive-reference.yaml"
+    path.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")
+
+    report = validate_card_file(path)
+
+    assert not report.is_valid
+    assert any(issue.location == "references.0.url" for issue in report.issues)
+    assert all(secret not in issue.message for issue in report.issues)
+
+
+def test_card_rejects_duplicate_yaml_key(tmp_path: Path) -> None:
+    path = tmp_path / "duplicate-key.yaml"
+    path.write_text(
+        "schema_version: 0.1.0\nschema_version: 0.1.0\n",
+        encoding="utf-8",
+    )
+
+    report = validate_card_file(path)
+
+    assert not report.is_valid
+    assert any("중복 YAML 키" in issue.message for issue in report.issues)
+
+
+def test_card_rejects_recursive_yaml_alias(tmp_path: Path) -> None:
+    path = tmp_path / "recursive-alias.yaml"
+    path.write_text("schema_version: &loop [*loop]\n", encoding="utf-8")
+
+    report = validate_card_file(path)
+
+    assert not report.is_valid
+    assert any("YAML alias" in issue.message for issue in report.issues)
+
+
+def test_card_rejects_deeply_nested_yaml_without_crashing(tmp_path: Path) -> None:
+    path = tmp_path / "deeply-nested.yaml"
+    path.write_text("value: " + "[" * 1500 + "0" + "]" * 1500, encoding="utf-8")
+
+    report = validate_card_file(path)
+
+    assert not report.is_valid
+    assert any("중첩 깊이" in issue.message for issue in report.issues)
+
+
+def test_card_rejects_deeply_nested_json_without_crashing(tmp_path: Path) -> None:
+    path = tmp_path / "deeply-nested.json"
+    path.write_text("[" * 1500 + "0" + "]" * 1500, encoding="utf-8")
+
+    report = validate_card_file(path)
+
+    assert not report.is_valid
+    assert any("중첩 깊이" in issue.message for issue in report.issues)
+
+
+def test_card_rejects_duplicate_evidence_id(tmp_path: Path) -> None:
+    card = yaml.safe_load((FIXTURES / "card-valid.yaml").read_text(encoding="utf-8"))
+    duplicate = dict(card["review"]["evidence"][0])
+    duplicate["description"] = "같은 ID를 사용하는 별도의 근거"
+    card["review"]["evidence"].append(duplicate)
+    path = tmp_path / "duplicate-evidence.yaml"
+    path.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")
+
+    report = validate_card_file(path)
+
+    assert not report.is_valid
+    assert any(
+        issue.location == "review.evidence.1.id" and "중복" in issue.message
+        for issue in report.issues
+    )
+
+
+def test_card_rejects_unknown_evidence_reference(tmp_path: Path) -> None:
+    card = yaml.safe_load((FIXTURES / "card-valid.yaml").read_text(encoding="utf-8"))
+    card["access"]["evidence_refs"] = ["missing-evidence"]
+    path = tmp_path / "unknown-evidence-reference.yaml"
+    path.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")
+
+    report = validate_card_file(path)
+
+    assert not report.is_valid
+    assert any(
+        issue.location == "access.evidence_refs.0" and "존재하지 않는" in issue.message
+        for issue in report.issues
+    )
+
+
+def test_missing_card_returns_issue(tmp_path: Path) -> None:
+    report = validate_card_file(tmp_path / "missing.yaml")
+
+    assert not report.is_valid
+    assert report.checked_items == 0

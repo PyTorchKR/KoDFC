@@ -1,0 +1,462 @@
+"""KODFC 명령줄 인터페이스."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable, Sequence
+from datetime import date
+from pathlib import Path
+from typing import cast
+
+from kodfc import __version__
+from kodfc.card_template import create_card_draft, default_card_path, write_card_draft
+from kodfc.catalog import load_catalog, search_catalog
+from kodfc.collector_workflow import collect_from_files, write_catalog_jsonl
+from kodfc.errors import KODFCError
+from kodfc.profile_output import (
+    ProfileOutputFormat,
+    render_profile,
+    write_profile_output,
+)
+from kodfc.profilers import ProfileConfig, profile_path
+from kodfc.repository import DatasetCatalogService, RepositoryConfig
+from kodfc.schema_store import available_schemas, schema_text
+from kodfc.validation import ValidationReport, validate_card_file, validate_catalog_file
+
+CommandHandler = Callable[[argparse.Namespace], int]
+
+
+def _print_report(report: ValidationReport, *, label: str) -> int:
+    if report.is_valid:
+        print(f"✓ {label}: 유효합니다. 검사 항목 {report.checked_items}개")
+        return 0
+
+    print(f"✗ {label}: 문제 {len(report.issues)}개", file=sys.stderr)
+    for issue in report.issues:
+        print(f"  - {issue.location}: {issue.message}", file=sys.stderr)
+    return 1
+
+
+def _schema_list(_: argparse.Namespace) -> int:
+    for name in available_schemas():
+        print(name)
+    return 0
+
+
+def _schema_show(args: argparse.Namespace) -> int:
+    print(schema_text(cast(str, args.name)), end="")
+    return 0
+
+
+def _catalog_validate(args: argparse.Namespace) -> int:
+    path = Path(cast(str, args.path))
+    return _print_report(validate_catalog_file(path), label=str(path))
+
+
+def _catalog_search(args: argparse.Namespace) -> int:
+    path = Path(cast(str, args.path))
+    entries = load_catalog(path)
+    matches = search_catalog(
+        entries,
+        query=cast(str | None, args.query),
+        source=cast(str | None, args.source),
+        modality=cast(str | None, args.modality),
+        task=cast(str | None, args.task),
+        language=cast(str | None, args.language),
+    )
+    for entry in matches:
+        print(json.dumps(entry, ensure_ascii=False))
+    print(f"검색 결과: {len(matches)}개", file=sys.stderr)
+    return 0
+
+
+def _catalog_collect(args: argparse.Namespace) -> int:
+    result = collect_from_files(
+        Path(cast(str, args.input)),
+        Path(cast(str, args.config)),
+        collected_at=cast(date, args.collected_at),
+        existing_catalog_path=(
+            Path(cast(str, args.existing_catalog)) if args.existing_catalog is not None else None
+        ),
+        allow_partial=cast(bool, args.allow_partial),
+    )
+    if result.errors:
+        print(
+            f"주의: {len(result.errors)}개 오류를 제외하고 "
+            f"{len(result.entries)}개 항목을 생성했습니다.",
+            file=sys.stderr,
+        )
+        for error in result.errors:
+            location = f" record={error.record_index}" if error.record_index is not None else ""
+            print(f"  - {error.code}{location}: {error.message}", file=sys.stderr)
+
+    output = cast(str | None, args.output)
+    if output is None:
+        print(result.jsonl, end="")
+    else:
+        write_catalog_jsonl(Path(output), result.jsonl)
+        print(f"수집 결과: {len(result.entries)}개 항목", file=sys.stderr)
+    return 0
+
+
+def _card_validate(args: argparse.Namespace) -> int:
+    path = Path(cast(str, args.path))
+    return _print_report(validate_card_file(path), label=str(path))
+
+
+def _card_init(args: argparse.Namespace) -> int:
+    service = _repository_service(args)
+    entry = service.get_dataset(cast(str, args.dataset_id))
+    draft = create_card_draft(
+        entry,
+        reviewer=cast(str, args.reviewer),
+        reviewed_at=cast(date, args.reviewed_at),
+    )
+    target = default_card_path(service.root, entry)
+    write_card_draft(target, draft, force=cast(bool, args.force))
+    relative_target = target.relative_to(service.root).as_posix()
+    print(relative_target)
+    if entry.get("card_path") != relative_target:
+        print(
+            "주의: 생성한 카드를 카탈로그 항목의 card_path에 연결한 뒤 "
+            "`kodfc repository status --repository-root .`를 실행하세요.",
+            file=sys.stderr,
+        )
+    return 0
+
+
+def _profile(args: argparse.Namespace) -> int:
+    sample_size = cast(int, args.sample_size)
+    configured_label_limit = cast(int | None, args.max_label_values)
+    max_label_values = (
+        configured_label_limit if configured_label_limit is not None else min(100, sample_size)
+    )
+    try:
+        config = ProfileConfig(
+            allowed_root=Path(cast(str, args.allowed_root)),
+            max_files=cast(int, args.max_files),
+            max_total_bytes=cast(int, args.max_total_bytes),
+            max_file_bytes=cast(int, args.max_file_bytes),
+            max_records=cast(int, args.max_records),
+            sample_size=sample_size,
+            seed=cast(int, args.seed),
+            label_column=cast(str | None, args.label_column),
+            max_label_values=max_label_values,
+            include_label_values=cast(bool, args.include_label_values),
+            has_header=cast(bool, args.has_header),
+            include_column_names=cast(bool, args.include_column_names),
+            max_columns=cast(int, args.max_columns),
+            max_column_name_length=cast(int, args.max_column_name_length),
+        )
+    except ValueError as error:
+        raise KODFCError(f"PROFILE_CONFIG_INVALID: {error}") from None
+
+    report = profile_path(Path(cast(str, args.input)), config=config)
+    output_format = cast(ProfileOutputFormat, args.output_format)
+    content = render_profile(report, config=config, output_format=output_format)
+    output = cast(str | None, args.output)
+    if output is None:
+        print(content, end="" if content.endswith("\n") else "\n")
+    else:
+        write_profile_output(
+            Path(output),
+            content,
+            force=cast(bool, args.force),
+            protected_input=config.allowed_root / report.input_path,
+        )
+        print(
+            f"프로파일링 결과: 파일 {report.file_count}개, "
+            f"레코드 {report.record_count}개 → {output}",
+            file=sys.stderr,
+        )
+    return 0
+
+
+def _repository_service(args: argparse.Namespace) -> DatasetCatalogService:
+    return DatasetCatalogService(
+        RepositoryConfig(
+            repository_root=Path(cast(str, args.repository_root)),
+            max_results=cast(int, getattr(args, "max_results", 50)),
+        )
+    )
+
+
+def _repository_status(args: argparse.Namespace) -> int:
+    status = _repository_service(args).get_catalog_status()
+    print(json.dumps(status, ensure_ascii=False, indent=2))
+    return 0 if bool(status["is_valid"]) else 1
+
+
+def _repository_search(args: argparse.Namespace) -> int:
+    result = _repository_service(args).search_datasets(
+        query=cast(str | None, args.query),
+        source=cast(str | None, args.source),
+        modality=cast(str | None, args.modality),
+        task=cast(str | None, args.task),
+        language=cast(str | None, args.language),
+        access_type=cast(str | None, args.access_type),
+        offset=cast(int, args.offset),
+        limit=cast(int, args.limit),
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _repository_get_dataset(args: argparse.Namespace) -> int:
+    entry = _repository_service(args).get_dataset(cast(str, args.dataset_id))
+    print(json.dumps(entry, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _repository_get_card(args: argparse.Namespace) -> int:
+    card = _repository_service(args).get_fitness_card(cast(str, args.dataset_id))
+    print(json.dumps(card, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _mcp_serve(args: argparse.Namespace) -> int:
+    from kodfc.mcp_server import run_mcp_server
+
+    config = RepositoryConfig(
+        repository_root=Path(cast(str, args.repository_root)),
+        max_results=cast(int, args.max_results),
+    )
+    run_mcp_server(config)
+    return 0
+
+
+def _add_repository_root(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--repository-root",
+        required=True,
+        help="catalog/와 cards/가 있는 KODFC 저장소 루트",
+    )
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kodfc",
+        description="한국 공공 AI 데이터셋 카탈로그와 Fitness Card를 관리합니다.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    schema = commands.add_parser("schema", help="스키마 조회")
+    schema_commands = schema.add_subparsers(dest="schema_command", required=True)
+    schema_list = schema_commands.add_parser("list", help="사용 가능한 스키마 목록")
+    schema_list.set_defaults(handler=_schema_list)
+    schema_show = schema_commands.add_parser("show", help="JSON Schema 출력")
+    schema_show.add_argument("name", choices=available_schemas())
+    schema_show.set_defaults(handler=_schema_show)
+
+    catalog = commands.add_parser("catalog", help="메타데이터 카탈로그 관리")
+    catalog_commands = catalog.add_subparsers(dest="catalog_command", required=True)
+    catalog_validate = catalog_commands.add_parser("validate", help="JSONL 카탈로그 검증")
+    catalog_validate.add_argument("path")
+    catalog_validate.set_defaults(handler=_catalog_validate)
+
+    catalog_search = catalog_commands.add_parser("search", help="카탈로그 검색")
+    catalog_search.add_argument("path")
+    catalog_search.add_argument("--query", help="이름·설명·도메인 검색어")
+    catalog_search.add_argument("--source", help="출처 ID")
+    catalog_search.add_argument("--modality", help="데이터 모달리티")
+    catalog_search.add_argument("--task", help="AI 태스크")
+    catalog_search.add_argument("--language", help="BCP 47 언어 태그")
+    catalog_search.set_defaults(handler=_catalog_search)
+
+    catalog_collect = catalog_commands.add_parser(
+        "collect",
+        help="로컬 JSON·CSV 메타데이터를 mapping 설정으로 정규화",
+    )
+    catalog_collect.add_argument("input", help="로컬 JSON 또는 CSV 일반 파일")
+    catalog_collect.add_argument("--config", required=True, help="YAML mapping config 일반 파일")
+    catalog_collect.add_argument(
+        "--collected-at",
+        required=True,
+        type=_iso_date,
+        help="수집 기준일(YYYY-MM-DD)",
+    )
+    catalog_collect.add_argument("--output", help="JSONL 출력 파일(기본 stdout)")
+    catalog_collect.add_argument(
+        "--existing-catalog",
+        help="중복 검사에 사용할 기존 JSONL 카탈로그",
+    )
+    catalog_collect.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="일부 레코드가 실패해도 검증된 항목 출력",
+    )
+    catalog_collect.set_defaults(handler=_catalog_collect)
+
+    card = commands.add_parser("card", help="Fitness Card 관리")
+    card_commands = card.add_subparsers(dest="card_command", required=True)
+    card_validate = card_commands.add_parser("validate", help="YAML/JSON 카드 검증")
+    card_validate.add_argument("path")
+    card_validate.set_defaults(handler=_card_validate)
+
+    card_init = card_commands.add_parser(
+        "init",
+        help="검증된 카탈로그 항목에서 metadata 수준 카드 초안 생성",
+    )
+    _add_repository_root(card_init)
+    card_init.add_argument("--dataset-id", required=True)
+    card_init.add_argument("--reviewer", required=True)
+    card_init.add_argument(
+        "--reviewed-at",
+        type=_iso_date,
+        default=date.today(),
+        help="초안 생성일(YYYY-MM-DD, 기본 오늘)",
+    )
+    card_init.add_argument("--force", action="store_true", help="기존 초안 덮어쓰기")
+    card_init.set_defaults(handler=_card_init)
+
+    profile = commands.add_parser(
+        "profile",
+        help="허용한 로컬 루트 안의 JSONL·CSV·TSV·TXT를 읽기 전용 분석",
+    )
+    profile.add_argument("input", help="허용 루트 기준 상대경로 또는 그 안의 절대경로")
+    profile.add_argument(
+        "--allowed-root",
+        required=True,
+        help="분석 접근을 허용할 기존 로컬 디렉터리",
+    )
+    profile.add_argument(
+        "--output-format",
+        choices=("json", "yaml", "markdown"),
+        default="json",
+    )
+    profile.add_argument("--output", help="보고서 출력 파일(기본 stdout)")
+    profile.add_argument(
+        "--force",
+        action="store_true",
+        help="교체 요청(분석 입력 보호 모드에서는 기존 파일을 덮어쓰지 않음)",
+    )
+    profile.add_argument("--sample-size", type=_positive_int, default=1_000)
+    profile.add_argument("--seed", type=int, default=0)
+    profile.add_argument("--label-column")
+    profile.add_argument(
+        "--max-label-values",
+        type=_positive_int,
+        help="라벨 집계 최대 항목 수(기본 min(100, sample-size))",
+    )
+    profile.add_argument(
+        "--include-label-values",
+        action="store_true",
+        help="JSON/YAML에 원래 라벨 값 포함(기본은 SHA-256 식별자로 대체)",
+    )
+    profile.add_argument(
+        "--include-column-names",
+        action="store_true",
+        help="JSON/YAML에 원래 열 이름 포함(기본은 SHA-256 식별자로 대체)",
+    )
+    profile.add_argument(
+        "--no-header",
+        action="store_false",
+        dest="has_header",
+        help="CSV/TSV 첫 행을 헤더가 아닌 데이터로 분석",
+    )
+    profile.add_argument("--max-files", type=_positive_int, default=1_000)
+    profile.add_argument(
+        "--max-total-bytes",
+        type=_positive_int,
+        default=256 * 1024 * 1024,
+    )
+    profile.add_argument(
+        "--max-file-bytes",
+        type=_positive_int,
+        default=64 * 1024 * 1024,
+    )
+    profile.add_argument("--max-records", type=_positive_int, default=1_000_000)
+    profile.add_argument("--max-columns", type=_positive_int, default=10_000)
+    profile.add_argument(
+        "--max-column-name-length",
+        type=_positive_int,
+        default=1_024,
+    )
+    profile.set_defaults(handler=_profile)
+
+    repository = commands.add_parser("repository", help="KODFC 저장소 통합 조회·검증")
+    repository_commands = repository.add_subparsers(
+        dest="repository_command",
+        required=True,
+    )
+
+    repository_status = repository_commands.add_parser(
+        "status",
+        help="카탈로그와 연결된 카드 상태 확인",
+    )
+    _add_repository_root(repository_status)
+    repository_status.set_defaults(handler=_repository_status)
+
+    repository_search = repository_commands.add_parser(
+        "search",
+        help="검증된 저장소에서 데이터셋 검색",
+    )
+    _add_repository_root(repository_search)
+    repository_search.add_argument("--query", help="이름·설명·도메인 검색어")
+    repository_search.add_argument("--source", help="출처 ID")
+    repository_search.add_argument("--modality", help="데이터 모달리티")
+    repository_search.add_argument("--task", help="AI 태스크")
+    repository_search.add_argument("--language", help="BCP 47 언어 태그")
+    repository_search.add_argument("--access-type", help="접근 조건")
+    repository_search.add_argument("--offset", type=int, default=0)
+    repository_search.add_argument("--limit", type=int, default=20)
+    repository_search.add_argument("--max-results", type=int, default=50)
+    repository_search.set_defaults(handler=_repository_search)
+
+    repository_get = repository_commands.add_parser(
+        "get",
+        help="dataset_id로 카탈로그 항목 조회",
+    )
+    _add_repository_root(repository_get)
+    repository_get.add_argument("dataset_id")
+    repository_get.set_defaults(handler=_repository_get_dataset)
+
+    repository_card = repository_commands.add_parser(
+        "card",
+        help="dataset_id에 연결된 Fitness Card 조회",
+    )
+    _add_repository_root(repository_card)
+    repository_card.add_argument("dataset_id")
+    repository_card.set_defaults(handler=_repository_get_card)
+
+    mcp = commands.add_parser("mcp", help="읽기 전용 MCP 실험판")
+    mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)
+    mcp_serve = mcp_commands.add_parser("serve", help="로컬 stdio MCP 서버 실행")
+    _add_repository_root(mcp_serve)
+    mcp_serve.add_argument("--max-results", type=int, default=50)
+    mcp_serve.set_defaults(handler=_mcp_serve)
+
+    return parser
+
+
+def _iso_date(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("날짜는 YYYY-MM-DD 형식이어야 합니다.") from error
+
+
+def _positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("1 이상의 정수가 필요합니다.") from error
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("1 이상의 정수가 필요합니다.")
+    return parsed
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI를 실행하고 프로세스 종료 코드를 반환한다."""
+
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    handler = cast(CommandHandler, args.handler)
+    try:
+        return handler(args)
+    except KODFCError as error:
+        print(f"오류: {error}", file=sys.stderr)
+        return 2

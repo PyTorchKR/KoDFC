@@ -1,0 +1,180 @@
+# KODFC
+
+**KODFC(Korean Public AI Dataset Fitness Cards)**는 한국의 공개·공공 AI 데이터셋을
+실제 AI/ML 프로젝트에서 활용하기 전에 필요한 정보를 일관된 형식으로 정리하고,
+로컬에서 데이터 구조와 품질 신호를 점검할 수 있게 하는 PyTorchKR 오픈소스 프로젝트입니다.
+
+KODFC는 데이터셋에 단일 점수나 순위를 부여하지 않습니다. 대신 데이터 접근 조건,
+이용 조건, 문서화 수준, 데이터 구조, 확인된 품질 신호, PyTorch 활용 가능성,
+추천 활용처와 주의사항을 근거와 함께 기록합니다.
+
+> 현재 상태: `v0.1` 기반 개발 단계. 2026-07-30 기준 AIHub 공식 메타데이터
+> 3건과 문서 기반 카드 초안 2건을 golden slice로 제공하며, 수집·정규화 CLI,
+> 텍스트·표형 로컬 프로파일러, 안전한 읽기 전용 Repository API와 로컬 stdio
+> MCP 실험판을 구현했습니다. 카탈로그와 카드는 아직 초기 검토용이며 출판 완료
+> 또는 원본 데이터 품질 검증을 뜻하지 않습니다.
+
+## 주요 기능
+
+- 여러 국내 데이터 제공처의 메타데이터를 공통 형식으로 관리하는 카탈로그
+- 데이터셋의 활용 조건과 검토 결과를 기록하는 Fitness Card 스키마
+- JSONL 카탈로그와 YAML/JSON 카드의 형식을 검사하는 CLI
+- 로컬 JSON·CSV 메타데이터와 명시적 mapping 설정을 사용하는 수집·정규화 CLI
+- 검증된 카탈로그 항목에서 사람이 검토할 Fitness Card 초안을 만드는 CLI
+- 중복 ID, 분류체계 참조, 카드 경로·ID와 근거 참조를 확인하는 의미 검증
+- 출처·모달리티·태스크·검색어 기반 카탈로그 검색
+- JSONL·CSV·TSV·TXT를 읽기 전용으로 분석하는 결정적 로컬 프로파일러
+- 원문을 포함하지 않는 JSON·YAML·Markdown 집계 보고서와 JSON Schema
+- 경로 탈출과 심볼릭 링크 이탈을 차단하는 읽기 전용 Repository API
+- 데이터셋 검색·조회, 카드·상태·스키마·분류체계 조회용 MCP 실험판
+- 이슈와 Pull Request를 통한 커뮤니티 데이터셋 등록·검토 절차
+
+지원기간에는 MCP를 **로컬 stdio 읽기 전용 실험판**으로만 제공합니다. 원격 운영,
+데이터셋 비교·추천, 임의 로컬 경로 분석, LLM·GPU 작업 연동은 카탈로그와 분석 도구가
+안정화된 이후의 후속 마일스톤입니다.
+
+## 빠른 시작
+
+Python 3.12 이상과 [uv](https://docs.astral.sh/uv/)가 필요합니다.
+
+```bash
+uv sync --all-groups
+uv run kodfc schema list
+uv run kodfc catalog validate catalog/datasets.jsonl
+uv run kodfc catalog search catalog/datasets.jsonl --task retrieval --language ko
+uv run kodfc card validate tests/fixtures/card-valid.yaml
+uv run kodfc repository status --repository-root .
+uv run kodfc profile sample.csv --allowed-root examples/profiling --output-format markdown
+```
+
+개발 검증은 다음 명령으로 실행합니다.
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest
+```
+
+## CLI
+
+```text
+kodfc schema list
+kodfc schema show catalog
+kodfc schema show fitness-card
+kodfc schema show profile-report
+kodfc catalog collect <metadata.json|csv> --config <mapping.yaml> --collected-at YYYY-MM-DD
+kodfc catalog validate <catalog.jsonl>
+kodfc catalog search <catalog.jsonl> [filters]
+kodfc card validate <card.yaml>
+kodfc card init --repository-root <path> --dataset-id <id> --reviewer <name>
+kodfc profile <input> --allowed-root <path> [limits/output options]
+kodfc repository status --repository-root <path>
+kodfc repository search --repository-root <path> [filters]
+kodfc repository get --repository-root <path> <dataset-id>
+kodfc repository card --repository-root <path> <dataset-id>
+kodfc mcp serve --repository-root <path>
+```
+
+CLI의 출력과 오류 메시지는 한글을 기본으로 하며, 명령어·스키마 필드·Python 공개 API는
+영어 식별자를 사용합니다.
+
+## 저장소 구조
+
+```text
+.
+├── catalog/                 # 데이터셋 목록, 출처, 분류체계
+├── cards/                   # 출처별 Fitness Card
+├── schemas/                 # JSON Schema v0.1
+├── examples/                # 수집 mapping과 프로파일링용 가상 예제
+├── src/kodfc/               # 수집기, 프로파일러, Repository API, CLI와 MCP
+├── tests/                   # 스키마·CLI·수집·프로파일링·MCP 테스트
+├── docs/                    # 스키마, 정책, 로드맵 문서
+└── .github/                 # 이슈·PR 템플릿과 CI
+```
+
+## 스키마 v0.1의 원칙
+
+1. **근거 우선**: 판단에는 출처 문서, 공개 샘플, 로컬 분석 결과 등의 근거를 연결합니다.
+2. **검토 범위 명시**: 문서만 검토했는지, 샘플이나 전체 데이터를 분석했는지 구분합니다.
+3. **단일 점수 금지**: 종합 점수 대신 항목별 상태와 주의사항을 제공합니다.
+4. **미확인 상태 허용**: 확인하지 못한 정보를 추정하여 채우지 않고 `not_assessed`로 남깁니다.
+5. **원본 데이터 비포함**: 승인·이용 제한이 있는 원본 데이터는 저장소에 재배포하지 않습니다.
+
+자세한 필드와 작성 규칙은 [스키마 v0.1 문서](docs/schema-v0.1.md)를 참고하세요.
+
+## 메타데이터 수집과 로컬 프로파일링
+
+수집기는 외부 사이트에 직접 접속하지 않습니다. 사용자가 확보한 로컬 JSON·CSV 파일과
+명시적인 YAML mapping만 입력받아 결정적인 ID와 v0.1 카탈로그 항목을 만듭니다.
+
+```bash
+uv run kodfc catalog collect examples/collectors/metadata.example.json \
+  --config examples/collectors/mapping.example.yaml \
+  --collected-at 2026-07-30
+```
+
+프로파일러는 `--allowed-root` 안의 지원 파일만 안전한 스냅샷으로 읽습니다. 원본
+레코드는 보고서에 포함하지 않으며 라벨 값과 열 이름은 기본적으로 SHA-256 식별자로
+대체합니다. 분석 입력과 분석 디렉터리 내부에는 보고서를 쓸 수 없고 기존 출력도
+덮어쓰지 않습니다.
+
+```bash
+uv run kodfc profile sample.csv \
+  --allowed-root examples/profiling \
+  --output-format json \
+  --output /tmp/kodfc-profile.json
+```
+
+설정 형식과 안전 경계는 [수집 가이드](docs/collection-guide.md)와
+[프로파일링 가이드](docs/profiling-guide.md)를 참고하세요.
+
+## 데이터 이용 원칙
+
+KODFC 저장소에는 데이터셋의 메타데이터, 공개 문서에 근거한 평가 카드, 분석 코드와
+재현 절차만 포함합니다. 원본 데이터, 승인받은 샘플, 개인정보 또는 이용 조건상
+재배포할 수 없는 파생 데이터는 포함하지 않습니다. 자세한 내용은
+[데이터 이용 정책](docs/data-usage-policy.md)을 참고하세요.
+
+## 기여하기
+
+새 데이터셋 등록, 카드 작성, 출처 확인, 스키마 개선, 프로파일러 개발, PyTorch 예제와
+문서 개선을 환영합니다. 시작하기 전에 [CONTRIBUTING.md](CONTRIBUTING.md)와
+[행동강령](CODE_OF_CONDUCT.md)을 확인해 주세요.
+
+## MCP 읽기 전용 실험판
+
+MCP 서버는 저장소 위치를 암묵적으로 추측하지 않습니다. `catalog/`와 `cards/`가 있는
+저장소 경로를 명시해야 하며, 호스트 설정에서는 절대경로 사용을 권장합니다.
+
+```bash
+uv run kodfc mcp serve --repository-root /absolute/path/to/KoDFC
+```
+
+또는 전용 진입점을 사용할 수 있습니다.
+
+```bash
+uv run kodfc-mcp --repository-root /absolute/path/to/KoDFC
+```
+
+제공하는 MCP 도구는 `search_datasets`, `get_dataset`, `get_fitness_card`,
+`get_catalog_status`, `get_schema`, `get_taxonomy`입니다. 여기서 카드는 편집·출판 완료를
+뜻하는 것이 아니라 스키마·연결 무결성 검사를 통과한 문서입니다. 서버는 원본 데이터나 카드에
+기록된 artifact를 열지 않고, 외부 URL을 요청하지 않으며, 카탈로그에 안전하게 연결된
+카드만 읽습니다. `get_schema`는 카탈로그·카드·프로파일 리포트 스키마를 조회할 수 있지만,
+MCP에서 로컬 프로파일러를 실행하지는 않습니다. 설정 예시와 보안 경계는
+[MCP 실험판 문서](docs/mcp-preview.md)를 참고하세요.
+
+## 로드맵
+
+지원기간에는 카탈로그·평가 카드·검증 도구·로컬 프로파일링·문서화와 커뮤니티 기여
+체계를 완성하는 데 집중합니다. 읽기 전용 MCP 실험판은 지원기간에 검증하되, 운영형
+MCP와 추천·비교·프로파일링 연동은 지원기간 이후 마일스톤입니다.
+세부 일정은 [개발 로드맵](docs/roadmap.md)에, 최신 근거 기반 진행 상태는
+[로드맵 구현 상태](docs/roadmap-status.md)에 정리되어 있습니다.
+
+## 라이선스
+
+코드는 [Apache License 2.0](LICENSE)으로 배포합니다. 데이터셋 메타데이터와 평가 문서에
+적용되는 원출처의 이용 조건은 별도로 확인해야 하며, KODFC의 코드 라이선스가 원본
+데이터의 이용 권한을 부여하지 않습니다.

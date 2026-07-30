@@ -1,0 +1,20 @@
+{
+  "response": {
+    "datasets": [
+      {
+        "id": "sample-001",
+        "title": "KODFC 수집 예시 데이터셋",
+        "description": "수집 CLI 동작을 보여주기 위한 가상 메타데이터입니다.",
+        "url": "https://example.com/kodfc/sample-001",
+        "domains": ["general"],
+        "modalities": ["text"],
+        "tasks": ["classification"],
+        "languages": ["ko"],
+        "access": {
+          "type": "open",
+          "sample_available": false
+        }
+      }
+    ]
+  }
+}

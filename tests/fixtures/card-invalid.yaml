@@ -1,0 +1,5 @@
+schema_version: 0.1.0
+card_id: INVALID CARD ID
+dataset_id: example
+title:
+  ko: 필수 필드가 없는 카드

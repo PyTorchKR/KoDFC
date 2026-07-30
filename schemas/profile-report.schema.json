@@ -1,0 +1,577 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.1/profile-report.schema.json",
+  "title": "KODFC Local Dataset Profile Report v0.1",
+  "description": "원본 레코드를 포함하지 않는 KODFC 로컬 데이터셋 프로파일링 집계 보고서",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "tool_version",
+    "input_fingerprint",
+    "input_path",
+    "profile_type",
+    "formats",
+    "supported_formats",
+    "file_count",
+    "total_size_bytes",
+    "record_count",
+    "empty_record_count",
+    "invalid_record_count",
+    "sampling",
+    "record_length",
+    "files",
+    "columns",
+    "label_column",
+    "column_name_mode",
+    "has_header",
+    "label_value_mode",
+    "label_distribution",
+    "duplicate_signal",
+    "warnings",
+    "limits",
+    "reproduction_command"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "tool_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$",
+      "maxLength": 64
+    },
+    "input_fingerprint": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "input_path": {
+      "$ref": "#/$defs/relative_path"
+    },
+    "profile_type": {
+      "enum": [
+        "text",
+        "tabular",
+        "mixed"
+      ]
+    },
+    "formats": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/file_format"
+      }
+    },
+    "supported_formats": {
+      "const": [
+        "csv",
+        "jsonl",
+        "tsv",
+        "txt"
+      ]
+    },
+    "file_count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000
+    },
+    "total_size_bytes": {
+      "$ref": "#/$defs/byte_count"
+    },
+    "record_count": {
+      "$ref": "#/$defs/record_count"
+    },
+    "empty_record_count": {
+      "$ref": "#/$defs/record_count"
+    },
+    "invalid_record_count": {
+      "$ref": "#/$defs/record_count"
+    },
+    "sampling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "strategy",
+        "seed",
+        "requested_size",
+        "population_size",
+        "analyzed_size"
+      ],
+      "properties": {
+        "strategy": {
+          "const": "deterministic_reservoir"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807
+        },
+        "requested_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "population_size": {
+          "$ref": "#/$defs/record_count"
+        },
+        "analyzed_size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      }
+    },
+    "record_length": {
+      "$ref": "#/$defs/numeric_summary"
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/file_profile"
+      }
+    },
+    "columns": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/column_profile"
+      }
+    },
+    "label_column": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "column_name_mode": {
+      "enum": [
+        "sha256",
+        "plain"
+      ]
+    },
+    "has_header": {
+      "type": "boolean"
+    },
+    "label_value_mode": {
+      "enum": [
+        "sha256",
+        "plain"
+      ]
+    },
+    "label_distribution": {
+      "type": "object",
+      "maxProperties": 10001,
+      "propertyNames": {
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/positive_integer"
+      }
+    },
+    "duplicate_signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unique_record_count",
+        "duplicate_record_count",
+        "duplicate_ratio",
+        "method"
+      ],
+      "properties": {
+        "unique_record_count": {
+          "$ref": "#/$defs/non_negative_integer"
+        },
+        "duplicate_record_count": {
+          "$ref": "#/$defs/non_negative_integer"
+        },
+        "duplicate_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "method": {
+          "const": "sha256_format_aware_canonical_record"
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_files",
+        "max_total_bytes",
+        "max_file_bytes",
+        "max_records",
+        "sample_size",
+        "max_label_values",
+        "max_columns",
+        "max_column_name_length"
+      ],
+      "properties": {
+        "max_files": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "max_total_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 68719476736
+        },
+        "max_file_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 68719476736
+        },
+        "max_records": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        },
+        "sample_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "max_label_values": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "max_columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "max_column_name_length": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 1024
+        }
+      }
+    },
+    "reproduction_command": {
+      "type": "string",
+      "pattern": "^kodfc profile(?: |$)",
+      "minLength": 13,
+      "maxLength": 16384
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "label_value_mode": {
+            "const": "sha256"
+          }
+        },
+        "required": [
+          "label_value_mode"
+        ]
+      },
+      "then": {
+        "properties": {
+          "label_distribution": {
+            "propertyNames": {
+              "pattern": "^(?:sha256:[a-f0-9]{16}|__other__)$"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "label_value_mode": {
+            "const": "plain"
+          }
+        },
+        "required": [
+          "label_value_mode"
+        ]
+      },
+      "then": {
+        "properties": {
+          "label_distribution": {
+            "propertyNames": {
+              "pattern": "^(?:value:(?!.*[\\u0000-\\u001F\\u007F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]).+|__other__)$"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "column_name_mode": {
+            "const": "sha256"
+          }
+        },
+        "required": [
+          "column_name_mode"
+        ]
+      },
+      "then": {
+        "properties": {
+          "label_column": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^sha256:[a-f0-9]{16}$"
+          },
+          "columns": {
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/column_profile"
+                },
+                {
+                  "properties": {
+                    "name": {
+                      "pattern": "^sha256:[a-f0-9]{16}$"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "files": {
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/file_profile"
+                },
+                {
+                  "properties": {
+                    "columns": {
+                      "items": {
+                        "pattern": "^sha256:[a-f0-9]{16}$"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "non_negative_integer": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "positive_integer": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854775807
+    },
+    "byte_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 68719476736
+    },
+    "record_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000
+    },
+    "relative_path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*\\\\)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\u0000-\\u001F]+$"
+    },
+    "file_format": {
+      "enum": [
+        "csv",
+        "jsonl",
+        "tsv",
+        "txt"
+      ]
+    },
+    "numeric_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "minimum",
+        "maximum",
+        "mean"
+      ],
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/non_negative_integer"
+        },
+        "minimum": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "maximum": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "mean": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "count": {
+                "const": 0
+              }
+            },
+            "required": [
+              "count"
+            ]
+          },
+          "then": {
+            "properties": {
+              "minimum": {
+                "type": "null"
+              },
+              "maximum": {
+                "type": "null"
+              },
+              "mean": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "minimum": {
+                "type": "integer"
+              },
+              "maximum": {
+                "type": "integer"
+              },
+              "mean": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "file_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "format",
+        "size_bytes",
+        "record_count",
+        "empty_record_count",
+        "invalid_record_count",
+        "columns"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/relative_path"
+        },
+        "format": {
+          "$ref": "#/$defs/file_format"
+        },
+        "size_bytes": {
+          "$ref": "#/$defs/byte_count"
+        },
+        "record_count": {
+          "$ref": "#/$defs/record_count"
+        },
+        "empty_record_count": {
+          "$ref": "#/$defs/record_count"
+        },
+        "invalid_record_count": {
+          "$ref": "#/$defs/record_count"
+        },
+        "columns": {
+          "type": "array",
+          "maxItems": 100000,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^(?!.*[\\u0000-\\u001F\\u007F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]).+$"
+          }
+        }
+      }
+    },
+    "column_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "analyzed_records",
+        "present_count",
+        "missing_count",
+        "empty_count",
+        "non_empty_count",
+        "unique_non_empty_count",
+        "value_length"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^(?!.*[\\u0000-\\u001F\\u007F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]).+$"
+        },
+        "analyzed_records": {
+          "$ref": "#/$defs/non_negative_integer"
+        },
+        "present_count": {
+          "$ref": "#/$defs/non_negative_integer"
+        },
+        "missing_count": {
+          "$ref": "#/$defs/non_negative_integer"
+        },
+        "empty_count": {
+          "$ref": "#/$defs/non_negative_integer"
+        },
+        "non_empty_count": {
+          "$ref": "#/$defs/non_negative_integer"
+        },
+        "unique_non_empty_count": {
+          "$ref": "#/$defs/non_negative_integer"
+        },
+        "value_length": {
+          "$ref": "#/$defs/numeric_summary"
+        }
+      }
+    }
+  }
+}

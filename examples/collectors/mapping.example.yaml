@@ -1,0 +1,27 @@
+version: 0.1.0
+format: json
+source:
+  id: community
+  name: 커뮤니티 예시
+records_path: response.datasets
+fields:
+  dataset_url: url
+  source_dataset_id: id
+  name_ko: title
+  description_ko: description
+  domains: domains
+  modalities: modalities
+  tasks: tasks
+  languages: languages
+  access_type: access.type
+  sample_available: access.sample_available
+defaults:
+  domains: [other]
+  modalities: [other]
+  tasks: [other]
+  languages: [und]
+  access_type: unknown
+  redistribution: unknown
+  commercial_use: unknown
+  attribution_required: null
+  status: indexed
