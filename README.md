@@ -27,7 +27,8 @@ KODFC는 데이터셋에 단일 점수나 순위를 부여하지 않습니다. �
 - JSONL·CSV·TSV·TXT를 읽기 전용으로 분석하는 결정적 로컬 프로파일러
 - 원문을 포함하지 않는 JSON·YAML·Markdown 집계 보고서와 JSON Schema
 - 경로 탈출과 심볼릭 링크 이탈을 차단하는 읽기 전용 Repository API
-- 구조 상태를 목표 수량과 분리하고 고정 JSONL 승인 레코드를 실제 값과 대조하는 audit
+- 구조 상태와 카탈로그·카드·profile·PyTorch 목표 인정/제외 근거를 분리하고,
+  고정 JSONL 승인 레코드를 실제 값과 대조하는 acceptance audit
 - 데이터셋 검색·조회, 카드·상태·스키마·분류체계 조회용 MCP 실험판
 - 이슈와 Pull Request를 통한 커뮤니티 데이터셋 등록·검토 절차
 

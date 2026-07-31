@@ -191,3 +191,13 @@ uv run kodfc repository audit --repository-root .
 검증된 acceptance record가 없는 공식 출처 대조, owner 승인과 실제 사람 reviewer 여부는
 추정하지 않고 `not_verifiable` 사유로 제외합니다. 출력 의미와 안전 경계는
 [acceptance audit 문서](acceptance-audit.md)를 참고하세요.
+
+`repository audit`는 `local_profile` evidence가 연결한 JSON/YAML 보고서를
+`reports/profiles/<dataset-id>/` 아래에서만 no-follow 방식으로 읽습니다. 저장소 기여
+보고서는 schema-valid해야 하며 카드와 일치하는 `dataset_id`, `execution_environment`, 공개용
+열·라벨 해시 모드를 포함해야 합니다. 같은 경로·inode·`input_fingerprint`의 중복과 카드당
+16개를 넘는 보고서 evidence는 거부합니다. `loader_verified`·`baseline_verified` 카드의 PyTorch
+artifact는 `examples/pytorch/<dataset-id>/` 아래 일반 파일 여부만 확인하고 Python 코드를
+import하거나 실행하지 않으며 카드당 32개로 제한합니다. 실제 CPU 실행은 정적 검사로
+추론하지 않습니다.
+Profile artifact 통과는 사람 검토·owner 승인을 뜻하지 않으며 최종 카드 수량과 분리됩니다.

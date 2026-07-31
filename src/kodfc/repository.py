@@ -22,6 +22,15 @@ from kodfc.acceptance import (
     assess_fitness_card,
 )
 from kodfc.acceptance_records import AcceptanceRecordReport, load_acceptance_records
+from kodfc.artifact_audit import (
+    MAX_PROFILE_REPORT_REFERENCES,
+    MAX_PYTORCH_ARTIFACT_REFERENCES,
+    ArtifactAuditReport,
+    ArtifactFileSnapshot,
+    ArtifactTextSnapshot,
+    AuditableCard,
+    audit_card_artifacts,
+)
 from kodfc.catalog import CatalogEntry, search_catalog
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
@@ -52,6 +61,7 @@ TAXONOMY_DOCUMENT_FIELDS: Final[frozenset[str]] = frozenset(
     {"schema_version", "modalities", "tasks", "domains"}
 )
 TAXONOMY_VALUE_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+type CardFileSnapshot = tuple[ArtifactTextSnapshot, str, tuple[str, ...]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +116,7 @@ class RepositoryAuditReport:
     acceptance_records: AcceptanceRecordReport
     catalog: AcceptanceCategoryReport
     fitness_cards: AcceptanceCategoryReport
+    artifacts: ArtifactAuditReport
 
     @property
     def is_structurally_valid(self) -> bool:
@@ -130,6 +141,10 @@ class RepositoryAuditReport:
                 "card_eligible_statuses": sorted(ELIGIBLE_CARD_STATUSES),
                 "final_release_card_status": "published",
                 "unverifiable_evidence_is_excluded": True,
+                "artifact_acceptance_is_final_goal_count": False,
+                "final_profile_count_requires_fitness_card_acceptance": True,
+                "profile_report_reference_limit_per_card": MAX_PROFILE_REPORT_REFERENCES,
+                "pytorch_artifact_reference_limit_per_card": MAX_PYTORCH_ARTIFACT_REFERENCES,
             },
             "read_only": True,
             "structural_status": self.structural_status.as_dict(),
@@ -137,6 +152,7 @@ class RepositoryAuditReport:
             "acceptance": {
                 "catalog": self.catalog.as_dict(),
                 "fitness_cards": self.fitness_cards.as_dict(),
+                **self.artifacts.as_dict(),
             },
             "limitations": [
                 (
@@ -148,8 +164,12 @@ class RepositoryAuditReport:
                     "owner 승인을 추정하지 않습니다."
                 ),
                 (
-                    "profile report와 PyTorch artifact는 현재 audit 수량 범위가 아니며 "
-                    "어떤 참조 파일도 열지 않습니다."
+                    "PyTorch artifact는 정적으로 일반 파일 여부만 확인하며 import하거나 "
+                    "실행하지 않으므로 실제 CPU 실행 성공은 증명하지 않습니다."
+                ),
+                (
+                    "profile report에서는 집계 보고서만 읽고 원본 데이터 경로는 열지 않으며, "
+                    "공개용 해시 모드도 익명화를 보장하지 않습니다."
                 ),
             ],
         }
@@ -354,6 +374,10 @@ class DatasetCatalogService:
         return copy.deepcopy(cast(dict[str, Any], document))
 
     def _read_card_snapshot(self, card_path: str) -> tuple[str, str]:
+        snapshot, suffix, _parts = self._read_card_file_snapshot(card_path)
+        return snapshot.content, suffix
+
+    def _read_card_file_snapshot(self, card_path: str) -> CardFileSnapshot:
         candidate = PurePosixPath(card_path)
         if (
             candidate.is_absolute()
@@ -365,7 +389,7 @@ class DatasetCatalogService:
             raise KODFCError("CARD_PATH_INVALID: 안전하지 않은 Fitness Card 경로입니다.")
 
         return (
-            _read_relative_text(
+            _read_relative_text_snapshot(
                 self._cards_descriptor,
                 candidate.parts[1:],
                 max_bytes=MAX_CARD_BYTES,
@@ -374,9 +398,14 @@ class DatasetCatalogService:
                 label="Fitness Card",
             ),
             candidate.suffix.casefold(),
+            tuple(candidate.parts),
         )
 
-    def validate_repository(self) -> RepositoryReport:
+    def validate_repository(
+        self,
+        *,
+        _card_snapshots: dict[str, CardFileSnapshot] | None = None,
+    ) -> RepositoryReport:
         """연결된 카드와 연결되지 않은 카드 파일의 무결성을 모두 검사한다."""
 
         discovered_cards, discovery_issues = _discover_card_paths(self._cards_descriptor)
@@ -394,8 +423,13 @@ class DatasetCatalogService:
             linked_card_count += 1
             linked_card_paths.add(card_path)
             try:
-                content, suffix = self._read_card_snapshot(card_path)
-                document, report = parse_and_validate_card_content(content, suffix=suffix)
+                snapshot, suffix, path_parts = self._read_card_file_snapshot(card_path)
+                if _card_snapshots is not None:
+                    _card_snapshots[dataset_id] = (snapshot, suffix, path_parts)
+                document, report = parse_and_validate_card_content(
+                    snapshot.content,
+                    suffix=suffix,
+                )
             except KODFCError as error:
                 issues.append(
                     ValidationIssue(location=f"{dataset_id}.card_path", message=str(error))
@@ -477,19 +511,22 @@ class DatasetCatalogService:
     def audit_repository(self) -> RepositoryAuditReport:
         """구조 상태와 공개 목표 인정 후보를 보수적으로 판정한다.
 
-        catalog와 cards 스냅샷 및 고정 ``acceptance/records.jsonl``만 읽는다. 카드가
-        가리키는 profile report, PyTorch artifact 또는 기타 상대경로는 열거나 따라가지
-        않는다. 검증된 record가 없는 사람 검토와 owner 승인은 ``not_verifiable``로
-        제외한다.
+        catalog·card 스냅샷과 고정 ``acceptance/records.jsonl``을 검증한다. 카드가
+        연결한 공개 profile report만 고정 저장소 루트 FD로 읽고, PyTorch artifact는
+        일반 파일 여부만 확인한다. Python artifact와 원본 데이터는 열거나 실행하지 않는다.
+        검증된 record가 없는 사람 검토·owner 승인과 실제 CPU 실행은
+        ``not_verifiable``로 제외한다.
         """
 
-        structural_status = self.validate_repository()
+        card_snapshots: dict[str, CardFileSnapshot] = {}
+        structural_status = self.validate_repository(_card_snapshots=card_snapshots)
         acceptance_records = load_acceptance_records(
             self.root,
             known_dataset_ids=set(self._index),
         )
         catalog_decisions: list[AcceptanceDecision] = []
         card_decisions: list[AcceptanceDecision] = []
+        auditable_cards: list[AuditableCard] = []
 
         for entry in self._entries:
             dataset_id = cast(str, entry["dataset_id"])
@@ -513,21 +550,32 @@ class DatasetCatalogService:
                 continue
 
             card: dict[str, Any] | None = None
-            try:
-                content, suffix = self._read_card_snapshot(card_path)
-                document, card_report = parse_and_validate_card_content(
-                    content,
-                    suffix=suffix,
-                )
-            except KODFCError:
+            card_snapshot = card_snapshots.get(dataset_id)
+            if card_snapshot is None:
                 repository_integrity = False
             else:
+                snapshot, suffix, path_parts = card_snapshot
+                document, card_report = parse_and_validate_card_content(
+                    snapshot.content,
+                    suffix=suffix,
+                )
                 if isinstance(document, dict) and document.get("dataset_id") == dataset_id:
                     card = cast(dict[str, Any], document)
                 if not card_report.is_valid or card is None:
                     repository_integrity = False
 
             card_record_verified = acceptance_records.fitness_card_verified(dataset_id, card)
+            if card is not None:
+                auditable_cards.append(
+                    AuditableCard(
+                        dataset_id=dataset_id,
+                        card=card,
+                        repository_integrity=repository_integrity,
+                        card_path_parts=path_parts,
+                        snapshot_identity=snapshot.identity,
+                        snapshot_state=snapshot.state,
+                    )
+                )
             card_decisions.append(
                 assess_fitness_card(
                     dataset_id,
@@ -538,12 +586,55 @@ class DatasetCatalogService:
                 )
             )
 
+        artifact_report = audit_card_artifacts(
+            auditable_cards,
+            read_text=self._read_audit_artifact,
+            inspect_file=self._inspect_audit_artifact,
+        )
         return RepositoryAuditReport(
             structural_status=structural_status,
             acceptance_records=acceptance_records.report,
             catalog=AcceptanceCategoryReport.from_decisions(catalog_decisions),
             fitness_cards=AcceptanceCategoryReport.from_decisions(card_decisions),
+            artifacts=artifact_report,
         )
+
+    def _read_audit_artifact(
+        self,
+        parts: tuple[str, ...],
+        max_bytes: int,
+    ) -> ArtifactTextSnapshot | None:
+        try:
+            return _read_relative_text_snapshot(
+                self._root_descriptor,
+                parts,
+                max_bytes=max_bytes,
+                missing_code="ARTIFACT_NOT_FOUND",
+                invalid_code="ARTIFACT_INVALID",
+                label="artifact",
+            )
+        except KODFCError:
+            return None
+
+    def _inspect_audit_artifact(
+        self,
+        parts: tuple[str, ...],
+    ) -> ArtifactFileSnapshot | None:
+        descriptor = -1
+        try:
+            descriptor = _open_relative_file(self._root_descriptor, parts)
+            status_result = os.fstat(descriptor)
+            if not stat.S_ISREG(status_result.st_mode):
+                return None
+            return ArtifactFileSnapshot(
+                identity=(status_result.st_dev, status_result.st_ino),
+                state=_snapshot_identity(status_result),
+            )
+        except (KODFCError, OSError):
+            return None
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
 
     def get_schema(self, name: str) -> dict[str, Any]:
         """번들된 KODFC JSON Schema를 반환한다."""
@@ -760,7 +851,7 @@ def _open_relative_file(directory_descriptor: int, parts: tuple[str, ...]) -> in
             current_descriptor = next_descriptor
         return os.open(
             parts[-1],
-            _secure_open_flags(),
+            _secure_open_flags() | getattr(os, "O_NONBLOCK", 0),
             dir_fd=current_descriptor,
         )
     finally:
@@ -905,6 +996,25 @@ def _read_relative_text(
     invalid_code: str,
     label: str,
 ) -> str:
+    return _read_relative_text_snapshot(
+        directory_descriptor,
+        parts,
+        max_bytes=max_bytes,
+        missing_code=missing_code,
+        invalid_code=invalid_code,
+        label=label,
+    ).content
+
+
+def _read_relative_text_snapshot(
+    directory_descriptor: int,
+    parts: tuple[str, ...],
+    *,
+    max_bytes: int,
+    missing_code: str,
+    invalid_code: str,
+    label: str,
+) -> ArtifactTextSnapshot:
     descriptor = -1
     try:
         descriptor = _open_relative_file(directory_descriptor, parts)
@@ -933,9 +1043,14 @@ def _read_relative_text(
     if len(payload) > max_bytes:
         raise KODFCError(f"{invalid_code}: {label}이 허용 크기를 초과합니다.")
     try:
-        return payload.decode("utf-8")
+        content = payload.decode("utf-8")
     except UnicodeDecodeError as error:
         raise KODFCError(f"{invalid_code}: {label}은 UTF-8이어야 합니다.") from error
+    return ArtifactTextSnapshot(
+        content=content,
+        identity=(after.st_dev, after.st_ino),
+        state=_snapshot_identity(after),
+    )
 
 
 def _snapshot_identity(status_result: os.stat_result) -> tuple[int, int, int, int, int]:

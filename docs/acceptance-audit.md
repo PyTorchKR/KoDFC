@@ -14,12 +14,21 @@ uv run kodfc repository audit --repository-root .
 무결성 문제를 담습니다. `acceptance_records`는 고정 경로의 승인 레코드 파일 상태를
 담습니다.
 
+`acceptance_records`에는 다음 값이 있습니다.
+
 - `path`: 항상 `acceptance/records.jsonl`
 - `present`: 고정 파일이 실제로 있었는지 여부
 - `checked_items`, `record_count`: 읽은 비어 있지 않은 행과 스키마가 유효한 고유 레코드 수
 - `is_valid`, `issue_count`, `issues`: 파일·스키마·대조 검증 결과와 한국어 오류
 
-`acceptance.catalog`와 `acceptance.fitness_cards`는 각각 다음 값을 담습니다.
+`acceptance` 아래에는 네 카테고리가 있습니다.
+
+- `catalog`: 공개 카탈로그 목표 후보
+- `fitness_cards`: 사람 검토 Fitness Card 목표 후보
+- `profile_reports`: 카드가 실제 분석 범위 또는 `local_profile` evidence를 주장한 보고서
+- `pytorch_artifacts`: `loader_verified` 또는 `baseline_verified`를 주장한 카드의 예제
+
+각 카테고리는 다음 값을 담습니다.
 
 - `total_count`, `accepted_count`, `excluded_count`
 - 정렬된 `accepted_ids`, `excluded_ids`
@@ -111,22 +120,65 @@ Fitness Card는 저장소 연결·스키마 무결성, `in_review` 또는 `publi
 보수적으로 제외합니다. 현재 golden 카탈로그와 카드 초안에는 승인 레코드를 만들지
 않으므로 사람 검토 목표 수량은 그대로 0입니다.
 
+### Profile report
+
+`profile_reports` 후보는 다음 조건을 모두 통과해야 인정됩니다.
+
+- 카드의 `review.status`가 `in_review` 또는 `published`
+- 카드의 `review.level`이 `local_profile` 또는 `baseline`
+- `review.evidence[type=local_profile].uri`가 하나 이상 존재
+- URI가 `reports/profiles/<dataset-id>/` 아래의 정규화된 저장소 상대경로
+- suffix가 `.json`, `.yaml`, `.yml` 중 하나이고 16MiB 이하의 일반 파일
+- `profile-report` v0.1 스키마 검증 통과
+- 보고서 `dataset_id`가 카드와 일치하고 `execution_environment`가 존재
+- 공개 기본값인 `column_name_mode: sha256`, `label_value_mode: sha256` 사용
+- 카드당 `local_profile` evidence가 16개 이하
+- 같은 경로·파일 inode·`input_fingerprint`를 다른 evidence 또는 카드에서 중복 사용하지 않음
+
+외부 URL이나 저장소 밖의 로컬 보고서는 카드의 참고 근거로 남길 수 있지만 KODFC 저장소의
+실제 profile report 수량에는 포함하지 않습니다. 보고서의 JSON/YAML 파싱·스키마 오류나
+내용은 audit JSON으로 복사하지 않고 고정된 실패 사유만 출력합니다.
+
+`profile_reports.accepted_count`는 저장소에 연결된 **정적 artifact 조건**을 통과한 수량입니다.
+사람 reviewer와 card owner 승인까지 포함한 최종 “실제 profile 카드” 수량이 아닙니다. 최종
+목표 수량은 이 ID와 `fitness_cards` acceptance 및 별도 owner 승인 기록의 교집합으로
+산정해야 하며, JSON `policy.artifact_acceptance_is_final_goal_count`도 `false`로 고정됩니다.
+
+### PyTorch artifact
+
+`pytorch_artifacts` 후보는 모든 artifact가
+`examples/pytorch/<dataset-id>/` 아래의 정규화된 상대경로여야 합니다. `dataset`과
+`dataloader` kind가 모두 필요하며 두 kind는 `.py` 일반 파일을 가리켜야 합니다. notebook,
+baseline과 report도 kind별 허용 suffix를 사용해야 하며, 심볼릭 링크와 같은 경로·inode의
+중복 사용은 거부합니다. 카드당 artifact는 32개로 제한하고 한도를 초과하면 어떤 artifact
+callback도 실행하지 않은 채 제외합니다.
+
+audit는 Python 파일을 import하거나 실행하지 않고 내용도 읽지 않습니다. 카드의
+`tested_environments`에 CPU 선언이 있는지는 정적으로 확인하지만 실제 CPU 실행 성공은
+추론하지 않습니다. 따라서 `PYTORCH_CPU_EXECUTION`은 별도 실행 증거 형식이 도입될 때까지
+`not_verifiable`이며 해당 목표 후보는 보수적으로 제외됩니다.
+
 ## 안전 경계
 
 audit는 읽기 전용입니다. 저장소 루트, `acceptance` 디렉터리와 `records.jsonl`을 고정
 descriptor로 열고 각 단계에서 심볼릭 링크를 거부합니다. 파일은 최대 8MiB, UTF-8 JSONL,
 문서 깊이 32단계로 제한합니다. 읽는 동안 파일 identity가 바뀌면 거부합니다.
 
-다음 파일만 읽습니다.
+artifact 검사도 기존 Repository API와 같은 고정 디렉터리 descriptor 및 심볼릭 링크 거부
+규칙을 사용합니다. audit가 읽는 텍스트는 다음으로 제한됩니다.
 
 - `catalog/datasets.jsonl`, `catalog/sources.yaml`, `catalog/taxonomy.yaml`
 - 카탈로그 `card_path`로 연결된 `cards/` 아래 YAML 또는 JSON 카드
 - `acceptance/records.jsonl`
+- 안전한 `local_profile` evidence가 연결한 `reports/profiles/<dataset-id>/` 아래 JSON/YAML
+  집계 보고서
 
-카드의 evidence URI, acceptance record의 PR URL, profile report 경로,
-`pytorch.artifacts`와 원본 데이터 경로는 열거나 따라가지 않습니다. profile report와
-PyTorch 예제의 수량 산정은 해당 연결·승인 스키마가 구현되기 전까지 이 audit의 범위가
-아닙니다.
+PyTorch artifact는 고정 루트 FD에서 no-follow·nonblocking 방식으로 열어 일반 파일과
+inode만 확인하고 내용은 읽지 않습니다. profile report도 nonblocking open 뒤 일반 파일임을
+확인하므로 FIFO가 audit를 대기시키지 못합니다. 절대경로, `..`, 역슬래시, 비정규화 경로,
+잘못된 suffix, symlink와 읽는 중 바뀐 profile snapshot은 거부합니다. artifact 검사 뒤 카드
+경로를 같은 방식으로 다시 열어 처음 읽은 inode와 일치하는지도 확인합니다. 원본 데이터와
+보고서의 `input_path`, acceptance record의 PR URL은 열지 않고 외부 URL도 요청하지 않습니다.
 
 Python API에서는 같은 판정을 다음과 같이 얻습니다.
 
@@ -138,4 +190,6 @@ from kodfc import DatasetCatalogService, RepositoryConfig
 service = DatasetCatalogService(RepositoryConfig(repository_root=Path(".")))
 report = service.audit_repository()
 payload = report.as_dict()
+profile_ids = report.artifacts.profile_reports.accepted
+pytorch_reasons = report.artifacts.pytorch_artifacts.excluded
 ```

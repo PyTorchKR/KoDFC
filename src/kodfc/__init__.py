@@ -6,6 +6,7 @@ from kodfc.acceptance import (
     AcceptanceDecision,
 )
 from kodfc.acceptance_records import AcceptanceRecordReport
+from kodfc.artifact_audit import ArtifactAuditReport
 from kodfc.repository import (
     DatasetCatalogService,
     RepositoryAuditReport,
@@ -17,6 +18,7 @@ from kodfc.validation import (
     ValidationReport,
     validate_card_file,
     validate_catalog_file,
+    validate_profile_report_file,
 )
 
 __all__ = [
@@ -24,6 +26,7 @@ __all__ = [
     "AcceptanceCheck",
     "AcceptanceDecision",
     "AcceptanceRecordReport",
+    "ArtifactAuditReport",
     "DatasetCatalogService",
     "RepositoryAuditReport",
     "RepositoryConfig",
@@ -33,6 +36,7 @@ __all__ = [
     "__version__",
     "validate_card_file",
     "validate_catalog_file",
+    "validate_profile_report_file",
 ]
 
 __version__ = "0.1.0"

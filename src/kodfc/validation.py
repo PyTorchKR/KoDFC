@@ -18,6 +18,7 @@ from kodfc.schema_store import load_schema
 
 MAX_CATALOG_BYTES = 64 * 1024 * 1024
 MAX_CARD_BYTES = 16 * 1024 * 1024
+MAX_PROFILE_REPORT_BYTES = 16 * 1024 * 1024
 MAX_DOCUMENT_DEPTH = 100
 
 
@@ -476,6 +477,80 @@ def validate_card_file(path: Path) -> ValidationReport:
             issues=(ValidationIssue(location=str(path), message=str(error)),),
         )
     _, report = parse_and_validate_card_content(
+        content,
+        suffix=path.suffix,
+        error_location=str(path),
+    )
+    return report
+
+
+def parse_and_validate_profile_content(
+    content: str,
+    *,
+    suffix: str,
+    error_location: str = "$",
+) -> tuple[object | None, ValidationReport]:
+    """한 번 읽은 JSON/YAML 프로파일 보고서를 v0.1 스키마로 검증한다."""
+
+    normalized_suffix = suffix.casefold()
+    if normalized_suffix not in {".json", ".yaml", ".yml"}:
+        return None, ValidationReport(
+            checked_items=0,
+            issues=(
+                ValidationIssue(
+                    location=error_location,
+                    message="프로파일 보고서는 JSON 또는 YAML이어야 합니다.",
+                ),
+            ),
+        )
+    try:
+        if normalized_suffix == ".json":
+            instance = json.loads(content, object_pairs_hook=_unique_json_object)
+        else:
+            instance = load_yaml_document(Path(f"profile{normalized_suffix}"), content=content)
+        _ensure_document_depth(instance)
+    except (
+        DuplicateKeyError,
+        DocumentDepthError,
+        UnsupportedYamlAliasError,
+        json.JSONDecodeError,
+        yaml.YAMLError,
+    ) as error:
+        return None, ValidationReport(
+            checked_items=0,
+            issues=(
+                ValidationIssue(
+                    location=error_location,
+                    message=f"문서를 해석할 수 없습니다: {error}",
+                ),
+            ),
+        )
+    except RecursionError:
+        return None, ValidationReport(
+            checked_items=0,
+            issues=(
+                ValidationIssue(
+                    location=error_location,
+                    message="문서의 중첩 깊이가 너무 커서 안전하게 해석할 수 없습니다.",
+                ),
+            ),
+        )
+
+    issues = _validate_instance(instance, schema_name="profile-report")
+    return instance, ValidationReport(checked_items=1, issues=tuple(issues))
+
+
+def validate_profile_report_file(path: Path) -> ValidationReport:
+    """JSON/YAML 프로파일 보고서를 크기 제한과 v0.1 스키마로 검증한다."""
+
+    try:
+        content = _read_text_limited(path, max_bytes=MAX_PROFILE_REPORT_BYTES)
+    except OSError as error:
+        return ValidationReport(
+            checked_items=0,
+            issues=(ValidationIssue(location=str(path), message=str(error)),),
+        )
+    _, report = parse_and_validate_profile_content(
         content,
         suffix=path.suffix,
         error_location=str(path),

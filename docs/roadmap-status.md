@@ -18,7 +18,7 @@
 | 영역 | 구현 상태 | 로컬 증거 | 원격·콘텐츠 acceptance |
 |---|---|---|---|
 | 패키지·스키마·CLI | 구현됨 | Python 3.12.13에서 lint·type·test·build 통과 | 원격 CI 미검증 |
-| 저장소 의미 검증·acceptance audit | 2단계 구현됨 | 고정 JSONL 승인 레코드의 schema·ID·현재 값·사람 reviewer 대조, 실제 golden repository 문제 0건 | 실제 승인 레코드와 profile·PyTorch artifact audit가 없어 목표 인정 0건 |
+| 저장소 의미 검증·acceptance audit | 구현됨 | 구조·고정 JSONL 승인 레코드·카탈로그·카드·profile·PyTorch 판정 근거를 결정적으로 분리 출력 | 실제 승인 레코드와 CPU 실행 증거가 없어 관련 조건은 `not_verifiable` |
 | 수집기 | 구현됨 | 범용 JSON/CSV mapping과 AIHub 고정 snapshot offline adapter, 안전한 기본 `draft`, 중복·부분 실패·출처 테스트 | AIHub 실제 snapshot과 입력 계약에 대한 owner 검토 증거 없음 |
 | 카탈로그 콘텐츠 | 초안 3건 | 스키마·저장소 검증 통과 | `indexed`/`reviewed` 목표 인정 항목 0건 |
 | Fitness Card | 유효 초안 2건 | 연결·근거 참조 검증 통과 | 사람 검토 카드 0건, `published` 0건 |
@@ -96,14 +96,14 @@
    기존 카드 초안 2건부터 실제 사람 reviewer가 출처·한계·확인일을 검토합니다.
 4. **9월 입력 준비:** 이용 조건이 명확하고 승인된 로컬 환경에서 분석할 수 있는 실제
    데이터셋 2건과 대체 후보를 정합니다. 원본이나 승인 샘플은 저장소에 추가하지 않습니다.
-5. **보고서 연결 규칙:** 첫 실제 분석 전에 `reports/profiles/<dataset-id>/` 경로, 카드의
-   `local_profile` evidence, `execution_environment`와 선택적 `dataset_id` schema 필드,
-   안전한 저장소 상대경로와 artifact 존재 검증을 구현합니다.
+5. **첫 실제 보고서:** 구현된 `reports/profiles/<dataset-id>/` 안전 경로·schema·dataset
+   연결·실행환경·중복 검사를 사용해 승인된 실제 분석 보고서 2건을 만들고 사람이 검토합니다.
 6. **Acceptance audit:** 구현된 `kodfc repository audit --repository-root .`는 구조 수치와
-   목표 인정 수치를 결정적으로 분리합니다. 고정 `acceptance/records.jsonl`의 schema,
-   중복, dataset ID, status·URL·날짜·reviewer 일치와 자동화 식별자를 검사합니다. 실제
-   golden 승인 레코드는 없으므로 공식 출처 대조·owner 승인과 사람 reviewer 여부는
-   `not_verifiable`로 제외합니다. 다음 단계에서는 profile·PyTorch 연결 검사를 추가합니다.
+   카탈로그·카드·profile·PyTorch의 인정/제외 ID 및 사유를 결정적으로 분리합니다. 다음
+   고정 `acceptance/records.jsonl`의 schema, 중복, dataset ID, status·URL·날짜·reviewer
+   일치와 자동화 식별자를 검사합니다. 실제 golden 승인 레코드와 CPU 실행 증거는 없으므로
+   관련 조건은 `not_verifiable`로 제외합니다. profile artifact 통과 수량은 최종 실제
+   profile 카드 수량이 아니며 Fitness Card·owner acceptance와 교집합으로 산정합니다.
 
 MCP는 위 작업을 위해 기능 범위를 넓히지 않습니다. 카탈로그와 카드가 증가할 때 검색·조회,
 결과 수 제한과 오류 처리 회귀만 확인합니다.
@@ -139,8 +139,7 @@ uv run pytest --cov=kodfc --cov-report=term-missing --cov-fail-under=80
 uv build --no-build-isolation --offline
 ```
 
-구현 기준 commit과 이 작업트리의 로컬 결과는 전체 테스트 **235개 통과**, branch coverage를
-포함한 coverage **84.24%**, Ruff·mypy·저장소 무결성·acceptance audit와 wheel·sdist 빌드
+기능별 worktree 검증에서는 Ruff·mypy·저장소 무결성·acceptance audit와 wheel·sdist 빌드가
 통과입니다. 이 수치는 정확한
 명령과 commit에 연결된 스냅샷이며, 장기 acceptance 기준은 coverage **80% 이상**입니다.
 원격 CI 성공 증거는 아직 없습니다.

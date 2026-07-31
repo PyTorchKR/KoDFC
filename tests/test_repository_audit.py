@@ -247,6 +247,8 @@ def test_repository_audit_keeps_golden_drafts_out_of_goal_counts() -> None:
     assert report.catalog.as_dict()["accepted_ids"] == []
     assert report.fitness_cards.as_dict()["total_count"] == 2
     assert report.fitness_cards.as_dict()["accepted_ids"] == []
+    assert report.artifacts.profile_reports.as_dict()["total_count"] == 0
+    assert report.artifacts.pytorch_artifacts.as_dict()["total_count"] == 0
     assert {decision.item_id for decision in report.catalog.excluded} == {
         "aihub-116",
         "aihub-569",
@@ -266,7 +268,10 @@ def test_repository_audit_cli_emits_repeatable_json(
     assert first_output == second_output
     result = json.loads(first_output)
     assert result["policy"]["unverifiable_evidence_is_excluded"] is True
+    assert result["policy"]["artifact_acceptance_is_final_goal_count"] is False
     assert result["acceptance"]["catalog"]["accepted_ids"] == []
+    assert result["acceptance"]["profile_reports"]["accepted_ids"] == []
+    assert result["acceptance"]["pytorch_artifacts"]["accepted_ids"] == []
 
 
 def test_repository_audit_rejects_card_symlink_without_exposing_target(
