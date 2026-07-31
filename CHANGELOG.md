@@ -23,6 +23,7 @@
 - 입력 크기·문서 깊이 제한, 중복 키·YAML alias 거부
 - 카탈로그 메타데이터와 카드의 디렉터리 이탈·심볼릭 링크 방어
 - 읽기 전용 `DatasetCatalogService`와 저장소 통합 CLI
+- 구조 상태와 공개 목표 인정·제외 ID 및 사유를 분리하는 보수적 `repository audit`
 - MCP Python SDK v2 기반 로컬 stdio 읽기 전용 실험판
 - MCP 인메모리 프로토콜 및 실제 stdio 프로세스 테스트
 - AIHub 공식 메타데이터 3건과 문서 기반 Fitness Card 초안 2건

@@ -1,6 +1,16 @@
 """KODFC 공개 Python API."""
 
-from kodfc.repository import DatasetCatalogService, RepositoryConfig, RepositoryReport
+from kodfc.acceptance import (
+    AcceptanceCategoryReport,
+    AcceptanceCheck,
+    AcceptanceDecision,
+)
+from kodfc.repository import (
+    DatasetCatalogService,
+    RepositoryAuditReport,
+    RepositoryConfig,
+    RepositoryReport,
+)
 from kodfc.validation import (
     ValidationIssue,
     ValidationReport,
@@ -9,7 +19,11 @@ from kodfc.validation import (
 )
 
 __all__ = [
+    "AcceptanceCategoryReport",
+    "AcceptanceCheck",
+    "AcceptanceDecision",
     "DatasetCatalogService",
+    "RepositoryAuditReport",
     "RepositoryConfig",
     "RepositoryReport",
     "ValidationIssue",

@@ -148,3 +148,14 @@ JSON Schema 검증 외에도 다음 저장소 단위 규칙을 적용합니다.
 ```bash
 uv run kodfc repository status --repository-root .
 ```
+
+구조 검증 수치와 로드맵 목표 인정 수량은 같지 않습니다. 목표 인정·제외 ID와 항목별 판정
+근거는 다음 명령으로 별도 확인합니다.
+
+```bash
+uv run kodfc repository audit --repository-root .
+```
+
+현재 스키마가 증명하지 못하는 공식 출처 대조, owner 승인과 실제 사람 reviewer 여부는
+추정하지 않고 `not_verifiable` 사유로 제외합니다. 출력 의미와 안전 경계는
+[acceptance audit 문서](acceptance-audit.md)를 참고하세요.

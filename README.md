@@ -27,6 +27,7 @@ KODFC는 데이터셋에 단일 점수나 순위를 부여하지 않습니다. �
 - JSONL·CSV·TSV·TXT를 읽기 전용으로 분석하는 결정적 로컬 프로파일러
 - 원문을 포함하지 않는 JSON·YAML·Markdown 집계 보고서와 JSON Schema
 - 경로 탈출과 심볼릭 링크 이탈을 차단하는 읽기 전용 Repository API
+- 구조 상태와 목표 인정·제외 ID 및 사유를 분리하는 보수적 acceptance audit
 - 데이터셋 검색·조회, 카드·상태·스키마·분류체계 조회용 MCP 실험판
 - 이슈와 Pull Request를 통한 커뮤니티 데이터셋 등록·검토 절차
 
@@ -47,6 +48,7 @@ uv run kodfc catalog validate catalog/datasets.jsonl
 uv run kodfc catalog search catalog/datasets.jsonl --task retrieval --language ko
 uv run kodfc card validate tests/fixtures/card-valid.yaml
 uv run kodfc repository status --repository-root .
+uv run kodfc repository audit --repository-root .
 uv run kodfc profile sample.csv --allowed-root examples/profiling --output-format markdown
 ```
 
@@ -74,6 +76,7 @@ kodfc card validate <card.yaml>
 kodfc card init --repository-root <path> --dataset-id <id> --reviewer <name>
 kodfc profile <input> --allowed-root <path> [limits/output options]
 kodfc repository status --repository-root <path>
+kodfc repository audit --repository-root <path>
 kodfc repository search --repository-root <path> [filters]
 kodfc repository get --repository-root <path> <dataset-id>
 kodfc repository card --repository-root <path> <dataset-id>

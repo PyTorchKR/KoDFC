@@ -219,6 +219,12 @@ def _repository_status(args: argparse.Namespace) -> int:
     return 0 if bool(status["is_valid"]) else 1
 
 
+def _repository_audit(args: argparse.Namespace) -> int:
+    report = _repository_service(args).audit_repository()
+    print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
+    return 0 if report.is_structurally_valid else 1
+
+
 def _repository_search(args: argparse.Namespace) -> int:
     result = _repository_service(args).search_datasets(
         query=cast(str | None, args.query),
@@ -453,6 +459,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_repository_root(repository_status)
     repository_status.set_defaults(handler=_repository_status)
+
+    repository_audit = repository_commands.add_parser(
+        "audit",
+        help="구조 상태와 로드맵 목표 인정·제외 항목을 결정적으로 집계",
+    )
+    _add_repository_root(repository_audit)
+    repository_audit.set_defaults(handler=_repository_audit)
 
     repository_search = repository_commands.add_parser(
         "search",

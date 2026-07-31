@@ -13,6 +13,14 @@ from typing import Any, Final, cast
 
 import yaml
 
+from kodfc.acceptance import (
+    ELIGIBLE_CARD_STATUSES,
+    ELIGIBLE_CATALOG_STATUSES,
+    AcceptanceCategoryReport,
+    AcceptanceDecision,
+    assess_catalog_entry,
+    assess_fitness_card,
+)
 from kodfc.catalog import CatalogEntry, search_catalog
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
@@ -85,6 +93,55 @@ class RepositoryReport:
             "is_valid": self.is_valid,
             "issues": [
                 {"location": issue.location, "message": issue.message} for issue in self.issues
+            ],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RepositoryAuditReport:
+    """구조 상태와 로드맵 목표 수량 판정을 분리한 읽기 전용 보고서."""
+
+    structural_status: RepositoryReport
+    catalog: AcceptanceCategoryReport
+    fitness_cards: AcceptanceCategoryReport
+
+    @property
+    def is_structurally_valid(self) -> bool:
+        """기존 저장소 구조 검증을 통과했는지 반환한다."""
+
+        return self.structural_status.is_valid
+
+    def as_dict(self) -> dict[str, Any]:
+        """결정적인 CLI JSON 문서를 반환한다."""
+
+        return {
+            "schema_version": "0.1.0",
+            "policy": {
+                "name": "v0.1-roadmap-acceptance",
+                "catalog_eligible_statuses": sorted(ELIGIBLE_CATALOG_STATUSES),
+                "card_eligible_statuses": sorted(ELIGIBLE_CARD_STATUSES),
+                "final_release_card_status": "published",
+                "unverifiable_evidence_is_excluded": True,
+            },
+            "read_only": True,
+            "structural_status": self.structural_status.as_dict(),
+            "acceptance": {
+                "catalog": self.catalog.as_dict(),
+                "fitness_cards": self.fitness_cards.as_dict(),
+            },
+            "limitations": [
+                (
+                    "catalog v0.1 스키마는 공식 출처 대조와 catalog owner 승인 기록을 "
+                    "증명하지 않습니다."
+                ),
+                (
+                    "Fitness Card v0.1 스키마의 reviewers는 자유 문자열이며 사람 여부와 "
+                    "card review owner 승인을 증명하지 않습니다."
+                ),
+                (
+                    "profile report와 PyTorch artifact는 현재 audit 수량 범위가 아니며 "
+                    "어떤 참조 파일도 열지 않습니다."
+                ),
             ],
         }
 
@@ -408,6 +465,65 @@ class DatasetCatalogService:
             "read_only": True,
         }
 
+    def audit_repository(self) -> RepositoryAuditReport:
+        """구조 상태와 공개 목표 인정 후보를 보수적으로 판정한다.
+
+        catalog와 cards 아래의 기존 메타데이터·카드 스냅샷만 읽는다. 카드가 가리키는
+        profile report, PyTorch artifact 또는 기타 상대경로는 열거나 따라가지 않는다.
+        현재 스키마로 증명할 수 없는 사람 검토와 owner 승인은 ``not_verifiable``로
+        제외한다.
+        """
+
+        structural_status = self.validate_repository()
+        catalog_decisions: list[AcceptanceDecision] = []
+        card_decisions: list[AcceptanceDecision] = []
+
+        for entry in self._entries:
+            dataset_id = cast(str, entry["dataset_id"])
+            repository_integrity = not _has_dataset_issues(
+                structural_status.issues,
+                dataset_id=dataset_id,
+            )
+            catalog_decisions.append(
+                assess_catalog_entry(
+                    entry,
+                    repository_integrity=repository_integrity,
+                )
+            )
+
+            card_path = entry.get("card_path")
+            if not isinstance(card_path, str):
+                continue
+
+            card: dict[str, Any] | None = None
+            try:
+                content, suffix = self._read_card_snapshot(card_path)
+                document, card_report = parse_and_validate_card_content(
+                    content,
+                    suffix=suffix,
+                )
+            except KODFCError:
+                repository_integrity = False
+            else:
+                if isinstance(document, dict) and document.get("dataset_id") == dataset_id:
+                    card = cast(dict[str, Any], document)
+                if not card_report.is_valid or card is None:
+                    repository_integrity = False
+
+            card_decisions.append(
+                assess_fitness_card(
+                    dataset_id,
+                    card,
+                    repository_integrity=repository_integrity,
+                )
+            )
+
+        return RepositoryAuditReport(
+            structural_status=structural_status,
+            catalog=AcceptanceCategoryReport.from_decisions(catalog_decisions),
+            fitness_cards=AcceptanceCategoryReport.from_decisions(card_decisions),
+        )
+
     def get_schema(self, name: str) -> dict[str, Any]:
         """번들된 KODFC JSON Schema를 반환한다."""
 
@@ -423,6 +539,17 @@ class DatasetCatalogService:
             "sources": copy.deepcopy(self._sources),
             "taxonomy": copy.deepcopy(self._taxonomy),
         }
+
+
+def _has_dataset_issues(
+    issues: tuple[ValidationIssue, ...],
+    *,
+    dataset_id: str,
+) -> bool:
+    prefix = f"{dataset_id}."
+    return any(
+        issue.location == dataset_id or issue.location.startswith(prefix) for issue in issues
+    )
 
 
 def _normalize_sources_document(document: dict[str, Any]) -> dict[str, Any]:

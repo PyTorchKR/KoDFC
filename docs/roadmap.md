@@ -57,7 +57,7 @@ Fitness Card 목표 수량에는 다음 조건을 모두 충족한 카드만 포
 `codex-assisted-draft`처럼 자동화 도구만 reviewer로 기록된 `draft`는 초안 수량으로는
 보고할 수 있지만 사람 검토 목표에는 포함하지 않습니다.
 
-8월 gate부터는 `repository status`의 구조 수치와 별도로 계획된
+8월 gate부터는 `repository status`의 구조 수치와 별도로
 `kodfc repository audit --repository-root .`가 목표 인정 항목 ID와 수량을 결정적으로
 읽기 전용 집계해야 합니다. 출력에는 인정·제외 ID, 제외 사유와 카테고리별 수량이 포함됩니다.
 자동 집계 결과는 담당 owner가 공식 근거와 실제 사람 reviewer 기록을 대조해 승인하며,

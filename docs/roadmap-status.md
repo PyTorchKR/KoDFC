@@ -18,8 +18,8 @@
 | 영역 | 구현 상태 | 로컬 증거 | 원격·콘텐츠 acceptance |
 |---|---|---|---|
 | 패키지·스키마·CLI | 구현됨 | Python 3.12.13에서 lint·type·test·build 통과 | 원격 CI 미검증 |
-| 저장소 의미 검증 | 구현됨 | 실제 golden repository 문제 0건 | 데이터 수량 gate 미달 |
-| 수집기 | 구현됨 | 범용 JSON/CSV mapping과 AIHub 고정 snapshot offline adapter, 안전한 기본 `draft`, 중복·부분 실패·출처 테스트 | AIHub 실제 snapshot에 대한 사람 검토 증거는 아직 없음 |
+| 저장소 의미 검증·acceptance audit | 1단계 구현됨 | 실제 golden repository 문제 0건, 구조·카탈로그·카드 목표 수량 분리 출력 | owner 승인 스키마와 profile·PyTorch artifact audit 미구현으로 목표 인정 0건 |
+| 수집기 | 구현됨 | 범용 JSON/CSV mapping과 AIHub 고정 snapshot offline adapter, 안전한 기본 `draft`, 중복·부분 실패·출처 테스트 | AIHub 실제 snapshot과 입력 계약에 대한 owner 검토 증거 없음 |
 | 카탈로그 콘텐츠 | 초안 3건 | 스키마·저장소 검증 통과 | `indexed`/`reviewed` 목표 인정 항목 0건 |
 | Fitness Card | 유효 초안 2건 | 연결·근거 참조 검증 통과 | 사람 검토 카드 0건, `published` 0건 |
 | 로컬 프로파일러 | 구현됨 | JSONL·CSV·TSV·TXT, 결정적 샘플링과 3개 출력 형식 테스트 통과 | 실제 데이터 profile report 0건 |
@@ -30,7 +30,8 @@
 현재 golden slice의 구조적 저장소 상태는 데이터셋 **3건**, 연결 카드 **2건**, 유효 카드
 **2건**, 무결성 문제 **0건**입니다. 세 항목은 모두 `draft`이고 두 카드는 AIHub 공식 상세
 페이지를 정리한 `codex-assisted-draft`입니다. 따라서 새 로드맵의 카탈로그·사람 검토 카드
-수량에는 아직 포함되지 않습니다.
+수량에는 아직 포함되지 않습니다. 보수적 acceptance audit도 카탈로그 인정 **0건**, 카드
+인정 **0건**과 항목별 상태·자동화 reviewer·승인 증거 부재 사유를 결정적으로 보고합니다.
 
 패키지 metadata의 `0.1.0`은 목표 버전으로 예약된 값이며, tag와 릴리스 acceptance가 없는
 현재 wheel·sdist는 안정 공개 릴리스로 간주하지 않습니다.
@@ -40,8 +41,8 @@
 | gate | 상태 | 현재 증거 | 수락을 막는 항목 |
 |---|---|---|---|
 | 7월 기반 | 차단 | 로컬 품질·빌드·MCP 검증 통과 | owner 미지정, remote·원격 CI·tested matrix 증거 없음 |
-| 8월 수집·사람 검토 | 계획 | 범용 collector와 AIHub offline adapter 구현 | acceptance audit, owner 검토 snapshot, 30개/5개 콘텐츠 없음 |
-| 9월 실제 분석·CPU PyTorch | 계획 | 텍스트·표 프로파일러 선행 구현 | schema 확장, 실제 report 2개, CPU loader 1개 없음 |
+| 8월 수집·사람 검토 | 계획 | 범용 collector, AIHub offline adapter와 보수적 acceptance audit 구현 | owner 승인 기록 형식·snapshot 검토·30개/5개 콘텐츠 없음 |
+| 9월 실제 분석·CPU PyTorch | 계획 | 텍스트·표 프로파일러와 실행환경·dataset 연결 schema 구현 | artifact audit, 실제 report 2개, CPU loader 1개 없음 |
 | 10월 규모·사용성 | 계획 | 제한·샘플링·출력 기능 선행 구현 | 예약 규모 검증, 튜토리얼 검증, 사용자 세션 없음 |
 | 11월 감사·공개 | 계획 | 문서·패키지 골격 존재 | 이전 gate, 공개 수량, 외부 검증과 release 증거 없음 |
 
@@ -98,9 +99,10 @@
 5. **보고서 연결 규칙:** 첫 실제 분석 전에 `reports/profiles/<dataset-id>/` 경로, 카드의
    `local_profile` evidence, `execution_environment`와 선택적 `dataset_id` schema 필드,
    안전한 저장소 상대경로와 artifact 존재 검증을 구현합니다.
-6. **Acceptance audit:** 계획된 `kodfc repository audit --repository-root .`로 구조 수치와
-   별도의 목표 인정 항목 ID, 상태, 사람 검토, report와 PyTorch 연결을 결정적으로 검사하고
-   owner 승인 기록 형식을 구현합니다.
+6. **Acceptance audit:** 구현된 `kodfc repository audit --repository-root .`는 구조 수치와
+   카탈로그·카드의 인정/제외 ID 및 사유를 결정적으로 분리합니다. 다음 단계에서는 owner
+   승인 기록 형식과 profile·PyTorch 연결 검사를 추가합니다. 현 스키마로 증명할 수 없는
+   승인과 사람 reviewer 여부는 `not_verifiable`로 제외합니다.
 
 MCP는 위 작업을 위해 기능 범위를 넓히지 않습니다. 카탈로그와 카드가 증가할 때 검색·조회,
 결과 수 제한과 오류 처리 회귀만 확인합니다.
@@ -127,6 +129,7 @@ uv run kodfc catalog validate catalog/datasets.jsonl
 uv run kodfc card validate cards/aihub/aihub-71565.yaml
 uv run kodfc card validate cards/aihub/aihub-569.yaml
 uv run kodfc repository status --repository-root .
+uv run kodfc repository audit --repository-root .
 
 uv run ruff check .
 uv run ruff format --check .
@@ -135,7 +138,8 @@ uv run pytest --cov=kodfc --cov-report=term-missing --cov-fail-under=80
 uv build --no-build-isolation --offline
 ```
 
-이 기능 작업트리의 로컬 결과는 전체 테스트 **204개 통과**, branch coverage를 포함한
-coverage **83.19%**, Ruff·mypy·저장소 무결성 검사와 wheel·sdist 빌드 통과입니다. 이 수치는
-위 재현 명령으로 확인한 로컬 스냅샷이며, 장기 acceptance 기준은 coverage **80% 이상**입니다.
+구현 기준 commit과 이 작업트리의 로컬 결과는 전체 테스트 **204개 통과**, branch coverage를
+포함한 coverage **83.34%**, Ruff·mypy·저장소 무결성·acceptance audit와 wheel·sdist 빌드
+통과입니다. 이 수치는 정확한
+명령과 commit에 연결된 스냅샷이며, 장기 acceptance 기준은 coverage **80% 이상**입니다.
 원격 CI 성공 증거는 아직 없습니다.
