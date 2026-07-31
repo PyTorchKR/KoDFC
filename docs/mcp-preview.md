@@ -5,7 +5,7 @@ KODFC MCP는 카탈로그와 Fitness Card를 AI 개발 도구에서 안전하게
 
 ## 실행 조건
 
-- Python 3.12 이상
+- 최소 Python 3.12 (`v0.1` 목표 tested matrix: CPython 3.12·3.13, Linux·macOS)
 - `uv sync --all-groups`로 동기화한 환경
 - `catalog/datasets.jsonl`, `catalog/sources.yaml`, `catalog/taxonomy.yaml`,
   `cards/`가 있는 KODFC 저장소

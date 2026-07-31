@@ -78,7 +78,7 @@ class CatalogDefaults:
     redistribution: UsagePermission = "unknown"
     commercial_use: UsagePermission = "unknown"
     attribution_required: bool | None = None
-    status: CatalogStatus = "indexed"
+    status: CatalogStatus = "draft"
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,7 +190,6 @@ class MappingNormalizer:
             "status": self.defaults.status,
             "provenance": {
                 "collected_at": collected_at.isoformat(),
-                "last_verified_at": collected_at.isoformat(),
                 "source_urls": [dataset_url],
             },
         }

@@ -5,7 +5,8 @@ KODFC는 데이터셋을 쉽게 평가절하하거나 순위를 매기기 위한
 
 ## 개발 환경
 
-Python 3.12 이상과 uv를 사용합니다.
+최소 Python 3.12와 uv를 사용합니다. `v0.1` 목표 tested matrix는 CPython 3.12·3.13과
+Linux·macOS이며, 상위 Python과 Windows는 별도 검증 전까지 미검증 범위입니다.
 
 ```bash
 uv sync --all-groups
@@ -23,9 +24,13 @@ uv run mypy
 - 기존 데이터셋 메타데이터와 출처 수정
 - Fitness Card 신규 작성 또는 보완
 - 스키마와 검증 규칙 개선
-- 텍스트·이미지·오디오·표 형식 프로파일러 개발
+- `v0.1` 텍스트·표 형식 프로파일러 개선
 - PyTorch `Dataset`/`DataLoader` 예제 작성
 - 문서, 튜토리얼, 번역 개선
+
+이미지·오디오·비디오 프로파일러, GPU 작업, 원격 MCP와 추천·비교 기능은 `v0.2` 이후
+범위입니다. 구현 PR보다 먼저 feature issue에서 데이터 이용 조건, 보안 경계와 유지보수
+비용을 논의해 주세요.
 
 ## 데이터셋 등록 절차
 
@@ -53,6 +58,9 @@ uv run kodfc catalog collect metadata.json \
 
 수집 결과는 바로 기존 카탈로그에 덮어쓰지 않습니다. 출력 JSONL을 검토하고 공식 출처,
 접근 조건과 `unknown` 필드가 적절한지 확인한 뒤 별도 PR로 병합해 주세요.
+자동 수집 결과의 기본 상태는 `draft`입니다. catalog owner 또는 지정된 사람이 공식 1차
+출처를 대조하고 `last_verified_at`과 PR 승격 근거를 기록한 뒤에만 `indexed` 또는
+`reviewed`로 변경합니다. 상태값만 바꾼 항목은 로드맵 수량으로 인정하지 않습니다.
 
 `dataset_id`는 소문자 영문, 숫자, 마침표, 밑줄, 하이픈만 사용하며 안정적으로 유지해야
 합니다. 데이터셋 이름이 바뀌어도 기존 ID를 재사용하거나 다른 데이터셋에 이전하지 않습니다.
@@ -81,6 +89,11 @@ uv run kodfc repository status --repository-root .
 카탈로그에 `card_path`가 없었던 항목이라면 생성 후 반드시 위 3단계의 연결 작업을
 수행해야 하며, 연결되지 않은 카드가 있으면 저장소 상태 검사가 실패합니다.
 
+사람 reviewer가 공식 근거와 한계를 대조하기 시작하면 `in_review`, card review owner가
+증거·미확인 상태·표현을 승인하고 PR 기록을 남긴 뒤에만 `published`로 변경합니다.
+`codex-assisted-draft` 같은 자동화 작성자만 기록된 카드는 사람 검토 수량에 포함하지
+않습니다.
+
 첫 번째 명령은 개별 파일 형식을, 두 번째 명령은 중복 ID, 출처·분류체계 참조,
 카탈로그와 카드의 경로·ID 연결 및 근거 참조까지 검사합니다.
 
@@ -93,13 +106,27 @@ uv run kodfc repository status --repository-root .
 uv run kodfc profile <relative-input> \
   --allowed-root <approved-local-root> \
   --output-format json \
-  --output profile-report.json
+  --output /tmp/profile-report.json
 uv run kodfc schema show profile-report
 ```
 
 PR에는 입력 데이터 자체가 아니라 입력 범위, 접근 권한, 보고서의
 `input_fingerprint`, 샘플링 설정, 실행 환경과 재현 명령을 적습니다.
+로드맵 수량으로 인정할 실제 보고서는 9월 gate의 schema·acceptance audit가 구현된 뒤
+`reports/profiles/<dataset-id>/`에 저장합니다. 카드의 `review.evidence`에서 안전한 저장소
+상대경로로 연결하고 `review.level`을 `local_profile` 또는 더 높은 `baseline`으로, 실제 분석
+범위를 정확히 기록해야 합니다.
+그전의 보고서는 도구 검증 자료로 사용할 수 있지만 공개 분석 수량에는 포함하지 않습니다.
 자세한 제한과 해석 방법은 [프로파일링 가이드](docs/profiling-guide.md)를 확인하세요.
+
+## PyTorch 예제 기여
+
+CPU `Dataset`·`DataLoader` 예제는 `examples/pytorch/<dataset-id>/` 아래에 두고 카드의
+`pytorch.artifacts`에서 저장소 상대경로로 연결합니다. 기본 패키지는 `torch`를 요구하지
+않으며, 전용 테스트 환경에서 합성 또는 재배포 가능한 fixture로 한 batch의 shape, dtype과
+label mapping을 검증합니다. 실제 데이터 실행은 승인된 로컬 환경에서 수행하고 Python,
+PyTorch, 장치, 명령과 결과를 review record에 남깁니다. 원본이나 승인 샘플은 커밋하지
+않습니다.
 
 ## 표현 원칙
 

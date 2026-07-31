@@ -1,70 +1,141 @@
 # KODFC 로드맵 구현 상태
 
-기준일: **2026-07-30**
+기준일: **2026-07-31**
 
-이 문서는 `docs/roadmap.md`의 목표와 현재 저장소 코드를 대조한 상태 기록이다. 완료 표시는
-코드와 로컬 자동화 테스트 기준이며, 공개 릴리스나 운영 준비 완료를 뜻하지 않는다.
+구현 기준 commit: `91911d448c768ffa1d6ca7943eb8a0af3781aa4e`
 
-## 요약
+이 문서는 `docs/roadmap.md`의 목표와 현재 저장소 증거를 대조한 스냅샷입니다. **구현됨**,
+**로컬 검증됨**, **원격 CI 검증됨**을 구분하며, 구조 검증을 통과한 초안을 사람 검토 또는
+출판 완료로 계산하지 않습니다.
 
-| 구간 | 상태 | 현재 구현 및 근거 | 남은 범위 |
+현재 로컬 checkout에는 Git remote가 설정되어 있지 않습니다. GitHub Actions workflow는
+저장소에 있지만 이 환경에서는 원격 실행 결과와 branch protection을 확인할 수 없습니다.
+아래 품질 결과는 구현 기준 commit과 이 범위 재정립 작업트리에서 수행한 로컬 검증입니다.
+최종 commit을 만들면 이 SHA와 원격 CI 증거를 새 clean `HEAD` 기준으로 다시 고정해야 합니다.
+
+## 구현과 acceptance 상태
+
+| 영역 | 구현 상태 | 로컬 증거 | 원격·콘텐츠 acceptance |
 |---|---|---|---|
-| 7월 기반·평가 기준 | 완료(코드 기준) | Python 3.12·uv 패키지, 카탈로그/Fitness Card 스키마 v0.1, 검증·검색 CLI, Repository API, 테스트, 기여 문서와 GitHub 템플릿이 있다. | 로컬 초기 커밋으로 추적 가능한 `HEAD`를 만들었으나 remote가 없고, GitHub Actions 파일은 있으나 실제 CI 실행 결과는 확인되지 않았다. |
-| MCP 초기 범위 | 완료 | 로컬 stdio 읽기 전용 서버와 검색·데이터셋·카드·상태·스키마·분류체계 조회, 리소스·프롬프트 및 프로토콜 테스트가 구현되어 있다. | 원격 운영, 비교·추천, 로컬 프로파일링 호출과 LLM/GPU 연동은 현재 범위가 아니다. |
-| 8월 수집 기반 | 부분 완료(선행 구현) | 일반 JSON/CSV 입력용 mapping adapter와 `catalog collect` CLI가 구현되어 있다. AIHub 공식 데이터 3건과 문서 수준 자동화 보조 카드 초안 2건이 golden slice로 검증된다. | 공식 제공처 전용 수집 adapter와 사람 검토가 필요하며, 목표인 카탈로그 30~50건·카드 5~8건에는 미달한다. |
-| 9월 프로파일링 기반 | 부분 완료(선행 구현) | JSONL·CSV·TSV·TXT 로컬 프로파일러, 재현 가능한 샘플링, profile report 스키마, JSON/YAML/Markdown 출력과 CLI가 구현되어 있다. | 실제 공개 데이터셋 2건 이상을 대상으로 한 합법적 로컬 분석과 카드 반영은 없으며, PyTorch `Dataset`·`DataLoader` 예제도 미완료다. |
-| GPU·PyTorch 검증 | 미완료 | 설계와 카드 필드는 있으나 실제 loader, baseline, GPU 임베딩·중복·이상치 검증 산출물은 없다. | 9월 이후 별도 acceptance gate를 통과해야 한다. |
-| 10~11월 공개·커뮤니티 목표 | 미완료 | 기여 템플릿과 기본 문서는 준비되어 있다. | 실제 외부 기여 검증, 사용자 테스트, 리뷰 세션, 공개 릴리스와 최종 보고서는 아직 수행되지 않았다. |
+| 패키지·스키마·CLI | 구현됨 | Python 3.12.13에서 lint·type·test·build 통과 | 원격 CI 미검증 |
+| 저장소 의미 검증 | 구현됨 | 실제 golden repository 문제 0건 | 데이터 수량 gate 미달 |
+| 범용 수집기 | 구현됨 | JSON/CSV mapping, 안전한 기본 `draft`, 중복·부분 실패·출처 테스트 통과 | 공식 제공처 전용 offline adapter 0개 |
+| 카탈로그 콘텐츠 | 초안 3건 | 스키마·저장소 검증 통과 | `indexed`/`reviewed` 목표 인정 항목 0건 |
+| Fitness Card | 유효 초안 2건 | 연결·근거 참조 검증 통과 | 사람 검토 카드 0건, `published` 0건 |
+| 로컬 프로파일러 | 구현됨 | JSONL·CSV·TSV·TXT, 결정적 샘플링과 3개 출력 형식 테스트 통과 | 실제 데이터 profile report 0건 |
+| CPU PyTorch 예제 | 미구현 | 카드 필드와 설계만 존재 | `loader_verified` 0건 |
+| MCP 실험판 | 구현됨·범위 동결 | 로컬 stdio 읽기 전용 6개 도구와 프로토콜 테스트 통과 | 원격 MCP는 v0.1 범위 밖 |
+| 사용자 검증·릴리스 | 미수행 | 기여 템플릿과 기본 문서 존재 | 저장소 기록 세션 0회, 로컬 tag 0개, 원격 release URL 미평가 |
 
-현재 golden slice의 저장소 상태는 데이터셋 **3건**, 연결된 카드 **2건**, 유효한 카드
-**2건**, 무결성 문제 **0건**이다. 두 카드는 원본이나 공개 샘플을 분석한 결과가 아니라
-AIHub 공식 상세 페이지를 정리한 `codex-assisted-draft`이며, 사람과 maintainer의 검토가
-필요하다.
+현재 golden slice의 구조적 저장소 상태는 데이터셋 **3건**, 연결 카드 **2건**, 유효 카드
+**2건**, 무결성 문제 **0건**입니다. 세 항목은 모두 `draft`이고 두 카드는 AIHub 공식 상세
+페이지를 정리한 `codex-assisted-draft`입니다. 따라서 새 로드맵의 카탈로그·사람 검토 카드
+수량에는 아직 포함되지 않습니다.
 
-## 다음 acceptance gate
+패키지 metadata의 `0.1.0`은 목표 버전으로 예약된 값이며, tag와 릴리스 acceptance가 없는
+현재 wheel·sdist는 안정 공개 릴리스로 간주하지 않습니다.
 
-1. **저장소·CI 증거:** 초기 커밋으로 추적 가능한 `HEAD`를 만들고 remote를 연결한 뒤,
-   동일 커밋에서 Ruff, mypy, pytest가 통과한 GitHub Actions 실행 URL을 남긴다.
-2. **공식 수집 경로:** AIHub 등 공식 제공처 한 곳의 메타데이터 형식에 맞춘 adapter와
-   고정 fixture를 추가하고, 중복·부분 실패·출처 추적을 자동화 테스트로 검증한다.
-3. **카탈로그·카드 수량:** 공식 출처 카탈로그 30~50건과 카드 5~8건을 확보하고, 모든
-   카드에 자동화 초안과 구분되는 사람 reviewer, 근거, 한계와 확인일을 기록한다.
-4. **실제 데이터 프로파일링:** 이용 조건을 확인하고 적법하게 받은 공개 데이터셋 2건
-   이상에 동일 명령을 실행해 profile report, 샘플링 조건과 재현 명령을 보존하고 카드에
-   분석 범위를 정확히 반영한다.
-5. **PyTorch 검증:** 위 데이터 중 1~2건에 Python 3.12 기반 `Dataset`·`DataLoader`
-   예제와 CPU 실행 테스트를 추가하고, PyTorch 버전·전처리·실행 조건을 카드에 기록한다.
+## 월별 gate 상태
 
-MCP는 위 gate를 위해 기능 범위를 넓히지 않는다. 현재 읽기 전용 초기 범위를 유지하면서
-카탈로그와 카드가 늘어날 때 검색·조회·오류 처리 회귀 테스트만 계속 수행한다.
+| gate | 상태 | 현재 증거 | 수락을 막는 항목 |
+|---|---|---|---|
+| 7월 기반 | 차단 | 로컬 품질·빌드·MCP 검증 통과 | owner 미지정, remote·원격 CI·tested matrix 증거 없음 |
+| 8월 수집·사람 검토 | 계획 | 범용 collector와 의미 검증 선행 구현 | acceptance audit, 전용 adapter, 30개/5개 콘텐츠 없음 |
+| 9월 실제 분석·CPU PyTorch | 계획 | 텍스트·표 프로파일러 선행 구현 | schema 확장, 실제 report 2개, CPU loader 1개 없음 |
+| 10월 규모·사용성 | 계획 | 제한·샘플링·출력 기능 선행 구현 | 예약 규모 검증, 튜토리얼 검증, 사용자 세션 없음 |
+| 11월 감사·공개 | 계획 | 문서·패키지 골격 존재 | 이전 gate, 공개 수량, 외부 검증과 release 증거 없음 |
 
-## 재현 명령
+## 누적 gate 기준선
 
-저장소 루트(`pyproject.toml`이 있는 디렉터리)를 현재 디렉터리로 두고 다음 순서로
-확인한다.
+| 월말 | 공개 대상 카탈로그 | 사람 검토 카드 | 실제 profile 카드 | CPU PyTorch 예제 | 제공처 adapter | 사용자 검증 |
+|---|---:|---:|---:|---:|---:|---:|
+| 현재 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 8월 | 30 | 5 | 0 | 0 | 1 | 0 |
+| 9월 | 75 | 10 | 2 | 1 | 1 | 0 |
+| 10월 | 90 | 12 | 3 | 2 | 1 | 1 |
+| 11월 | 100 | 12 `published` | 3 `published` | 2 | 1 | 2 |
+
+수량 인정 조건은 `docs/roadmap.md`의 **상태와 수량 해석**을 따릅니다. `dataset_count`,
+`valid_card_count`는 구조적 현황이며 위 표의 공개·사람 검토 수량과 같은 지표가 아닙니다.
+
+## 지원·검증 matrix
+
+| 항목 | 최소·목표 범위 | 현재 증거 |
+|---|---|---|
+| Python 설치 최소 | 3.12 이상 | package metadata와 로컬 3.12.13 |
+| v0.1 tested Python | CPython 3.12·3.13 | workflow 정의만 존재, 원격 실행 미평가 |
+| v0.1 tested OS | Linux·macOS | 로컬 macOS 통과, Ubuntu workflow 정의, 원격 matrix 미평가 |
+| Windows·상위 Python | 미검증 | 지원 acceptance 없음 |
+| 기본 설치 | `torch` 비필수 | 현재 core dependency에 `torch` 없음, 설치본 CI smoke 미구현 |
+
+## 담당 역할
+
+| 역할 | 현재 담당자 | 다음 조치 |
+|---|---|---|
+| release owner | 미지정 | remote·CI·지원 matrix와 릴리스 증거 책임자 지정 |
+| catalog owner | 미지정 | 첫 offline provider adapter와 30건 검토 책임자 지정 |
+| card review owner | 미지정 | 사람 reviewer 배정과 5개 카드 검토 책임자 지정 |
+| profiling owner | 미지정 | 실제 데이터 후보·보고서 연결 규칙 책임자 지정 |
+| pytorch owner | 미지정 | CPU loader 예제와 테스트 책임자 지정 |
+| MCP owner | 미지정 | 현재 읽기 전용 범위의 회귀 테스트 책임자 지정 |
+| community owner | 미지정 | 10~11월 사용자 검증과 기록 책임자 지정 |
+
+한 사람이 여러 역할을 맡을 수 있지만, 담당자가 지정되지 않은 gate는 `수락`으로 바꾸지
+않습니다.
+
+## 다음 우선순위
+
+1. **7월 gate 닫기:** 담당 역할을 지정하고 배포 대상 remote를 연결한 뒤 동일 SHA의
+   Python 지원 matrix GitHub Actions 성공 URL을 기록합니다. wheel 설치본 CLI·stdio MCP
+   smoke도 CI gate로 승격합니다.
+2. **첫 공식 수집 경로:** AIHub 등 공식 제공처 한 곳의 저장된 JSON/CSV 형식에 맞춘 offline
+   adapter와 비민감 고정 fixture를 추가합니다. 라이브 scraping, 로그인과 API 키 사용은
+   포함하지 않습니다.
+3. **콘텐츠 검토:** 카탈로그 항목을 `indexed`/`reviewed`로 승격할 근거 검토를 진행하고,
+   기존 카드 초안 2건부터 실제 사람 reviewer가 출처·한계·확인일을 검토합니다.
+4. **9월 입력 준비:** 이용 조건이 명확하고 승인된 로컬 환경에서 분석할 수 있는 실제
+   데이터셋 2건과 대체 후보를 정합니다. 원본이나 승인 샘플은 저장소에 추가하지 않습니다.
+5. **보고서 연결 규칙:** 첫 실제 분석 전에 `reports/profiles/<dataset-id>/` 경로, 카드의
+   `local_profile` evidence, `execution_environment`와 선택적 `dataset_id` schema 필드,
+   안전한 저장소 상대경로와 artifact 존재 검증을 구현합니다.
+6. **Acceptance audit:** 계획된 `kodfc repository audit --repository-root .`로 구조 수치와
+   별도의 목표 인정 항목 ID, 상태, 사람 검토, report와 PyTorch 연결을 결정적으로 검사하고
+   owner 승인 기록 형식을 구현합니다.
+
+MCP는 위 작업을 위해 기능 범위를 넓히지 않습니다. 카탈로그와 카드가 증가할 때 검색·조회,
+결과 수 제한과 오류 처리 회귀만 확인합니다.
+
+## v0.1 범위 동결
+
+다음 항목은 지원기간의 구현·수량 gate에서 제외하고 `v0.2` 이후에 검토합니다.
+
+- 이미지·오디오·비디오 프로파일러
+- GPU 임베딩, 근접 중복과 일반 이상치 탐지
+- 라이브 제공처 API·HTML 수집과 원본 자동 다운로드
+- 원격 MCP, MCP를 통한 로컬 프로파일링, 인증과 운영 배포
+- 데이터셋 비교·추천, LLM 호출과 모델 학습 baseline
+
+## 로컬 재현 명령
+
+저장소 루트(`pyproject.toml`이 있는 디렉터리)를 현재 디렉터리로 두고 실행합니다.
 
 ```bash
-uv sync --all-groups
+uv lock --check
+uv sync --all-groups --frozen
 
 uv run kodfc catalog validate catalog/datasets.jsonl
 uv run kodfc card validate cards/aihub/aihub-71565.yaml
 uv run kodfc card validate cards/aihub/aihub-569.yaml
 uv run kodfc repository status --repository-root .
 
-uv run kodfc catalog collect --help
-uv run kodfc profile catalog/datasets.jsonl \
-  --allowed-root . \
-  --output-format json
-
-uv run pytest tests/test_golden_repository.py tests/test_mcp_server.py
-uv run pytest tests/test_collectors.py tests/test_collector_workflow.py tests/test_profilers.py
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
-uv run pytest
+uv run pytest --cov=kodfc --cov-report=term-missing --cov-fail-under=80
+uv build --no-build-isolation --offline
 ```
 
-이 문서 작성 시 Python 3.12.13 환경에서 로컬 전체 테스트는 **193개 통과**했고,
-branch coverage를 포함한 전체 coverage는 **82.88%**였으며 Ruff와 mypy도 통과했다.
-wheel·sdist 빌드, 새 가상환경 wheel 설치, 설치본 CLI와 stdio MCP 호출도 확인했다.
-이는 로컬 결과이며 원격 GitHub Actions 성공 증거는 아직 아니다.
+구현 기준 commit의 로컬 결과는 전체 테스트 **193개 통과**, branch coverage를 포함한 coverage
+**82.79%**, Ruff·mypy·저장소 무결성 검사와 wheel·sdist 빌드 통과입니다. 이 수치는 정확한
+명령과 commit에 연결된 스냅샷이며, 장기 acceptance 기준은 coverage **80% 이상**입니다.
+원격 CI 성공 증거는 아직 없습니다.

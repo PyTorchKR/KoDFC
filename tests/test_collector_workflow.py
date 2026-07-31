@@ -103,7 +103,9 @@ def test_json_workflow_is_deterministic_and_writes_valid_jsonl(
     assert validate_catalog_file(output).is_valid
     document = json.loads(output.read_text(encoding="utf-8"))
     assert document["schema_version"] == "0.1.0"
+    assert document["status"] == "indexed"
     assert document["provenance"]["collected_at"] == "2026-08-03"
+    assert "last_verified_at" not in document["provenance"]
 
 
 def test_csv_workflow_uses_explicit_mapping(tmp_path: Path) -> None:
@@ -147,6 +149,8 @@ defaults:
     assert len(result.entries) == 1
     assert result.entries[0]["source"]["id"] == "data-go-kr"
     assert result.entries[0]["tasks"] == ["classification", "retrieval"]
+    assert result.entries[0]["status"] == "draft"
+    assert "last_verified_at" not in result.entries[0]["provenance"]
 
 
 def test_failure_is_all_or_nothing_and_does_not_expose_record(

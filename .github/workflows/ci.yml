@@ -29,6 +29,9 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
 
+      - name: lockfile 동기화 확인
+        run: uv lock --check
+
       - name: 의존성 설치
         run: uv sync --all-groups --frozen
 

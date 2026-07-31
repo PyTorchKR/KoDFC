@@ -7,7 +7,7 @@ KODFC 프로파일러는 사용자가 명시한 로컬 파일 또는 디렉터�
 
 ## 지원 범위
 
-- Python 3.12 이상
+- 최소 Python 3.12 (`v0.1` 목표 tested matrix: CPython 3.12·3.13, Linux·macOS)
 - JSONL, CSV, TSV, TXT
 - 단일 파일 또는 허용 루트 아래의 디렉터리
 - UTF-8 및 UTF-8 BOM 텍스트
@@ -15,7 +15,10 @@ KODFC 프로파일러는 사용자가 명시한 로컬 파일 또는 디렉터�
 - 형식을 구분한 SHA-256 정확 중복 신호
 - JSON, YAML, 한국어 Markdown 출력
 
-이미지·오디오·비디오와 근접 중복 검사는 v0.1의 범위에 포함하지 않습니다.
+이미지·오디오·비디오, 임베딩·근접 중복 검사와 GPU 작업은 `v0.1`의 범위에 포함하지
+않습니다. 지원기간에는 텍스트·표 형식의 제한 기반 결정적 분석과 CPU 재현성을
+우선합니다. `v0.1`의 일회성 규모 검증은 사전에 정한 자원·시간 예산 안에서만 수행하며,
+체크포인트·재개형 장시간 엔진과 운영 서비스는 `v0.2` 이후 별도 마일스톤으로 검토합니다.
 
 ## Python API
 
@@ -59,8 +62,10 @@ markdown_text = render_profile_markdown(report, config=config)
 | `max_columns` | 10,000 | 한 파일과 보고서에서 허용할 최대 열 수 |
 | `max_column_name_length` | 1,024 | 입력 열 이름의 최대 문자 수 |
 
-모든 제한은 `ProfileConfig`에서 더 작게 조정할 수 있습니다. 보고서의
-`limits`에는 실제 적용한 값이 기록됩니다.
+위 값은 안전한 기본값입니다. `ProfileConfig`에서 하드 상한 안으로 낮추거나 명시적으로
+높일 수 있습니다. 주요 하드 상한은 파일 100,000개, 전체·개별 파일 64GiB, 레코드 1억 건,
+표본 100,000건입니다. `max_file_bytes <= max_total_bytes`, `sample_size <= max_records` 같은
+교차 제한도 지켜야 하며, 보고서의 `limits`에는 실제 적용한 값이 기록됩니다.
 
 ## 출력과 스키마
 

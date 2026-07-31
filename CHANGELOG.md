@@ -10,6 +10,7 @@
 - 로컬 프로파일 집계 보고서 JSON Schema v0.1
 - 카탈로그·카드 검증, 카탈로그 검색과 카드 초안 CLI
 - JSON·CSV 메타데이터 수집·정규화 프레임워크와 CLI
+- 자동 수집 결과를 사람 검토 전 `draft`로 유지하고 `last_verified_at`을 비워 두는 안전한 기본값
 - JSONL·CSV·TSV·TXT 로컬 프로파일러와 JSON·YAML·Markdown 출력
 - 단일 안전 스냅샷 기반 프로파일링, 열 이름 기본 비공개 처리와 교차 필드 무결성 검증
 - 카탈로그 공개 URL의 인증정보 차단과 경로 경합에 안전한 원자적 출력
@@ -23,3 +24,4 @@
 - MCP 인메모리 프로토콜 및 실제 stdio 프로세스 테스트
 - AIHub 공식 메타데이터 3건과 문서 기반 Fitness Card 초안 2건
 - 테스트, 문서, GitHub 기여 템플릿
+- `v0.1` 지원 범위, 월별 acceptance gate와 `v0.2` 이후 범위 명확화

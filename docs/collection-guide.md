@@ -54,7 +54,7 @@ defaults:
   redistribution: unknown
   commercial_use: unknown
   attribution_required: null
-  status: indexed
+  status: draft
 ```
 
 `fields` 값은 JSON 객체의 점 구분 경로 또는 CSV 헤더 이름입니다. 배열을 문자열로
@@ -63,6 +63,9 @@ CSV 구분자는 `delimiter`로 문자 하나만 지정합니다.
 
 확인하지 못한 접근·라이선스 조건은 반드시 `unknown` 또는 `null`로 유지합니다.
 mapping은 사실을 새로 추론하지 않으며 원 제공처 필드를 공통 구조로 옮기는 역할만 합니다.
+자동 수집 결과의 안전한 기본 상태는 `draft`입니다. 공식 출처와 확인 날짜를 사람이 검토한
+뒤에만 `last_verified_at`을 기록하고 `indexed` 또는 `reviewed`로 승격합니다.
+`collected_at`은 로컬 metadata snapshot을 수집한 날짜이며 검증 날짜를 대신하지 않습니다.
 
 ## 안전 경계
 
@@ -77,6 +80,7 @@ mapping은 사실을 새로 추론하지 않으며 원 제공처 필드를 공�
 - 출력은 스키마와 중복 검사를 통과한 뒤 생성하며 기존 파일을 덮어쓰지 않습니다.
 - 출력 JSONL은 바로 병합하지 말고 공식 출처와 날짜, 접근·이용 조건을 사람이 검토합니다.
 
-사이트별 API 호출이나 HTML scraping은 이 코어 수집기의 범위가 아닙니다. 향후 제공처별
-어댑터도 네트워크 계층과 정규화 계층을 분리하고, 저장된 fixture로 재현 가능하게
-테스트해야 합니다.
+`v0.1`의 제공처별 adapter도 사용자가 확보한 공식 JSON·CSV snapshot을 읽는 오프라인
+정규화기로 한정합니다. 사이트 API 호출, HTML scraping, 로그인, API 키와 원본 자동
+다운로드는 지원기간 범위가 아닙니다. adapter는 비민감 고정 fixture로 재현 가능하게
+테스트하며, 라이브 네트워크 계층은 `v0.2` 이후 별도 보안·운영 설계와 함께 검토합니다.

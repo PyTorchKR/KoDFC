@@ -120,7 +120,9 @@ def test_json_adapter_normalizes_schema_ready_entry(
         "sample_count": 1200,
         "file_formats": ["jsonl", "json"],
     }
+    assert entry["status"] == "draft"
     assert entry["provenance"]["collected_at"] == "2026-08-01"
+    assert "last_verified_at" not in entry["provenance"]
 
 
 def test_csv_adapter_uses_same_mapping_pipeline() -> None:
