@@ -55,3 +55,12 @@ jobs:
 
       - name: 배포 아티팩트 빌드
         run: uv build --no-build-isolation --offline
+
+      - name: 설치본 CLI·MCP smoke test
+        shell: bash
+        run: |
+          uv venv .venv-smoke --python "${{ matrix.python-version }}"
+          uv pip install --python .venv-smoke/bin/python --offline dist/kodfc-*.whl
+          .venv-smoke/bin/kodfc --version
+          .venv-smoke/bin/kodfc schema list
+          .venv-smoke/bin/kodfc-mcp --help
