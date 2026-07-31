@@ -53,6 +53,9 @@ jobs:
       - name: 실제 카탈로그와 카드 무결성 검사
         run: uv run kodfc repository status --repository-root .
 
+      - name: Acceptance ledger와 audit 무결성 검사
+        run: uv run kodfc repository audit --repository-root .
+
       - name: 배포 아티팩트 빌드
         run: uv build --no-build-isolation --offline
 

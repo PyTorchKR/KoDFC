@@ -31,6 +31,7 @@
 - MCP Python SDK v2 기반 로컬 stdio 읽기 전용 실험판
 - MCP 인메모리 프로토콜 및 실제 stdio 프로세스 테스트
 - 설치된 wheel의 `kodfc-mcp` 진입점을 실제 stdio client로 왕복하는 CI smoke 검사
+- CI OS·Python 매트릭스에서 acceptance ledger와 repository audit 무결성 필수 검사
 - AIHub 공식 메타데이터 3건과 문서 기반 Fitness Card 초안 2건
 - 테스트, 문서, GitHub 기여 템플릿
 - `v0.1` 지원 범위, 월별 acceptance gate와 `v0.2` 이후 범위 명확화
