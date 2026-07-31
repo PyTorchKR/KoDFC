@@ -17,6 +17,8 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from kodfc.catalog import CatalogEntry
 from kodfc.collectors import (
+    AIHubOfflineAdapter,
+    AIHubSnapshotFormat,
     CatalogDefaults,
     CatalogFieldMapping,
     CollectionError,
@@ -27,6 +29,7 @@ from kodfc.collectors import (
     NormalizationError,
     SourceAdapter,
     collect_catalog_entries,
+    create_aihub_normalizer,
 )
 from kodfc.collectors.normalize import AccessType, CatalogStatus, UsagePermission
 from kodfc.collectors.urls import validate_public_url
@@ -218,15 +221,6 @@ def collect_from_files(
 
     config = load_collection_config(config_path)
     payload = read_local_text(input_path, label="metadata input")
-    existing_ids: set[str] = set()
-    if existing_catalog_path is not None:
-        existing_text = read_local_text(existing_catalog_path, label="existing catalog")
-        existing_entries = _parse_catalog_jsonl(existing_text, label="기존 카탈로그")
-        existing_ids = {
-            dataset_id
-            for entry in existing_entries
-            if isinstance((dataset_id := entry.get("dataset_id")), str)
-        }
 
     adapter: SourceAdapter
     if config.input_format == "json":
@@ -244,9 +238,61 @@ def collect_from_files(
             max_payload_bytes=MAX_LOCAL_FILE_BYTES,
         )
 
-    collection = collect_catalog_entries(
+    return _collect_workflow_result(
         adapter,
         config.normalizer,
+        collected_at=collected_at,
+        existing_catalog_path=existing_catalog_path,
+        allow_partial=allow_partial,
+    )
+
+
+def collect_aihub_snapshot_from_file(
+    input_path: Path,
+    *,
+    input_format: AIHubSnapshotFormat,
+    collected_at: date,
+    existing_catalog_path: Path | None = None,
+    allow_partial: bool = False,
+) -> CollectionWorkflowResult:
+    """저장된 AIHub 고정 형식 snapshot을 오프라인에서 수집한다."""
+
+    payload = read_local_text(input_path, label="AIHub metadata input")
+    adapter = AIHubOfflineAdapter(
+        payload=payload,
+        input_format=input_format,
+        max_payload_bytes=MAX_LOCAL_FILE_BYTES,
+    )
+    return _collect_workflow_result(
+        adapter,
+        create_aihub_normalizer(),
+        collected_at=collected_at,
+        existing_catalog_path=existing_catalog_path,
+        allow_partial=allow_partial,
+    )
+
+
+def _collect_workflow_result(
+    adapter: SourceAdapter,
+    normalizer: MappingNormalizer,
+    *,
+    collected_at: date,
+    existing_catalog_path: Path | None,
+    allow_partial: bool,
+) -> CollectionWorkflowResult:
+    existing_ids: set[str] = set()
+    if existing_catalog_path is not None:
+        existing_text = read_local_text(existing_catalog_path, label="existing catalog")
+        existing_entries = _parse_catalog_jsonl(existing_text, label="기존 카탈로그")
+        existing_ids = {
+            dataset_id
+            for entry in existing_entries
+            if isinstance((dataset_id := entry.get("dataset_id")), str)
+        }
+
+    collection = collect_catalog_entries(
+        adapter,
+        normalizer,
         collected_at=collected_at,
         existing_dataset_ids=existing_ids,
     )

@@ -1,6 +1,14 @@
 """KODFC 메타데이터 수집·정규화 공개 API."""
 
 from kodfc.collectors.adapters import CsvSourceAdapter, JsonSourceAdapter
+from kodfc.collectors.aihub import (
+    AIHUB_DATASET_HOSTS,
+    AIHUB_SOURCE_ID,
+    AIHUB_SOURCE_NAME,
+    AIHubOfflineAdapter,
+    AIHubSnapshotFormat,
+    create_aihub_normalizer,
+)
 from kodfc.collectors.ids import stable_dataset_id
 from kodfc.collectors.models import (
     AdapterError,
@@ -20,6 +28,11 @@ from kodfc.collectors.normalize import (
 from kodfc.collectors.pipeline import collect_catalog_entries, duplicate_dataset_ids
 
 __all__ = [
+    "AIHUB_DATASET_HOSTS",
+    "AIHUB_SOURCE_ID",
+    "AIHUB_SOURCE_NAME",
+    "AIHubOfflineAdapter",
+    "AIHubSnapshotFormat",
     "AdapterError",
     "CatalogDefaults",
     "CatalogFieldMapping",
@@ -34,6 +47,7 @@ __all__ = [
     "RawRecord",
     "SourceAdapter",
     "collect_catalog_entries",
+    "create_aihub_normalizer",
     "duplicate_dataset_ids",
     "stable_dataset_id",
 ]

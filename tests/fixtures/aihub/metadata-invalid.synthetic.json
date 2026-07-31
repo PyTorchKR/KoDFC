@@ -1,0 +1,23 @@
+{
+  "datasets": [
+    {
+      "dataSetSn": "999999903",
+      "dataSetNm": "정상 합성 데이터",
+      "dataSetUrl": "https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=999999903"
+    },
+    {
+      "dataSetSn": "999999904",
+      "dataSetUrl": "https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=999999904"
+    },
+    {
+      "dataSetSn": "999999903",
+      "dataSetNm": "중복 합성 데이터",
+      "dataSetUrl": "https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=999999903"
+    },
+    {
+      "dataSetSn": "999999905",
+      "dataSetNm": "다른 제공처 URL",
+      "dataSetUrl": "https://example.com/datasets/999999905"
+    }
+  ]
+}

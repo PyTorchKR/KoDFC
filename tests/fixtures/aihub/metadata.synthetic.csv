@@ -1,0 +1,3 @@
+dataSetSn,dataSetNm,dataSetDc,dataSetUrl,provider,domains,modalities,tasks,languages,accessType,sampleAvailable,publishedYear,updatedAt,sampleCount,fileFormats
+999999901,합성 한국어 문서 데이터,AIHub offline adapter 검증을 위한 비민감 합성 메타데이터입니다.,https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=999999901,가상 공공기관,general|korean_language,text,classification,ko,unknown,false,2026,,120,jsonl
+999999902,합성 표 데이터,,https://aihub.or.kr/aihubdata/data/view.do?dataSetSn=999999902,,general,tabular,other,ko,,false,,2026-07-31,,csv

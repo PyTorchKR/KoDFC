@@ -13,7 +13,13 @@ from typing import cast
 from kodfc import __version__
 from kodfc.card_template import create_card_draft, default_card_path, write_card_draft
 from kodfc.catalog import load_catalog, search_catalog
-from kodfc.collector_workflow import collect_from_files, write_catalog_jsonl
+from kodfc.collector_workflow import (
+    CollectionWorkflowResult,
+    collect_aihub_snapshot_from_file,
+    collect_from_files,
+    write_catalog_jsonl,
+)
+from kodfc.collectors import AIHubSnapshotFormat
 from kodfc.errors import KODFCError
 from kodfc.profile_output import (
     ProfileOutputFormat,
@@ -82,6 +88,26 @@ def _catalog_collect(args: argparse.Namespace) -> int:
         ),
         allow_partial=cast(bool, args.allow_partial),
     )
+    return _emit_collection_result(result, args)
+
+
+def _catalog_collect_aihub(args: argparse.Namespace) -> int:
+    result = collect_aihub_snapshot_from_file(
+        Path(cast(str, args.input)),
+        input_format=cast(AIHubSnapshotFormat, args.input_format),
+        collected_at=cast(date, args.collected_at),
+        existing_catalog_path=(
+            Path(cast(str, args.existing_catalog)) if args.existing_catalog is not None else None
+        ),
+        allow_partial=cast(bool, args.allow_partial),
+    )
+    return _emit_collection_result(result, args)
+
+
+def _emit_collection_result(
+    result: CollectionWorkflowResult,
+    args: argparse.Namespace,
+) -> int:
     if result.errors:
         print(
             f"주의: {len(result.errors)}개 오류를 제외하고 "
@@ -289,6 +315,36 @@ def _build_parser() -> argparse.ArgumentParser:
         help="일부 레코드가 실패해도 검증된 항목 출력",
     )
     catalog_collect.set_defaults(handler=_catalog_collect)
+
+    catalog_collect_aihub = catalog_commands.add_parser(
+        "collect-aihub",
+        help="저장된 AIHub 고정 형식 JSON·CSV snapshot을 오프라인 정규화",
+    )
+    catalog_collect_aihub.add_argument("input", help="로컬 AIHub snapshot 일반 파일")
+    catalog_collect_aihub.add_argument(
+        "--format",
+        dest="input_format",
+        required=True,
+        choices=("json", "csv"),
+        help="snapshot 파일 형식",
+    )
+    catalog_collect_aihub.add_argument(
+        "--collected-at",
+        required=True,
+        type=_iso_date,
+        help="수집 기준일(YYYY-MM-DD)",
+    )
+    catalog_collect_aihub.add_argument("--output", help="JSONL 출력 파일(기본 stdout)")
+    catalog_collect_aihub.add_argument(
+        "--existing-catalog",
+        help="중복 검사에 사용할 기존 JSONL 카탈로그",
+    )
+    catalog_collect_aihub.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="일부 레코드가 실패해도 검증된 항목 출력",
+    )
+    catalog_collect_aihub.set_defaults(handler=_catalog_collect_aihub)
 
     card = commands.add_parser("card", help="Fitness Card 관리")
     card_commands = card.add_subparsers(dest="card_command", required=True)

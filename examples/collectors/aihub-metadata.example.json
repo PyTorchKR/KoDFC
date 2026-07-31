@@ -1,0 +1,14 @@
+{
+  "datasets": [
+    {
+      "dataSetSn": "999999900",
+      "dataSetNm": "KODFC AIHub 수집 예시 데이터셋",
+      "dataSetDc": "실제 데이터셋이 아닌 offline adapter 실행용 합성 메타데이터입니다.",
+      "dataSetUrl": "https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=999999900",
+      "domains": ["general"],
+      "modalities": ["text"],
+      "tasks": ["classification"],
+      "languages": ["ko"]
+    }
+  ]
+}

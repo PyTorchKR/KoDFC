@@ -19,7 +19,7 @@
 |---|---|---|---|
 | 패키지·스키마·CLI | 구현됨 | Python 3.12.13에서 lint·type·test·build 통과 | 원격 CI 미검증 |
 | 저장소 의미 검증 | 구현됨 | 실제 golden repository 문제 0건 | 데이터 수량 gate 미달 |
-| 범용 수집기 | 구현됨 | JSON/CSV mapping, 안전한 기본 `draft`, 중복·부분 실패·출처 테스트 통과 | 공식 제공처 전용 offline adapter 0개 |
+| 수집기 | 구현됨 | 범용 JSON/CSV mapping과 AIHub 고정 snapshot offline adapter, 안전한 기본 `draft`, 중복·부분 실패·출처 테스트 | AIHub 실제 snapshot에 대한 사람 검토 증거는 아직 없음 |
 | 카탈로그 콘텐츠 | 초안 3건 | 스키마·저장소 검증 통과 | `indexed`/`reviewed` 목표 인정 항목 0건 |
 | Fitness Card | 유효 초안 2건 | 연결·근거 참조 검증 통과 | 사람 검토 카드 0건, `published` 0건 |
 | 로컬 프로파일러 | 구현됨 | JSONL·CSV·TSV·TXT, 결정적 샘플링과 3개 출력 형식 테스트 통과 | 실제 데이터 profile report 0건 |
@@ -40,7 +40,7 @@
 | gate | 상태 | 현재 증거 | 수락을 막는 항목 |
 |---|---|---|---|
 | 7월 기반 | 차단 | 로컬 품질·빌드·MCP 검증 통과 | owner 미지정, remote·원격 CI·tested matrix 증거 없음 |
-| 8월 수집·사람 검토 | 계획 | 범용 collector와 의미 검증 선행 구현 | acceptance audit, 전용 adapter, 30개/5개 콘텐츠 없음 |
+| 8월 수집·사람 검토 | 계획 | 범용 collector와 AIHub offline adapter 구현 | acceptance audit, owner 검토 snapshot, 30개/5개 콘텐츠 없음 |
 | 9월 실제 분석·CPU PyTorch | 계획 | 텍스트·표 프로파일러 선행 구현 | schema 확장, 실제 report 2개, CPU loader 1개 없음 |
 | 10월 규모·사용성 | 계획 | 제한·샘플링·출력 기능 선행 구현 | 예약 규모 검증, 튜토리얼 검증, 사용자 세션 없음 |
 | 11월 감사·공개 | 계획 | 문서·패키지 골격 존재 | 이전 gate, 공개 수량, 외부 검증과 release 증거 없음 |
@@ -49,7 +49,7 @@
 
 | 월말 | 공개 대상 카탈로그 | 사람 검토 카드 | 실제 profile 카드 | CPU PyTorch 예제 | 제공처 adapter | 사용자 검증 |
 |---|---:|---:|---:|---:|---:|---:|
-| 현재 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 현재 | 0 | 0 | 0 | 0 | 1 | 0 |
 | 8월 | 30 | 5 | 0 | 0 | 1 | 0 |
 | 9월 | 75 | 10 | 2 | 1 | 1 | 0 |
 | 10월 | 90 | 12 | 3 | 2 | 1 | 1 |
@@ -73,7 +73,7 @@
 | 역할 | 현재 담당자 | 다음 조치 |
 |---|---|---|
 | release owner | 미지정 | remote·CI·지원 matrix와 릴리스 증거 책임자 지정 |
-| catalog owner | 미지정 | 첫 offline provider adapter와 30건 검토 책임자 지정 |
+| catalog owner | 미지정 | AIHub offline adapter 검토와 30건 콘텐츠 책임자 지정 |
 | card review owner | 미지정 | 사람 reviewer 배정과 5개 카드 검토 책임자 지정 |
 | profiling owner | 미지정 | 실제 데이터 후보·보고서 연결 규칙 책임자 지정 |
 | pytorch owner | 미지정 | CPU loader 예제와 테스트 책임자 지정 |
@@ -88,9 +88,9 @@
 1. **7월 gate 닫기:** 담당 역할을 지정하고 배포 대상 remote를 연결한 뒤 동일 SHA의
    Python 지원 matrix GitHub Actions 성공 URL을 기록합니다. wheel 설치본 CLI·stdio MCP
    smoke도 CI gate로 승격합니다.
-2. **첫 공식 수집 경로:** AIHub 등 공식 제공처 한 곳의 저장된 JSON/CSV 형식에 맞춘 offline
-   adapter와 비민감 고정 fixture를 추가합니다. 라이브 scraping, 로그인과 API 키 사용은
-   포함하지 않습니다.
+2. **첫 공식 수집 경로 검토:** 구현된 AIHub offline adapter와 비민감 고정 fixture를
+   catalog owner가 검토하고, 공개 가능한 실제 snapshot으로 결과를 대조합니다. 라이브
+   scraping, 로그인과 API 키 사용은 포함하지 않습니다.
 3. **콘텐츠 검토:** 카탈로그 항목을 `indexed`/`reviewed`로 승격할 근거 검토를 진행하고,
    기존 카드 초안 2건부터 실제 사람 reviewer가 출처·한계·확인일을 검토합니다.
 4. **9월 입력 준비:** 이용 조건이 명확하고 승인된 로컬 환경에서 분석할 수 있는 실제
@@ -135,7 +135,7 @@ uv run pytest --cov=kodfc --cov-report=term-missing --cov-fail-under=80
 uv build --no-build-isolation --offline
 ```
 
-구현 기준 commit의 로컬 결과는 전체 테스트 **193개 통과**, branch coverage를 포함한 coverage
-**82.79%**, Ruff·mypy·저장소 무결성 검사와 wheel·sdist 빌드 통과입니다. 이 수치는 정확한
-명령과 commit에 연결된 스냅샷이며, 장기 acceptance 기준은 coverage **80% 이상**입니다.
+이 기능 작업트리의 로컬 결과는 전체 테스트 **204개 통과**, branch coverage를 포함한
+coverage **83.19%**, Ruff·mypy·저장소 무결성 검사와 wheel·sdist 빌드 통과입니다. 이 수치는
+위 재현 명령으로 확인한 로컬 스냅샷이며, 장기 acceptance 기준은 coverage **80% 이상**입니다.
 원격 CI 성공 증거는 아직 없습니다.

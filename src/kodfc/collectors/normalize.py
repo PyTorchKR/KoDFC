@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal, cast
+from urllib.parse import parse_qs, urlsplit
 
 from kodfc.catalog import CatalogEntry
 from kodfc.collectors.ids import stable_dataset_id, validate_source_id
@@ -90,6 +91,9 @@ class MappingNormalizer:
     fields: CatalogFieldMapping
     defaults: CatalogDefaults = CatalogDefaults()
     list_separator: str = "|"
+    required_source_dataset_id: bool = False
+    allowed_dataset_hosts: tuple[str, ...] = ()
+    dataset_url_id_query_key: str | None = None
 
     def __post_init__(self) -> None:
         validate_source_id(self.source_id)
@@ -97,6 +101,17 @@ class MappingNormalizer:
             raise ValueError("source_name은 비어 있을 수 없습니다.")
         if not self.list_separator:
             raise ValueError("list_separator는 비어 있을 수 없습니다.")
+        if self.required_source_dataset_id and self.fields.source_dataset_id is None:
+            raise ValueError("필수 source_dataset_id mapping이 필요합니다.")
+        if any(
+            not host.strip() or "/" in host or ":" in host for host in self.allowed_dataset_hosts
+        ):
+            raise ValueError("allowed_dataset_hosts에는 hostname만 사용할 수 있습니다.")
+        if self.dataset_url_id_query_key is not None:
+            if not self.required_source_dataset_id:
+                raise ValueError("URL 식별자 검증에는 필수 source_dataset_id가 필요합니다.")
+            if not self.dataset_url_id_query_key.strip():
+                raise ValueError("dataset_url_id_query_key는 비어 있을 수 없습니다.")
 
     def normalize(self, record: RawRecord, *, collected_at: date) -> CatalogEntry:
         """원시 레코드 하나를 v0.1 카탈로그 항목으로 변환한다."""
@@ -105,7 +120,25 @@ class MappingNormalizer:
             _required_text(record, self.fields.dataset_url, field="dataset_url"),
             field="dataset_url",
         )
+        if self.allowed_dataset_hosts:
+            hostname = urlsplit(dataset_url).hostname
+            allowed_hosts = {host.casefold().rstrip(".") for host in self.allowed_dataset_hosts}
+            if hostname is None or hostname.casefold().rstrip(".") not in allowed_hosts:
+                raise NormalizationError(
+                    "dataset_url이 허용된 제공처 hostname과 일치하지 않습니다."
+                )
         source_dataset_id = _optional_identifier(record, self.fields.source_dataset_id)
+        if self.required_source_dataset_id and source_dataset_id is None:
+            raise NormalizationError("source_dataset_id 필드에 식별자가 필요합니다.")
+        if self.dataset_url_id_query_key is not None and source_dataset_id is not None:
+            query_values = parse_qs(
+                urlsplit(dataset_url).query,
+                keep_blank_values=True,
+            ).get(self.dataset_url_id_query_key)
+            if query_values != [source_dataset_id]:
+                raise NormalizationError(
+                    "dataset_url의 제공처 식별자가 source_dataset_id와 일치하지 않습니다."
+                )
         name = _localized_text(
             record,
             ko_path=self.fields.name_ko,

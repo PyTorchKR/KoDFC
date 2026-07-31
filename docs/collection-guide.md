@@ -15,6 +15,16 @@ uv run kodfc catalog collect examples/collectors/metadata.example.json \
 uv run kodfc catalog validate /tmp/kodfc-collected.jsonl
 ```
 
+AIHub 공개 상세 메타데이터를 KODFC 고정 snapshot 형식으로 저장한 경우에는 mapping 없이
+전용 명령을 사용할 수 있습니다.
+
+```bash
+uv run kodfc catalog collect-aihub examples/collectors/aihub-metadata.example.json \
+  --format json \
+  --collected-at 2026-07-31 \
+  --output /tmp/kodfc-aihub-collected.jsonl
+```
+
 기존 카탈로그와 ID 중복을 확인하려면 다음 옵션을 추가합니다.
 
 ```bash
@@ -67,6 +77,43 @@ mapping은 사실을 새로 추론하지 않으며 원 제공처 필드를 공�
 뒤에만 `last_verified_at`을 기록하고 `indexed` 또는 `reviewed`로 승격합니다.
 `collected_at`은 로컬 metadata snapshot을 수집한 날짜이며 검증 날짜를 대신하지 않습니다.
 
+## AIHub offline snapshot v0.1
+
+AIHub 전용 adapter는 KODFC가 정의한 고정 snapshot 필드만 지원합니다. 이것은 AIHub의
+공식 API 또는 내보내기 스키마라고 주장하는 형식이 아닙니다. 사용자가 공식 상세 페이지
+등에서 이미 확보한 공개 메타데이터를 로컬에 기록해 재현 가능하게 변환하기 위한 입력
+계약입니다.
+
+JSON은 최상위 `datasets` 배열을 사용하고 CSV는 같은 이름의 헤더를 사용합니다. 필수
+필드는 `dataSetSn`, `dataSetNm`, `dataSetUrl`입니다. `dataSetUrl`은 `aihub.or.kr` 또는
+`www.aihub.or.kr`의 공개 URL이어야 하며 URL의 `dataSetSn` query 값도 같은 식별자여야
+합니다.
+
+| snapshot 필드 | KODFC 필드 | 필수 여부 |
+|---|---|---:|
+| `dataSetSn` | `source.source_dataset_id`와 안정 ID | 필수 |
+| `dataSetNm` | `name.ko` | 필수 |
+| `dataSetUrl` | `source.dataset_url` | 필수 |
+| `dataSetDc`, `provider` | 설명, 구축·관리 기관 | 선택 |
+| `domains`, `modalities`, `tasks`, `languages` | 분류 배열 | 선택 |
+| `accessType`, `sampleAvailable`, `sampleUrl`, `instructionsUrl`, `accessNotes` | 접근 조건 | 선택 |
+| `licenseName`, `licenseUrl`, `redistribution`, `commercialUse`, `attributionRequired`, `licenseNotes` | 이용 조건 | 선택 |
+| `publishedYear`, `updatedAt`, `sampleCount`, `sizeBytes`, `fileFormats` | 보조 메타데이터 | 선택 |
+
+CSV의 배열 값은 `|`로 구분합니다. 지원 목록 밖의 필드는 출력에 반영하지 않습니다.
+접근·라이선스 필드를 생략하면 각각 `unknown` 또는 `null`로 유지하며, AIHub라는 이유만으로
+승인 필요 여부나 재배포·상업 이용 가능 여부를 추론하지 않습니다. 출력은 항상 `draft`이고
+`last_verified_at`을 자동 기록하지 않습니다.
+
+저장된 파일의 필드명이나 중첩 구조가 위 계약과 다르면 `collect-aihub`에 임의 alias를
+추가하지 말고 범용 `catalog collect --config <mapping.yaml>` 경로를 사용합니다. 따라서
+전용 adapter는 고정 계약의 회귀 검증을, 범용 경로는 제공처마다 다른 로컬 파일 구조의
+명시적 mapping을 담당합니다.
+
+Python에서는 `kodfc.collectors.AIHubOfflineAdapter`와
+`kodfc.collectors.create_aihub_normalizer`, 또는 파일 워크플로인
+`kodfc.collector_workflow.collect_aihub_snapshot_from_file`을 사용할 수 있습니다.
+
 ## 안전 경계
 
 - 입력, mapping, 기존 카탈로그는 UTF-8 일반 파일만 허용합니다.
@@ -81,6 +128,7 @@ mapping은 사실을 새로 추론하지 않으며 원 제공처 필드를 공�
 - 출력 JSONL은 바로 병합하지 말고 공식 출처와 날짜, 접근·이용 조건을 사람이 검토합니다.
 
 `v0.1`의 제공처별 adapter도 사용자가 확보한 공식 JSON·CSV snapshot을 읽는 오프라인
-정규화기로 한정합니다. 사이트 API 호출, HTML scraping, 로그인, API 키와 원본 자동
-다운로드는 지원기간 범위가 아닙니다. adapter는 비민감 고정 fixture로 재현 가능하게
-테스트하며, 라이브 네트워크 계층은 `v0.2` 이후 별도 보안·운영 설계와 함께 검토합니다.
+정규화기로 한정합니다. AIHub adapter 역시 사이트 API 호출, HTML scraping, 로그인,
+API 키와 원본 자동 다운로드를 수행하지 않습니다. adapter는 비민감 고정 fixture로 재현
+가능하게 테스트하며, 라이브 네트워크 계층은 `v0.2` 이후 별도 보안·운영 설계와 함께
+검토합니다.

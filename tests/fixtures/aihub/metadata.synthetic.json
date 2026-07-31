@@ -1,0 +1,31 @@
+{
+  "datasets": [
+    {
+      "dataSetSn": 999999901,
+      "dataSetNm": "합성 한국어 문서 데이터",
+      "dataSetDc": "AIHub offline adapter 검증을 위한 비민감 합성 메타데이터입니다.",
+      "dataSetUrl": "https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=999999901",
+      "provider": "가상 공공기관",
+      "domains": ["general", "korean_language"],
+      "modalities": ["text"],
+      "tasks": ["classification"],
+      "languages": ["ko"],
+      "accessType": "unknown",
+      "sampleAvailable": false,
+      "publishedYear": 2026,
+      "sampleCount": 120,
+      "fileFormats": ["jsonl"]
+    },
+    {
+      "dataSetSn": "999999902",
+      "dataSetNm": "합성 표 데이터",
+      "dataSetUrl": "https://aihub.or.kr/aihubdata/data/view.do?dataSetSn=999999902",
+      "domains": ["general"],
+      "modalities": ["tabular"],
+      "tasks": ["other"],
+      "languages": ["ko"],
+      "updatedAt": "2026-07-31",
+      "fileFormats": ["csv"]
+    }
+  ]
+}

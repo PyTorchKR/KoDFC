@@ -19,7 +19,8 @@ KODFC는 데이터셋에 단일 점수나 순위를 부여하지 않습니다. �
 - 여러 국내 데이터 제공처의 메타데이터를 공통 형식으로 관리하는 카탈로그
 - 데이터셋의 활용 조건과 검토 결과를 기록하는 Fitness Card 스키마
 - JSONL 카탈로그와 YAML/JSON 카드의 형식을 검사하는 CLI
-- 로컬 JSON·CSV 메타데이터와 명시적 mapping 설정을 사용하는 수집·정규화 CLI
+- 로컬 JSON·CSV 메타데이터와 명시적 mapping 설정을 사용하는 범용 수집·정규화 CLI
+- 저장된 AIHub 고정 snapshot을 읽는 전용 offline adapter와 CLI
 - 검증된 카탈로그 항목에서 사람이 검토할 Fitness Card 초안을 만드는 CLI
 - 중복 ID, 분류체계 참조, 카드 경로·ID와 근거 참조를 확인하는 의미 검증
 - 출처·모달리티·태스크·검색어 기반 카탈로그 검색
@@ -66,6 +67,7 @@ kodfc schema show catalog
 kodfc schema show fitness-card
 kodfc schema show profile-report
 kodfc catalog collect <metadata.json|csv> --config <mapping.yaml> --collected-at YYYY-MM-DD
+kodfc catalog collect-aihub <snapshot.json|csv> --format <json|csv> --collected-at YYYY-MM-DD
 kodfc catalog validate <catalog.jsonl>
 kodfc catalog search <catalog.jsonl> [filters]
 kodfc card validate <card.yaml>
@@ -107,13 +109,23 @@ CLI의 출력과 오류 메시지는 한글을 기본으로 하며, 명령어·�
 
 ## 메타데이터 수집과 로컬 프로파일링
 
-수집기는 외부 사이트에 직접 접속하지 않습니다. 사용자가 확보한 로컬 JSON·CSV 파일과
-명시적인 YAML mapping만 입력받아 결정적인 ID와 v0.1 카탈로그 항목을 만듭니다.
+수집기는 외부 사이트에 직접 접속하지 않습니다. 범용 경로는 사용자가 확보한 로컬
+JSON·CSV 파일과 명시적인 YAML mapping으로 결정적인 ID와 v0.1 카탈로그 항목을 만듭니다.
 
 ```bash
 uv run kodfc catalog collect examples/collectors/metadata.example.json \
   --config examples/collectors/mapping.example.yaml \
   --collected-at 2026-07-30
+```
+
+AIHub 고정 snapshot v0.1 형식은 별도 mapping 없이 전용 adapter로 읽습니다. 예제는 실제
+AIHub 데이터셋이 아닌 합성 메타데이터이며 네트워크·로그인·API 키·다운로드를 사용하지
+않습니다.
+
+```bash
+uv run kodfc catalog collect-aihub examples/collectors/aihub-metadata.example.json \
+  --format json \
+  --collected-at 2026-07-31
 ```
 
 프로파일러는 `--allowed-root` 안의 지원 파일만 안전한 스냅샷으로 읽습니다. 원본
