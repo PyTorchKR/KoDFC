@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -239,6 +242,109 @@ def test_repository_audit_rejects_record_symlink_without_reading_target(
     assert str(external) not in rendered
 
 
+def test_repository_audit_rejects_acceptance_record_fifo_without_writer(
+    repository_root: Path,
+) -> None:
+    acceptance_dir = repository_root / "acceptance"
+    acceptance_dir.mkdir()
+    os.mkfifo(acceptance_dir / "records.jsonl")
+    program = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "from kodfc.acceptance_records import load_acceptance_records\n"
+        "registry = load_acceptance_records("
+        "Path(sys.argv[1]), known_dataset_ids={'example-korean-text'})\n"
+        "print(json.dumps(registry.report.as_dict(), ensure_ascii=False))\n"
+    )
+
+    completed = subprocess.run(
+        [sys.executable, "-c", program, str(repository_root)],
+        cwd=PROJECT_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    payload = json.loads(completed.stdout)
+
+    assert payload["present"] is True
+    assert payload["is_valid"] is False
+    assert "일반 파일이어야 합니다" in payload["issues"][0]["message"]
+
+
+def test_repository_audit_card_replacement_invalidates_cli_and_fitness_acceptance(
+    repository_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _promote_fixture(repository_root)
+    acceptance_dir = repository_root / "acceptance"
+    acceptance_dir.mkdir()
+    shutil.copyfile(
+        FIXTURES / "acceptance-records-valid.jsonl",
+        acceptance_dir / "records.jsonl",
+    )
+    card_parts = ("cards", "community", "example-korean-text.yaml")
+    card_path = repository_root.joinpath(*card_parts)
+    card = yaml.safe_load(card_path.read_text(encoding="utf-8"))
+    original_inspector = DatasetCatalogService._inspect_audit_artifact
+    replaced = False
+
+    def replace_card_before_final_inspection(
+        service: DatasetCatalogService,
+        parts: tuple[str, ...],
+    ) -> object:
+        nonlocal replaced
+        if parts == card_parts and not replaced:
+            replaced = True
+            replacement = dict(card)
+            replacement["review"] = dict(card["review"])
+            replacement["review"]["limitations"] = [
+                *card["review"]["limitations"],
+                "audit 도중 교체된 카드",
+            ]
+            replacement_path = card_path.with_suffix(".replacement.yaml")
+            replacement_path.write_text(
+                yaml.safe_dump(replacement, allow_unicode=True, sort_keys=False),
+                encoding="utf-8",
+            )
+            os.replace(replacement_path, card_path)
+        return original_inspector(service, parts)
+
+    monkeypatch.setattr(
+        DatasetCatalogService,
+        "_inspect_audit_artifact",
+        replace_card_before_final_inspection,
+    )
+
+    result = main(["repository", "audit", "--repository-root", str(repository_root)])
+    payload = json.loads(capsys.readouterr().out)
+
+    assert replaced
+    assert result == 1
+    assert payload["structural_status"]["is_valid"] is True
+    assert payload["acceptance_records"]["is_valid"] is True
+    assert payload["artifact_snapshot_integrity"] == {
+        "checked_card_count": 1,
+        "issue_count": 1,
+        "is_valid": False,
+        "unstable_card_ids": ["example-korean-text"],
+        "issues": [
+            {
+                "location": "example-korean-text.card_path",
+                "message": "artifact 검사 중 카드 파일 스냅샷이 변경되었습니다.",
+            }
+        ],
+    }
+    fitness = payload["acceptance"]["fitness_cards"]
+    assert fitness["accepted_ids"] == []
+    checks = {item["code"]: item["status"] for item in fitness["excluded"][0]["checks"]}
+    assert checks["CARD_REPOSITORY_INTEGRITY"] == "failed"
+    assert checks["CARD_SNAPSHOT_STABILITY"] == "failed"
+    assert payload["acceptance"]["profile_reports"]["total_count"] == 0
+    assert payload["acceptance"]["pytorch_artifacts"]["total_count"] == 0
+
+
 def test_repository_audit_keeps_golden_drafts_out_of_goal_counts() -> None:
     report = _service(PROJECT_ROOT).audit_repository()
 
@@ -269,6 +375,8 @@ def test_repository_audit_cli_emits_repeatable_json(
     result = json.loads(first_output)
     assert result["policy"]["unverifiable_evidence_is_excluded"] is True
     assert result["policy"]["artifact_acceptance_is_final_goal_count"] is False
+    assert result["artifact_snapshot_integrity"]["is_valid"] is True
+    assert result["artifact_snapshot_integrity"]["unstable_card_ids"] == []
     assert result["acceptance"]["catalog"]["accepted_ids"] == []
     assert result["acceptance"]["profile_reports"]["accepted_ids"] == []
     assert result["acceptance"]["pytorch_artifacts"]["accepted_ids"] == []

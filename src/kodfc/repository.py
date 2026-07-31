@@ -17,6 +17,7 @@ from kodfc.acceptance import (
     ELIGIBLE_CARD_STATUSES,
     ELIGIBLE_CATALOG_STATUSES,
     AcceptanceCategoryReport,
+    AcceptanceCheck,
     AcceptanceDecision,
     assess_catalog_entry,
     assess_fitness_card,
@@ -126,9 +127,13 @@ class RepositoryAuditReport:
 
     @property
     def is_valid(self) -> bool:
-        """저장소 구조와 acceptance record가 모두 유효한지 반환한다."""
+        """저장소 구조, acceptance record와 audit 스냅샷이 모두 유효한지 반환한다."""
 
-        return self.structural_status.is_valid and self.acceptance_records.is_valid
+        return (
+            self.structural_status.is_valid
+            and self.acceptance_records.is_valid
+            and self.artifacts.is_valid
+        )
 
     def as_dict(self) -> dict[str, Any]:
         """결정적인 CLI JSON 문서를 반환한다."""
@@ -149,10 +154,12 @@ class RepositoryAuditReport:
             "read_only": True,
             "structural_status": self.structural_status.as_dict(),
             "acceptance_records": self.acceptance_records.as_dict(),
+            "artifact_snapshot_integrity": self.artifacts.snapshot_integrity.as_dict(),
             "acceptance": {
                 "catalog": self.catalog.as_dict(),
                 "fitness_cards": self.fitness_cards.as_dict(),
-                **self.artifacts.as_dict(),
+                "profile_reports": self.artifacts.profile_reports.as_dict(),
+                "pytorch_artifacts": self.artifacts.pytorch_artifacts.as_dict(),
             },
             "limitations": [
                 (
@@ -591,6 +598,17 @@ class DatasetCatalogService:
             read_text=self._read_audit_artifact,
             inspect_file=self._inspect_audit_artifact,
         )
+        auditable_card_ids = {card.dataset_id for card in auditable_cards}
+        unstable_card_ids = set(artifact_report.snapshot_integrity.unstable_card_ids)
+        card_decisions = [
+            _with_card_snapshot_integrity(
+                decision,
+                stable=decision.item_id not in unstable_card_ids,
+            )
+            if decision.item_id in auditable_card_ids
+            else decision
+            for decision in card_decisions
+        ]
         return RepositoryAuditReport(
             structural_status=structural_status,
             acceptance_records=acceptance_records.report,
@@ -661,6 +679,40 @@ def _has_dataset_issues(
     prefix = f"{dataset_id}."
     return any(
         issue.location == dataset_id or issue.location.startswith(prefix) for issue in issues
+    )
+
+
+def _with_card_snapshot_integrity(
+    decision: AcceptanceDecision,
+    *,
+    stable: bool,
+) -> AcceptanceDecision:
+    """최종 카드 경로 재검사 결과를 Fitness Card 판정에 반영한다."""
+
+    checks = tuple(
+        AcceptanceCheck(
+            code=check.code,
+            status="failed",
+            message="artifact 검사 중 카드 파일 스냅샷이 변경되었습니다.",
+        )
+        if check.code == "CARD_REPOSITORY_INTEGRITY" and not stable
+        else check
+        for check in decision.checks
+    )
+    return AcceptanceDecision(
+        item_id=decision.item_id,
+        checks=(
+            *checks,
+            AcceptanceCheck(
+                code="CARD_SNAPSHOT_STABILITY",
+                status="passed" if stable else "failed",
+                message=(
+                    "artifact 검사 후 카드 경로가 같은 파일 스냅샷을 가리킵니다."
+                    if stable
+                    else "artifact 검사 중 카드 파일 스냅샷이 변경되었습니다."
+                ),
+            ),
+        ),
     )
 
 

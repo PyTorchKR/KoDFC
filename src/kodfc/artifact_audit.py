@@ -69,16 +69,55 @@ class AuditableCard:
 
 
 @dataclass(frozen=True, slots=True)
+class ArtifactSnapshotIntegrityReport:
+    """artifact 검사 경계에서 다시 확인한 카드 파일 스냅샷 상태."""
+
+    checked_card_count: int
+    unstable_card_ids: tuple[str, ...]
+
+    @property
+    def is_valid(self) -> bool:
+        """검사 중 교체되거나 변경된 카드가 없으면 ``True``이다."""
+
+        return not self.unstable_card_ids
+
+    def as_dict(self) -> dict[str, object]:
+        """경로를 노출하지 않는 결정적 무결성 결과를 반환한다."""
+
+        return {
+            "checked_card_count": self.checked_card_count,
+            "issue_count": len(self.unstable_card_ids),
+            "is_valid": self.is_valid,
+            "unstable_card_ids": list(self.unstable_card_ids),
+            "issues": [
+                {
+                    "location": f"{dataset_id}.card_path",
+                    "message": "artifact 검사 중 카드 파일 스냅샷이 변경되었습니다.",
+                }
+                for dataset_id in self.unstable_card_ids
+            ],
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ArtifactAuditReport:
     """프로파일 보고서와 PyTorch artifact의 결정적 acceptance 집계."""
 
     profile_reports: AcceptanceCategoryReport
     pytorch_artifacts: AcceptanceCategoryReport
+    snapshot_integrity: ArtifactSnapshotIntegrityReport
+
+    @property
+    def is_valid(self) -> bool:
+        """artifact 검사가 사용한 카드 스냅샷이 끝까지 안정적이면 ``True``이다."""
+
+        return self.snapshot_integrity.is_valid
 
     def as_dict(self) -> dict[str, object]:
         """Repository audit JSON에 합칠 수 있는 직렬화 형태를 반환한다."""
 
         return {
+            "snapshot_integrity": self.snapshot_integrity.as_dict(),
             "profile_reports": self.profile_reports.as_dict(),
             "pytorch_artifacts": self.pytorch_artifacts.as_dict(),
         }
@@ -213,6 +252,14 @@ def audit_card_artifacts(
         )
         for card in ordered_cards
     }
+    snapshot_integrity = ArtifactSnapshotIntegrityReport(
+        checked_card_count=len(ordered_cards),
+        unstable_card_ids=tuple(
+            dataset_id
+            for dataset_id, stable in sorted(card_snapshot_stability.items())
+            if not stable
+        ),
+    )
 
     profile_decisions = [
         _profile_decision(
@@ -236,6 +283,7 @@ def audit_card_artifacts(
     return ArtifactAuditReport(
         profile_reports=AcceptanceCategoryReport.from_decisions(profile_decisions),
         pytorch_artifacts=AcceptanceCategoryReport.from_decisions(pytorch_decisions),
+        snapshot_integrity=snapshot_integrity,
     )
 
 

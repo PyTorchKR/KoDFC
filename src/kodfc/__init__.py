@@ -6,7 +6,7 @@ from kodfc.acceptance import (
     AcceptanceDecision,
 )
 from kodfc.acceptance_records import AcceptanceRecordReport
-from kodfc.artifact_audit import ArtifactAuditReport
+from kodfc.artifact_audit import ArtifactAuditReport, ArtifactSnapshotIntegrityReport
 from kodfc.repository import (
     DatasetCatalogService,
     RepositoryAuditReport,
@@ -27,6 +27,7 @@ __all__ = [
     "AcceptanceDecision",
     "AcceptanceRecordReport",
     "ArtifactAuditReport",
+    "ArtifactSnapshotIntegrityReport",
     "DatasetCatalogService",
     "RepositoryAuditReport",
     "RepositoryConfig",

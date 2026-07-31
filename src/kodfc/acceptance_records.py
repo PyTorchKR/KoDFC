@@ -508,14 +508,16 @@ def _read_fixed_record_snapshot(
 def _secure_open_flags(*, directory: bool = False) -> int:
     no_follow = getattr(os, "O_NOFOLLOW", None)
     directory_flag = getattr(os, "O_DIRECTORY", None)
+    non_block = getattr(os, "O_NONBLOCK", None)
     if (
         not isinstance(no_follow, int)
         or not isinstance(directory_flag, int)
+        or not isinstance(non_block, int)
         or os.open not in os.supports_dir_fd
     ):
         raise OSError("안전한 descriptor 기반 파일 열기를 지원하지 않는 환경입니다.")
     flags = os.O_RDONLY | no_follow | getattr(os, "O_CLOEXEC", 0)
-    return flags | directory_flag if directory else flags
+    return flags | directory_flag if directory else flags | non_block
 
 
 def _identity(status_result: os.stat_result) -> tuple[int, int, int, int, int]:
