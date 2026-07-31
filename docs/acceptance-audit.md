@@ -14,6 +14,11 @@ uv run kodfc repository audit --repository-root .
 무결성 문제를 담습니다. `acceptance_records`는 고정 경로의 승인 레코드 파일 상태를
 담습니다.
 
+`artifact_snapshot_integrity`는 artifact 검사 뒤 연결 카드 경로를 다시 열어 처음 읽은
+파일 identity와 전체 상태가 유지됐는지 보고합니다. `checked_card_count`, 정렬된
+`unstable_card_ids`, `is_valid`, `issue_count`, `issues`를 담으며, 불안정 카드는 Fitness Card
+인정에서도 제외됩니다.
+
 `acceptance_records`에는 다음 값이 있습니다.
 
 - `path`: 항상 `acceptance/records.jsonl`
@@ -40,9 +45,10 @@ uv run kodfc repository audit --repository-root .
 - `failed`: 현재 메타데이터가 조건을 충족하지 않습니다.
 - `not_verifiable`: 필요한 승인 레코드가 없거나 사용할 수 없어 사실을 추정할 수 없습니다.
 
-제외 항목만 있는 것은 실행 오류가 아닙니다. 저장소 구조와 acceptance record가 모두
-유효하면 종료 코드 `0`, 둘 중 하나에 문제가 있으면 JSON 보고서를 출력한 뒤 `1`을
-반환합니다. 저장소 루트나 필수 카탈로그 메타데이터를 열 수 없는 실행 오류는 `2`입니다.
+제외 항목만 있는 것은 실행 오류가 아닙니다. 저장소 구조, acceptance record와 artifact
+card snapshot이 모두 유효하면 종료 코드 `0`, 셋 중 하나에 문제가 있으면 JSON 보고서를
+출력한 뒤 `1`을 반환합니다. 저장소 루트나 필수 카탈로그 메타데이터를 열 수 없는 실행
+오류는 `2`입니다.
 
 ## 고정 레코드 형식
 
@@ -162,7 +168,9 @@ audit는 Python 파일을 import하거나 실행하지 않고 내용도 읽지 �
 
 audit는 읽기 전용입니다. 저장소 루트, `acceptance` 디렉터리와 `records.jsonl`을 고정
 descriptor로 열고 각 단계에서 심볼릭 링크를 거부합니다. 파일은 최대 8MiB, UTF-8 JSONL,
-문서 깊이 32단계로 제한합니다. 읽는 동안 파일 identity가 바뀌면 거부합니다.
+문서 깊이 32단계로 제한합니다. 읽는 동안 파일 identity가 바뀌면 거부합니다. record 파일은
+nonblocking으로 연 뒤 일반 파일인지 확인하므로 writer가 없는 FIFO도 audit를 대기시키지
+못합니다.
 
 artifact 검사도 기존 Repository API와 같은 고정 디렉터리 descriptor 및 심볼릭 링크 거부
 규칙을 사용합니다. audit가 읽는 텍스트는 다음으로 제한됩니다.
@@ -190,6 +198,6 @@ from kodfc import DatasetCatalogService, RepositoryConfig
 service = DatasetCatalogService(RepositoryConfig(repository_root=Path(".")))
 report = service.audit_repository()
 payload = report.as_dict()
-profile_ids = report.artifacts.profile_reports.accepted
-pytorch_reasons = report.artifacts.pytorch_artifacts.excluded
+profile_ids = report.artifacts.profile_reports.as_dict()["accepted_ids"]
+pytorch_exclusions = report.artifacts.pytorch_artifacts.excluded
 ```
