@@ -64,7 +64,7 @@
 |---|---|---|
 | Python 설치 최소 | 3.12 이상 | package metadata와 로컬 3.12.13 |
 | v0.1 tested Python | CPython 3.12·3.13 | workflow 정의만 존재, 원격 실행 미평가 |
-| v0.1 tested OS | Linux·macOS | 로컬 macOS 통과, Ubuntu workflow 정의, 원격 matrix 미평가 |
+| v0.1 tested OS | Linux·macOS | 로컬 macOS 통과, Linux·macOS workflow 정의, 원격 실행 미평가 |
 | Windows·상위 Python | 미검증 | 지원 acceptance 없음 |
 | 기본 설치 | `torch` 비필수 | 현재 core dependency에 `torch` 없음, 설치본 CI smoke 미구현 |
 
