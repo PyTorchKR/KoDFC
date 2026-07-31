@@ -65,6 +65,7 @@ include = [
   "/docs",
   "/examples",
   "/schemas",
+  "/scripts",
   "/src",
   "/tests",
   "/CHANGELOG.md",

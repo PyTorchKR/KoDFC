@@ -64,3 +64,4 @@ jobs:
           .venv-smoke/bin/kodfc --version
           .venv-smoke/bin/kodfc schema list
           .venv-smoke/bin/kodfc-mcp --help
+          .venv-smoke/bin/python scripts/smoke_installed_mcp.py --repository-root .
