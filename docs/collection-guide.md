@@ -61,6 +61,7 @@ defaults:
   tasks: [other]
   languages: [und]
   access_type: unknown
+  sample_available: null
   redistribution: unknown
   commercial_use: unknown
   attribution_required: null
@@ -72,6 +73,9 @@ defaults:
 CSV 구분자는 `delimiter`로 문자 하나만 지정합니다.
 
 확인하지 못한 접근·라이선스 조건은 반드시 `unknown` 또는 `null`로 유지합니다.
+`sample_available` 기본값도 `null`이며, 원 메타데이터에서 공개 샘플 제공 여부를 확인한
+경우에만 `true` 또는 `false`를 기록합니다. `public_sample_url`이 있으면
+`sample_available: true`여야 합니다.
 mapping은 사실을 새로 추론하지 않으며 원 제공처 필드를 공통 구조로 옮기는 역할만 합니다.
 자동 수집 결과의 안전한 기본 상태는 `draft`입니다. 공식 출처와 확인 날짜를 사람이 검토한
 뒤에만 `last_verified_at`을 기록하고 `indexed` 또는 `reviewed`로 승격합니다.
@@ -101,7 +105,8 @@ JSON은 최상위 `datasets` 배열을 사용하고 CSV는 같은 이름의 헤�
 | `publishedYear`, `updatedAt`, `sampleCount`, `sizeBytes`, `fileFormats` | 보조 메타데이터 | 선택 |
 
 CSV의 배열 값은 `|`로 구분합니다. 지원 목록 밖의 필드는 출력에 반영하지 않습니다.
-접근·라이선스 필드를 생략하면 각각 `unknown` 또는 `null`로 유지하며, AIHub라는 이유만으로
+접근·라이선스 필드를 생략하면 각각 `unknown` 또는 `null`로 유지하며, `sampleAvailable`
+생략은 `access.sample_available: null`로 보존합니다. AIHub라는 이유만으로
 승인 필요 여부나 재배포·상업 이용 가능 여부를 추론하지 않습니다. 출력은 항상 `draft`이고
 `last_verified_at`을 자동 기록하지 않습니다.
 

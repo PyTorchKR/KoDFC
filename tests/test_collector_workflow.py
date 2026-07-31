@@ -149,6 +149,7 @@ defaults:
     assert len(result.entries) == 1
     assert result.entries[0]["source"]["id"] == "data-go-kr"
     assert result.entries[0]["tasks"] == ["classification", "retrieval"]
+    assert result.entries[0]["access"]["sample_available"] is None
     assert result.entries[0]["status"] == "draft"
     assert "last_verified_at" not in result.entries[0]["provenance"]
 

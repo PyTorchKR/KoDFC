@@ -327,6 +327,31 @@ def test_normalizer_validates_every_catalog_url_without_exposing_secret(
     assert secret not in str(captured.value)
 
 
+@pytest.mark.parametrize("sample_available", [False, None])
+def test_normalizer_requires_confirmed_sample_for_public_url(
+    sample_available: bool | None,
+) -> None:
+    record = {
+        "name": "공개 샘플 교차 검증",
+        "dataset_url": "https://example.com/dataset",
+        "sample_available": sample_available,
+        "public_sample_url": "https://example.com/sample",
+    }
+    normalizer = MappingNormalizer(
+        source_id="community",
+        source_name="커뮤니티 예시",
+        fields=CatalogFieldMapping(
+            dataset_url="dataset_url",
+            name_ko="name",
+            sample_available="sample_available",
+            public_sample_url="public_sample_url",
+        ),
+    )
+
+    with pytest.raises(NormalizationError, match="sample_available"):
+        normalizer.normalize(record, collected_at=date(2026, 8, 1))
+
+
 def test_duplicate_records_and_existing_ids_are_rejected(
     json_payload: str,
     normalizer: MappingNormalizer,

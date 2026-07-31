@@ -156,7 +156,11 @@
           ]
         },
         "sample_available": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "공개 샘플 제공 여부. 공식 근거로 확인하지 못했으면 null"
         },
         "public_sample_url": {
           "type": [
@@ -178,7 +182,28 @@
             "null"
           ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "public_sample_url"
+            ],
+            "properties": {
+              "public_sample_url": {
+                "type": "string"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "sample_available": {
+                "const": true
+              }
+            }
+          }
+        }
+      ]
     },
     "license": {
       "type": "object",

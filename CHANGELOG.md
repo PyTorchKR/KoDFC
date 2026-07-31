@@ -12,6 +12,7 @@
 - JSON·CSV 메타데이터 수집·정규화 프레임워크와 CLI
 - 저장된 JSON·CSV만 처리하는 AIHub 고정 snapshot offline adapter와 전용 CLI
 - 자동 수집 결과를 사람 검토 전 `draft`로 유지하고 `last_verified_at`을 비워 두는 안전한 기본값
+- 확인하지 못한 공개 샘플 여부를 `null`로 보존하고 샘플 URL과 제공 여부를 교차 검증
 - JSONL·CSV·TSV·TXT 로컬 프로파일러와 JSON·YAML·Markdown 출력
 - 프로파일 보고서의 결정적 실행 환경 스냅샷과 선택적 카탈로그 `dataset_id` 연결
 - 새 증거 필드가 없는 초기 v0.1 프로파일 보고서의 스키마 호환성 유지

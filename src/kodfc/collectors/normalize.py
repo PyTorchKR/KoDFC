@@ -75,7 +75,7 @@ class CatalogDefaults:
     tasks: tuple[str, ...] = ("other",)
     languages: tuple[str, ...] = ("und",)
     access_type: AccessType = "unknown"
-    sample_available: bool = False
+    sample_available: bool | None = None
     redistribution: UsagePermission = "unknown"
     commercial_use: UsagePermission = "unknown"
     attribution_required: bool | None = None
@@ -200,7 +200,7 @@ class MappingNormalizer:
             "access": {
                 "type": _optional_text(record, self.fields.access_type)
                 or self.defaults.access_type,
-                "sample_available": _optional_bool(
+                "sample_available": _optional_nullable_bool(
                     record,
                     self.fields.sample_available,
                     default=self.defaults.sample_available,
@@ -262,6 +262,11 @@ class MappingNormalizer:
             record,
             self.fields.license_notes,
         )
+        access = cast(dict[str, object], entry["access"])
+        if "public_sample_url" in access and access["sample_available"] is not True:
+            raise NormalizationError(
+                "public_sample_url이 있으면 sample_available은 true여야 합니다."
+            )
 
         metadata = self._metadata(record)
         if metadata:
@@ -371,17 +376,6 @@ def _string_list(
     else:
         raise NormalizationError(f"{field} 필드는 문자열 또는 문자열 배열이어야 합니다.")
     return list(dict.fromkeys(values))
-
-
-def _optional_bool(
-    record: RawRecord,
-    path: str | None,
-    *,
-    default: bool,
-    field: str,
-) -> bool:
-    value = _optional_nullable_bool(record, path, default=default, field=field)
-    return default if value is None else value
 
 
 def _optional_nullable_bool(

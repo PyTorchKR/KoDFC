@@ -67,6 +67,10 @@ def test_aihub_defaults_do_not_infer_review_or_usage_rights() -> None:
 
     assert isinstance(adapter, SourceAdapter)
     assert result.is_success
+    assert [entry["access"]["sample_available"] for entry in result.entries] == [
+        False,
+        None,
+    ]
     for entry in result.entries:
         assert entry["status"] == "draft"
         assert entry["access"]["type"] == "unknown"
@@ -225,4 +229,5 @@ def test_aihub_documented_example_is_reproducible() -> None:
 
     assert first.jsonl == second.jsonl
     assert first.entries[0]["dataset_id"] == "aihub-999999900"
+    assert first.entries[0]["access"]["sample_available"] is None
     assert first.entries[0]["license"]["commercial_use"] == "unknown"

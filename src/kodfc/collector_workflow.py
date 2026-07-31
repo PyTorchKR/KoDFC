@@ -531,14 +531,11 @@ def _catalog_defaults(document: Mapping[object, object]) -> CatalogDefaults:
                 default=base.access_type,
             ),
         ),
-        sample_available=cast(
-            bool,
-            _bool_value(
-                document,
-                "sample_available",
-                default=base.sample_available,
-                nullable=False,
-            ),
+        sample_available=_bool_value(
+            document,
+            "sample_available",
+            default=base.sample_available,
+            nullable=True,
         ),
         redistribution=cast(
             UsagePermission,

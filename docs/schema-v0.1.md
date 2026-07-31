@@ -22,7 +22,9 @@ KODFC v0.1은 메타데이터 카탈로그 항목, Dataset Fitness Card와 로�
 | `status` | 초안, 색인 완료, 검토 완료, 폐기 상태 |
 | `provenance` | 수집일과 사실 확인에 사용한 공식 출처 |
 
-확인하지 못한 라이선스 이름은 `null`, 재배포와 상업 이용 조건은 `unknown`으로 기록합니다.
+확인하지 못한 공개 샘플 여부와 라이선스 이름은 `null`, 재배포와 상업 이용
+조건은 `unknown`으로 기록합니다. `public_sample_url`을 기록했다면 `sample_available`은
+`true`여야 합니다.
 알 수 없는 값을 임의로 긍정적인 상태로 추정하면 안 됩니다.
 
 `card_path`는 저장소의 `cards/` 아래에 있는 YAML 또는 JSON 상대경로만 허용합니다.
@@ -113,6 +115,17 @@ KODFC 검토 범위를 나타냅니다.
 `schema_version`은 현재 `0.1.0`입니다. 기존 필드를 제거하거나 의미를 바꾸는 변경은
 새 버전에서 수행합니다. 필드 추가도 자동화된 소비자에게 영향을 줄 수 있으므로 스키마
 변경 PR에서 예제, 검증 코드와 문서를 함께 수정해야 합니다.
+
+### Catalog `sample_available` 호환성
+
+2026-07-31부터 `access.sample_available`은 `boolean | null`입니다. 기존 `true`/
+`false` 문서는 계속 유효하며, `null`은 공개 샘플 제공 여부를 공식 근거로 확인하지
+못했음을 뜻합니다. 필드는 계속 필수이므로 소비자는 누락과 `null`을 혼동하지 않습니다.
+
+`null`을 알지 못하는 이전 v0.1 스키마 사본은 새 수집 결과를 거부할 수 있으므로 저장소의
+최신 스키마로 갱신해야 합니다. 기존 `false`는 실제 확인값인지 구 수집기의 기본값인지
+자동으로 구분할 수 없으므로 일괄 변환하지 않고 출처를 재검토합니다. Python 공개 API의
+`CatalogDefaults.sample_available`도 같은 의미를 따라 `bool | None`이며 기본값은 `None`입니다.
 
 ### Profile report 추가 필드 호환성
 

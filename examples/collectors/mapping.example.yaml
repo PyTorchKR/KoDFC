@@ -21,6 +21,7 @@ defaults:
   tasks: [other]
   languages: [und]
   access_type: unknown
+  sample_available: null
   redistribution: unknown
   commercial_use: unknown
   attribution_required: null

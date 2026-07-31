@@ -19,6 +19,38 @@ def test_valid_catalog_fixture() -> None:
     assert report.issues == ()
 
 
+def test_catalog_accepts_unknown_sample_availability_without_sample_url(
+    tmp_path: Path,
+) -> None:
+    fixture = FIXTURES / "catalog-valid.jsonl"
+    entry = json.loads(fixture.read_text(encoding="utf-8"))
+    entry["access"]["sample_available"] = None
+    entry["access"]["public_sample_url"] = None
+    catalog = tmp_path / "unknown-sample.jsonl"
+    catalog.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+
+    report = validate_catalog_file(catalog)
+
+    assert report.is_valid
+
+
+@pytest.mark.parametrize("sample_available", [False, None])
+def test_catalog_requires_confirmed_sample_when_public_url_exists(
+    tmp_path: Path,
+    sample_available: bool | None,
+) -> None:
+    fixture = FIXTURES / "catalog-valid.jsonl"
+    entry = json.loads(fixture.read_text(encoding="utf-8"))
+    entry["access"]["sample_available"] = sample_available
+    catalog = tmp_path / "inconsistent-sample.jsonl"
+    catalog.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+
+    report = validate_catalog_file(catalog)
+
+    assert not report.is_valid
+    assert any(issue.location == "line 1:access.sample_available" for issue in report.issues)
+
+
 def test_invalid_catalog_fixture() -> None:
     report = validate_catalog_file(FIXTURES / "catalog-invalid.jsonl")
 
