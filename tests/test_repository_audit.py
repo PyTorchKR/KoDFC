@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from kodfc.cli import main
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _service(repository_root: Path) -> DatasetCatalogService:
@@ -30,6 +32,15 @@ def test_repository_audit_separates_structure_and_acceptance(
 
     assert first == second
     assert first["read_only"] is True
+    assert first["acceptance_records"] == {
+        "path": "acceptance/records.jsonl",
+        "present": False,
+        "checked_items": 0,
+        "record_count": 0,
+        "issue_count": 0,
+        "is_valid": True,
+        "issues": [],
+    }
     assert first["structural_status"] == {
         "dataset_count": 1,
         "linked_card_count": 1,
@@ -58,6 +69,174 @@ def test_repository_audit_separates_structure_and_acceptance(
         "CARD_REVIEW_OWNER_APPROVAL",
     }
     assert before == (catalog_path.read_bytes(), card_path.read_bytes())
+
+
+def test_repository_audit_accepts_only_matching_explicit_records(
+    repository_root: Path,
+) -> None:
+    _promote_fixture(repository_root)
+    acceptance_dir = repository_root / "acceptance"
+    acceptance_dir.mkdir()
+    shutil.copyfile(
+        FIXTURES / "acceptance-records-valid.jsonl",
+        acceptance_dir / "records.jsonl",
+    )
+
+    report = _service(repository_root).audit_repository()
+    payload = report.as_dict()
+
+    assert report.is_valid
+    assert payload["acceptance_records"]["is_valid"] is True
+    assert payload["acceptance_records"]["record_count"] == 2
+    assert payload["acceptance"]["catalog"]["accepted_ids"] == ["example-korean-text"]
+    assert payload["acceptance"]["fitness_cards"]["accepted_ids"] == ["example-korean-text"]
+
+
+def test_repository_audit_does_not_accept_promoted_status_without_records(
+    repository_root: Path,
+) -> None:
+    _promote_fixture(repository_root)
+
+    report = _service(repository_root).audit_repository()
+    catalog = report.catalog.excluded[0]
+    card = report.fitness_cards.excluded[0]
+
+    assert report.acceptance_records.is_valid
+    assert report.catalog.as_dict()["accepted_ids"] == []
+    assert report.fitness_cards.as_dict()["accepted_ids"] == []
+    assert _check_status(catalog, "CATALOG_OFFICIAL_SOURCE_REVIEW") == "not_verifiable"
+    assert _check_status(catalog, "CATALOG_OWNER_APPROVAL") == "not_verifiable"
+    assert _check_status(card, "CARD_HUMAN_REVIEW") == "not_verifiable"
+    assert _check_status(card, "CARD_REVIEW_OWNER_APPROVAL") == "not_verifiable"
+
+
+@pytest.mark.parametrize(
+    ("scope", "field", "value", "message"),
+    [
+        ("catalog", "status", "reviewed", "카탈로그 status"),
+        ("catalog", "official_source_url", "https://example.com/other", "source.dataset_url"),
+        ("catalog", "verified_at", "2026-07-24", "last_verified_at"),
+        ("fitness_card", "status", "published", "review.status"),
+        ("fitness_card", "reviewed_at", "2026-07-24", "review.reviewed_at"),
+        ("fitness_card", "reviewer", "other-human", "review.reviewers"),
+    ],
+)
+def test_repository_audit_rejects_record_value_mismatch(
+    repository_root: Path,
+    scope: str,
+    field: str,
+    value: str,
+    message: str,
+) -> None:
+    _promote_fixture(repository_root)
+    records = _load_record_fixture()
+    record = next(item for item in records if item["scope"] == scope)
+    record["assertions"][field] = value
+    _write_records(repository_root, records)
+
+    report = _service(repository_root).audit_repository()
+    rendered = json.dumps(report.acceptance_records.as_dict(), ensure_ascii=False)
+
+    assert not report.is_valid
+    assert message in rendered
+    category = "catalog" if scope == "catalog" else "fitness_cards"
+    assert report.as_dict()["acceptance"][category]["accepted_ids"] == []
+
+
+@pytest.mark.parametrize("identity", ["codex", "review-bot", "automated-reviewer"])
+def test_repository_audit_rejects_automation_as_human_evidence(
+    repository_root: Path,
+    identity: str,
+) -> None:
+    _promote_fixture(repository_root)
+    card_path = repository_root / "cards" / "community" / "example-korean-text.yaml"
+    card = yaml.safe_load(card_path.read_text(encoding="utf-8"))
+    card["review"]["reviewers"] = [identity]
+    card_path.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")
+    records = _load_record_fixture()
+    card_record = next(item for item in records if item["scope"] == "fitness_card")
+    card_record["assertions"]["reviewer"] = identity
+    _write_records(repository_root, records)
+
+    report = _service(repository_root).audit_repository()
+    rendered = json.dumps(report.acceptance_records.as_dict(), ensure_ascii=False)
+
+    assert "자동화 reviewer 토큰" in rendered
+    assert report.fitness_cards.as_dict()["accepted_ids"] == []
+
+
+def test_repository_audit_rejects_automation_owner_and_early_approval(
+    repository_root: Path,
+) -> None:
+    _promote_fixture(repository_root)
+    records = _load_record_fixture()
+    records[0]["provenance"]["owner"] = "catalog-bot"
+    records[1]["provenance"]["approved_at"] = "2026-07-24T10:00:00+09:00"
+    _write_records(repository_root, records)
+
+    report = _service(repository_root).audit_repository()
+    rendered = json.dumps(report.acceptance_records.as_dict(), ensure_ascii=False)
+
+    assert "owner 승인 주체" in rendered
+    assert "검토·확인 날짜보다 빠를 수 없습니다" in rendered
+    assert report.catalog.as_dict()["accepted_ids"] == []
+    assert report.fitness_cards.as_dict()["accepted_ids"] == []
+
+
+def test_repository_audit_rejects_duplicate_and_unknown_records(
+    repository_root: Path,
+) -> None:
+    _promote_fixture(repository_root)
+    records = _load_record_fixture()
+    duplicate = json.loads(json.dumps(records[0]))
+    unknown = json.loads(json.dumps(records[1]))
+    unknown["dataset_id"] = "unknown-dataset"
+    _write_records(repository_root, [*records, duplicate, unknown])
+
+    report = _service(repository_root).audit_repository()
+    rendered = json.dumps(report.acceptance_records.as_dict(), ensure_ascii=False)
+
+    assert not report.acceptance_records.is_valid
+    assert "조합이 중복" in rendered
+    assert "존재하지 않는 dataset_id" in rendered
+    assert report.catalog.as_dict()["accepted_ids"] == []
+    assert report.fitness_cards.as_dict()["accepted_ids"] == []
+
+
+def test_repository_audit_rejects_invalid_record_schema_and_returns_one(
+    repository_root: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _promote_fixture(repository_root)
+    records = _load_record_fixture()
+    records[0]["provenance"].pop("owner")
+    _write_records(repository_root, records)
+
+    result = main(["repository", "audit", "--repository-root", str(repository_root)])
+    payload = json.loads(capsys.readouterr().out)
+
+    assert result == 1
+    assert payload["structural_status"]["is_valid"] is True
+    assert payload["acceptance_records"]["is_valid"] is False
+    assert "스키마와 일치하지 않습니다" in payload["acceptance_records"]["issues"][0]["message"]
+
+
+def test_repository_audit_rejects_record_symlink_without_reading_target(
+    repository_root: Path,
+) -> None:
+    acceptance_dir = repository_root / "acceptance"
+    acceptance_dir.mkdir()
+    external = repository_root.parent / f"{repository_root.name}-private-records.jsonl"
+    secret = "ACCEPTANCE-RECORD-MUST-NOT-BE-READ"
+    external.write_text(secret, encoding="utf-8")
+    (acceptance_dir / "records.jsonl").symlink_to(external)
+
+    report = _service(repository_root).audit_repository()
+    rendered = json.dumps(report.as_dict(), ensure_ascii=False, sort_keys=True)
+
+    assert not report.acceptance_records.is_valid
+    assert secret not in rendered
+    assert str(external) not in rendered
 
 
 def test_repository_audit_keeps_golden_drafts_out_of_goal_counts() -> None:
@@ -145,3 +324,32 @@ def test_repository_audit_reports_safe_checks_from_invalid_card(
 
 def _check_status(decision: AcceptanceDecision, code: str) -> str:
     return next(check.status for check in decision.checks if check.code == code)
+
+
+def _promote_fixture(repository_root: Path) -> None:
+    catalog_path = repository_root / "catalog" / "datasets.jsonl"
+    entry = json.loads(catalog_path.read_text(encoding="utf-8"))
+    entry["status"] = "indexed"
+    catalog_path.write_text(json.dumps(entry, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    card_path = repository_root / "cards" / "community" / "example-korean-text.yaml"
+    card = yaml.safe_load(card_path.read_text(encoding="utf-8"))
+    card["review"]["status"] = "in_review"
+    card_path.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")
+
+
+def _load_record_fixture() -> list[dict[str, object]]:
+    return [
+        json.loads(line)
+        for line in (FIXTURES / "acceptance-records-valid.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line
+    ]
+
+
+def _write_records(repository_root: Path, records: list[dict[str, object]]) -> None:
+    acceptance_dir = repository_root / "acceptance"
+    acceptance_dir.mkdir(exist_ok=True)
+    content = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
+    (acceptance_dir / "records.jsonl").write_text(content, encoding="utf-8")

@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.1/acceptance-record.schema.json",
+  "title": "KODFC Repository Acceptance Record v0.1",
+  "description": "카탈로그 또는 Fitness Card의 사람 검토와 owner 승인을 기록하는 저장소 audit 레코드",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "dataset_id",
+    "scope",
+    "assertions",
+    "provenance"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri-reference"
+    },
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "dataset_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+    },
+    "scope": {
+      "enum": [
+        "catalog",
+        "fitness_card"
+      ]
+    },
+    "assertions": {
+      "type": "object"
+    },
+    "provenance": {
+      "$ref": "#/$defs/approval_provenance"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "catalog"
+          }
+        },
+        "required": [
+          "scope"
+        ]
+      },
+      "then": {
+        "properties": {
+          "assertions": {
+            "$ref": "#/$defs/catalog_assertions"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "fitness_card"
+          }
+        },
+        "required": [
+          "scope"
+        ]
+      },
+      "then": {
+        "properties": {
+          "assertions": {
+            "$ref": "#/$defs/fitness_card_assertions"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "identity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "catalog_assertions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "official_source_url",
+        "verified_at",
+        "reviewer"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "indexed",
+            "reviewed"
+          ]
+        },
+        "official_source_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "verified_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "reviewer": {
+          "$ref": "#/$defs/identity"
+        }
+      }
+    },
+    "fitness_card_assertions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "reviewer",
+        "reviewed_at"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "in_review",
+            "published"
+          ]
+        },
+        "reviewer": {
+          "$ref": "#/$defs/identity"
+        },
+        "reviewed_at": {
+          "type": "string",
+          "format": "date"
+        }
+      }
+    },
+    "approval_provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner",
+        "approved_at",
+        "evidence"
+      ],
+      "properties": {
+        "owner": {
+          "$ref": "#/$defs/identity"
+        },
+        "approved_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reference"
+          ],
+          "properties": {
+            "kind": {
+              "const": "pull_request"
+            },
+            "reference": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          }
+        }
+      }
+    }
+  }
+}

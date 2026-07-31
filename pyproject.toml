@@ -60,6 +60,7 @@ packages = ["src/kodfc"]
 include = [
   "/.github",
   "/AGENTS.md",
+  "/acceptance",
   "/catalog",
   "/cards",
   "/docs",

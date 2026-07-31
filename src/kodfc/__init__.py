@@ -5,6 +5,7 @@ from kodfc.acceptance import (
     AcceptanceCheck,
     AcceptanceDecision,
 )
+from kodfc.acceptance_records import AcceptanceRecordReport
 from kodfc.repository import (
     DatasetCatalogService,
     RepositoryAuditReport,
@@ -22,6 +23,7 @@ __all__ = [
     "AcceptanceCategoryReport",
     "AcceptanceCheck",
     "AcceptanceDecision",
+    "AcceptanceRecordReport",
     "DatasetCatalogService",
     "RepositoryAuditReport",
     "RepositoryConfig",

@@ -25,6 +25,7 @@
 - 카탈로그 메타데이터와 카드의 디렉터리 이탈·심볼릭 링크 방어
 - 읽기 전용 `DatasetCatalogService`와 저장소 통합 CLI
 - 구조 상태와 공개 목표 인정·제외 ID 및 사유를 분리하는 보수적 `repository audit`
+- 고정 `acceptance/records.jsonl`의 사람 검토·owner 승인 선언을 실제 카탈로그·카드 값과 대조하는 acceptance audit
 - MCP Python SDK v2 기반 로컬 stdio 읽기 전용 실험판
 - MCP 인메모리 프로토콜 및 실제 stdio 프로세스 테스트
 - 설치된 wheel의 `kodfc-mcp` 진입점을 실제 stdio client로 왕복하는 CI smoke 검사

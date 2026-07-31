@@ -21,6 +21,7 @@ from kodfc.acceptance import (
     assess_catalog_entry,
     assess_fitness_card,
 )
+from kodfc.acceptance_records import AcceptanceRecordReport, load_acceptance_records
 from kodfc.catalog import CatalogEntry, search_catalog
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
@@ -102,6 +103,7 @@ class RepositoryAuditReport:
     """구조 상태와 로드맵 목표 수량 판정을 분리한 읽기 전용 보고서."""
 
     structural_status: RepositoryReport
+    acceptance_records: AcceptanceRecordReport
     catalog: AcceptanceCategoryReport
     fitness_cards: AcceptanceCategoryReport
 
@@ -110,6 +112,12 @@ class RepositoryAuditReport:
         """기존 저장소 구조 검증을 통과했는지 반환한다."""
 
         return self.structural_status.is_valid
+
+    @property
+    def is_valid(self) -> bool:
+        """저장소 구조와 acceptance record가 모두 유효한지 반환한다."""
+
+        return self.structural_status.is_valid and self.acceptance_records.is_valid
 
     def as_dict(self) -> dict[str, Any]:
         """결정적인 CLI JSON 문서를 반환한다."""
@@ -125,18 +133,19 @@ class RepositoryAuditReport:
             },
             "read_only": True,
             "structural_status": self.structural_status.as_dict(),
+            "acceptance_records": self.acceptance_records.as_dict(),
             "acceptance": {
                 "catalog": self.catalog.as_dict(),
                 "fitness_cards": self.fitness_cards.as_dict(),
             },
             "limitations": [
                 (
-                    "catalog v0.1 스키마는 공식 출처 대조와 catalog owner 승인 기록을 "
-                    "증명하지 않습니다."
+                    "acceptance record는 저장소에 기록된 검토 선언이며 전자서명이나 "
+                    "외부 신원 인증이 아닙니다. 최종 책임은 Git pull request review에 있습니다."
                 ),
                 (
-                    "Fitness Card v0.1 스키마의 reviewers는 자유 문자열이며 사람 여부와 "
-                    "card review owner 승인을 증명하지 않습니다."
+                    "레코드가 없거나 실제 카탈로그·카드 값과 일치하지 않으면 사람 검토와 "
+                    "owner 승인을 추정하지 않습니다."
                 ),
                 (
                     "profile report와 PyTorch artifact는 현재 audit 수량 범위가 아니며 "
@@ -468,13 +477,17 @@ class DatasetCatalogService:
     def audit_repository(self) -> RepositoryAuditReport:
         """구조 상태와 공개 목표 인정 후보를 보수적으로 판정한다.
 
-        catalog와 cards 아래의 기존 메타데이터·카드 스냅샷만 읽는다. 카드가 가리키는
-        profile report, PyTorch artifact 또는 기타 상대경로는 열거나 따라가지 않는다.
-        현재 스키마로 증명할 수 없는 사람 검토와 owner 승인은 ``not_verifiable``로
+        catalog와 cards 스냅샷 및 고정 ``acceptance/records.jsonl``만 읽는다. 카드가
+        가리키는 profile report, PyTorch artifact 또는 기타 상대경로는 열거나 따라가지
+        않는다. 검증된 record가 없는 사람 검토와 owner 승인은 ``not_verifiable``로
         제외한다.
         """
 
         structural_status = self.validate_repository()
+        acceptance_records = load_acceptance_records(
+            self.root,
+            known_dataset_ids=set(self._index),
+        )
         catalog_decisions: list[AcceptanceDecision] = []
         card_decisions: list[AcceptanceDecision] = []
 
@@ -484,15 +497,19 @@ class DatasetCatalogService:
                 structural_status.issues,
                 dataset_id=dataset_id,
             )
+            catalog_record_verified = acceptance_records.catalog_verified(entry)
             catalog_decisions.append(
                 assess_catalog_entry(
                     entry,
                     repository_integrity=repository_integrity,
+                    official_source_verified=catalog_record_verified,
+                    owner_approval_verified=catalog_record_verified,
                 )
             )
 
             card_path = entry.get("card_path")
             if not isinstance(card_path, str):
+                acceptance_records.fitness_card_verified(dataset_id, None)
                 continue
 
             card: dict[str, Any] | None = None
@@ -510,16 +527,20 @@ class DatasetCatalogService:
                 if not card_report.is_valid or card is None:
                     repository_integrity = False
 
+            card_record_verified = acceptance_records.fitness_card_verified(dataset_id, card)
             card_decisions.append(
                 assess_fitness_card(
                     dataset_id,
                     card,
                     repository_integrity=repository_integrity,
+                    human_review_verified=card_record_verified,
+                    owner_approval_verified=card_record_verified,
                 )
             )
 
         return RepositoryAuditReport(
             structural_status=structural_status,
+            acceptance_records=acceptance_records.report,
             catalog=AcceptanceCategoryReport.from_decisions(catalog_decisions),
             fitness_cards=AcceptanceCategoryReport.from_decisions(card_decisions),
         )

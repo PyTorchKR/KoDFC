@@ -105,7 +105,10 @@ def create_mcp_server(config: RepositoryConfig) -> MCPServer[None]:
 
     @server.tool(
         name="get_schema",
-        description="catalog, fitness-card 또는 profile-report JSON Schema v0.1을 조회합니다.",
+        description=(
+            "catalog, fitness-card, profile-report 또는 acceptance-record JSON Schema "
+            "v0.1을 조회합니다."
+        ),
         annotations=READ_ONLY_ANNOTATIONS,
         structured_output=True,
     )

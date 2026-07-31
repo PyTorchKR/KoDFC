@@ -222,7 +222,7 @@ def _repository_status(args: argparse.Namespace) -> int:
 def _repository_audit(args: argparse.Namespace) -> int:
     report = _repository_service(args).audit_repository()
     print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
-    return 0 if report.is_structurally_valid else 1
+    return 0 if report.is_valid else 1
 
 
 def _repository_search(args: argparse.Namespace) -> int:

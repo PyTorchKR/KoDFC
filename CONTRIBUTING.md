@@ -94,6 +94,23 @@ uv run kodfc repository status --repository-root .
 `codex-assisted-draft` 같은 자동화 작성자만 기록된 카드는 사람 검토 수량에 포함하지
 않습니다.
 
+카탈로그를 `indexed`/`reviewed`로 승격하거나 카드를 `in_review`/`published`로 승격해
+로드맵 수량에 포함하려면 같은 PR에서 `acceptance/records.jsonl`에 scope별 레코드를
+추가합니다. 카탈로그 레코드는 공식 URL·확인일·사람 reviewer를, 카드 레코드는 카드에
+실제로 기재된 사람 reviewer·검토일을 현재 값과 동일하게 기록합니다. 각 레코드의
+`provenance`에는 책임 owner, 승인 시각과 해당 pull request URL을 기록합니다.
+
+```bash
+uv run kodfc schema show acceptance-record
+uv run kodfc repository audit --repository-root .
+```
+
+승인 레코드는 Git review에서 확인할 선언이며 서명이나 외부 신원 인증이 아닙니다. PR을
+검토·병합하는 maintainer가 출처, reviewer, owner와 reference가 실제 review와 일치하는지
+최종 확인합니다. 자동화 reviewer·owner 토큰, 중복 레코드, 현재 카탈로그·카드 값과 다른
+레코드는 audit에서 거부됩니다. 자세한 규칙은
+[acceptance audit 문서](docs/acceptance-audit.md)를 참고하세요.
+
 첫 번째 명령은 개별 파일 형식을, 두 번째 명령은 중복 ID, 출처·분류체계 참조,
 카탈로그와 카드의 경로·ID 연결 및 근거 참조까지 검사합니다.
 

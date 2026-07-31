@@ -110,6 +110,25 @@ KODFC 검토 범위를 나타냅니다.
 기본적으로 공개 식별자로 치환하며, 같은 입력을 재실행할 때 이 식별자를 원래 열에
 결정적으로 대응시킵니다.
 
+## Acceptance record
+
+`schemas/acceptance-record.schema.json`은 로드맵 목표 수량에 사용할 사람 검토와 owner 승인
+선언 한 건을 검증합니다. 저장 위치는 `acceptance/records.jsonl`로 고정되며 한 JSONL 행이
+한 `dataset_id`의 `catalog` 또는 `fitness_card` scope를 나타냅니다.
+
+- `catalog` assertions는 승격 `status`, 공식 출처 URL, 확인일과 사람 reviewer를 요구합니다.
+- `fitness_card` assertions는 검토 `status`, 카드에 기록된 사람 reviewer와 검토일을
+  요구합니다.
+- 공통 `provenance`는 책임 owner, 승인 시각과 pull request reference를 요구합니다.
+- 알 수 없는 필드는 허용하지 않으며 `(dataset_id, scope)` 중복은 저장소 audit에서
+  거부합니다.
+
+스키마 검증은 형식만 확인합니다. `kodfc repository audit`는 URL, status, 날짜와 reviewer를
+현재 카탈로그·카드 값에 다시 대조하고 자동화 식별자를 사람 증거로 인정하지 않습니다.
+`provenance`는 저장소의 검토 선언이지 전자서명이나 외부 신원 인증이 아니며, 실제 PR과
+일치하는지 확인할 최종 책임은 Git reviewer에게 있습니다. 자세한 형식과 안전 경계는
+[acceptance audit 문서](acceptance-audit.md)를 참고하세요.
+
 ## 버전 관리
 
 `schema_version`은 현재 `0.1.0`입니다. 기존 필드를 제거하거나 의미를 바꾸는 변경은
@@ -169,6 +188,6 @@ uv run kodfc repository status --repository-root .
 uv run kodfc repository audit --repository-root .
 ```
 
-현재 스키마가 증명하지 못하는 공식 출처 대조, owner 승인과 실제 사람 reviewer 여부는
+검증된 acceptance record가 없는 공식 출처 대조, owner 승인과 실제 사람 reviewer 여부는
 추정하지 않고 `not_verifiable` 사유로 제외합니다. 출력 의미와 안전 경계는
 [acceptance audit 문서](acceptance-audit.md)를 참고하세요.

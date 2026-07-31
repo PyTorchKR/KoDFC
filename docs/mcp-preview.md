@@ -31,7 +31,7 @@ KODFC_REPOSITORY_ROOT=/absolute/path/to/KoDFC uv run kodfc-mcp
 | `get_dataset` | `dataset_id`로 카탈로그 항목 조회 |
 | `get_fitness_card` | 안전하게 연결되고 구조·무결성 검사를 통과한 카드 조회 |
 | `get_catalog_status` | 항목 수, 카드 연결·검증 수와 무결성 문제 조회 |
-| `get_schema` | 카탈로그·Fitness Card·프로파일 리포트 JSON Schema 조회 |
+| `get_schema` | 카탈로그·Fitness Card·프로파일 리포트·acceptance record JSON Schema 조회 |
 | `get_taxonomy` | 제공처와 도메인·모달리티·태스크 분류체계 조회 |
 
 검색은 기본 20개를 반환하며 서버 설정의 최대 결과 수를 넘을 수 없습니다. 기본 최대값은
@@ -48,7 +48,8 @@ KODFC_REPOSITORY_ROOT=/absolute/path/to/KoDFC uv run kodfc-mcp
 - `kodfc://cards/{dataset_id}`
 - `plan_dataset_selection` prompt
 
-`get_schema`는 `catalog`, `fitness-card`, `profile-report`를 지원합니다.
+`get_schema`는 `catalog`, `fitness-card`, `profile-report`, `acceptance-record`를 지원합니다.
+acceptance record는 tool로 조회할 수 있지만 별도 MCP resource URI는 제공하지 않습니다.
 `plan_dataset_selection`은 내부 LLM 추천 기능이 아니라, AI 클라이언트가 검색 결과의
 출처·검토 수준·미확인 항목을 순서대로 확인하도록 안내하는 정적 절차입니다.
 

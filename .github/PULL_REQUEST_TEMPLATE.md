@@ -18,6 +18,8 @@
 
 <!-- draft를 indexed/reviewed 또는 카드를 in_review/published로 승격하면 사람 reviewer와 승인 근거를 적어 주세요. -->
 
+<!-- 승격 대상이면 acceptance/records.jsonl의 scope별 record와 이 PR URL을 함께 갱신해 주세요. -->
+
 <!-- 프로파일링 결과가 있으면 report 상대경로, 입력 범위(원본 제외), fingerprint, 환경, sampling/limits와 재현 명령을 적어 주세요. -->
 
 ## 확인 사항
@@ -32,4 +34,5 @@
 - [ ] 확인하지 않은 이용 조건이나 품질을 추정하지 않았습니다.
 - [ ] 자동 수집·작성 초안을 사람 검토 결과처럼 표시하거나 수량에 포함하지 않았습니다.
 - [ ] 상태를 승격했다면 사람 reviewer, 확인 날짜와 PR 승인 근거를 기록했습니다.
+- [ ] 목표 수량 승격이면 acceptance record가 현재 카탈로그·카드 값과 일치하며 자동화 reviewer·owner를 사용하지 않았습니다.
 - [ ] profile·PyTorch artifact가 있다면 저장소 안의 안전한 상대경로와 실행 환경을 기록했습니다.

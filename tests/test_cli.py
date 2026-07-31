@@ -18,6 +18,7 @@ def test_schema_list(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["schema", "list"]) == 0
 
     output = capsys.readouterr()
+    assert "acceptance-record" in output.out
     assert "catalog" in output.out
     assert "fitness-card" in output.out
 

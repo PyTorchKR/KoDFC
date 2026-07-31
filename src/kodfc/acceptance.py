@@ -132,9 +132,8 @@ def assess_catalog_entry(
 ) -> AcceptanceDecision:
     """카탈로그 한 건을 v0.1 로드맵 기준으로 순수 판정한다.
 
-    ``official_source_verified``와 ``owner_approval_verified``는 현재 catalog
-    스키마만으로는 참으로 만들 수 없다. 향후 별도 승인 레코드를 검증하는 계층이 생기면
-    그 결과를 명시적으로 전달할 수 있도록 분리해 둔다.
+    ``official_source_verified``와 ``owner_approval_verified``는 별도 acceptance record를
+    현재 카탈로그 값에 대조한 결과이며, status 문자열만으로 참이 되지 않는다.
     """
 
     dataset_id = _required_identifier(entry.get("dataset_id"), label="dataset_id")
@@ -167,17 +166,14 @@ def assess_catalog_entry(
             verified=official_source_verified,
             passed_message="공식 1차 출처 대조 기록을 확인했습니다.",
             missing_message=(
-                "현재 catalog 스키마만으로는 URL이 공식 1차 출처인지 대조한 기록을 "
-                "증명할 수 없습니다."
+                "검증된 acceptance record가 없어 공식 1차 출처 대조를 확인할 수 없습니다."
             ),
         ),
         _manual_check(
             code="CATALOG_OWNER_APPROVAL",
             verified=owner_approval_verified,
             passed_message="catalog owner의 상태 승격 승인 기록을 확인했습니다.",
-            missing_message=(
-                "현재 catalog 스키마에는 catalog owner의 상태 승격 승인 기록이 없습니다."
-            ),
+            missing_message="검증된 acceptance record에 catalog owner 승인이 없습니다.",
         ),
     )
     return AcceptanceDecision(item_id=dataset_id, checks=checks)
@@ -193,8 +189,8 @@ def assess_fitness_card(
 ) -> AcceptanceDecision:
     """Fitness Card 한 건을 v0.1 중간 gate 기준으로 순수 판정한다.
 
-    카드의 ``reviewers``는 자유 문자열 배열이므로 현재 스키마만으로 사람 여부를 증명하지
-    않는다. 최종 릴리스는 이 판정에 더해 ``review.status == published``를 요구한다.
+    카드의 ``reviewers``와 별도 acceptance record를 함께 대조해야 사람 검토로 인정한다.
+    최종 릴리스는 이 판정에 더해 ``review.status == published``를 요구한다.
     """
 
     _required_identifier(dataset_id, label="dataset_id")
@@ -251,9 +247,7 @@ def assess_fitness_card(
             code="CARD_REVIEW_OWNER_APPROVAL",
             verified=owner_approval_verified,
             passed_message="card review owner의 승인 기록을 확인했습니다.",
-            missing_message=(
-                "현재 Fitness Card 스키마에는 card review owner의 승인 기록이 없습니다."
-            ),
+            missing_message="검증된 acceptance record에 card review owner 승인이 없습니다.",
         ),
     )
     return AcceptanceDecision(item_id=dataset_id, checks=checks)
@@ -333,7 +327,7 @@ def _human_reviewer_check(
             status="failed",
             message="review.reviewers가 비어 있어 사람 검토자를 확인할 수 없습니다.",
         )
-    if all(_looks_automated_reviewer(reviewer) for reviewer in reviewers):
+    if all(looks_automated_reviewer(reviewer) for reviewer in reviewers):
         return AcceptanceCheck(
             code="CARD_HUMAN_REVIEW",
             status="failed",
@@ -344,13 +338,14 @@ def _human_reviewer_check(
         verified=verified,
         passed_message="실제 사람 reviewer의 식별 및 검토 기록을 확인했습니다.",
         missing_message=(
-            "review.reviewers는 자유 문자열이므로 현재 스키마만으로 실제 사람인지 "
-            "증명할 수 없습니다."
+            "검증된 acceptance record가 없어 reviewer가 실제 사람인지 확인할 수 없습니다."
         ),
     )
 
 
-def _looks_automated_reviewer(reviewer: str) -> bool:
+def looks_automated_reviewer(reviewer: str) -> bool:
+    """자동화 도구·봇으로 보이는 reviewer 식별자인지 보수적으로 판정한다."""
+
     normalized = reviewer.casefold()
     tokens = set(re.findall(r"[a-z0-9]+", normalized))
     return bool(tokens & AUTOMATION_REVIEWER_TOKENS) or any(
