@@ -179,7 +179,11 @@ def _profile(args: argparse.Namespace) -> int:
     except ValueError as error:
         raise KODFCError(f"PROFILE_CONFIG_INVALID: {error}") from None
 
-    report = profile_path(Path(cast(str, args.input)), config=config)
+    report = profile_path(
+        Path(cast(str, args.input)),
+        config=config,
+        dataset_id=cast(str | None, args.dataset_id),
+    )
     output_format = cast(ProfileOutputFormat, args.output_format)
     content = render_profile(report, config=config, output_format=output_format)
     output = cast(str | None, args.output)
@@ -391,6 +395,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     profile.add_argument("--sample-size", type=_positive_int, default=1_000)
     profile.add_argument("--seed", type=int, default=0)
+    profile.add_argument(
+        "--dataset-id",
+        help="보고서를 KODFC 카탈로그 dataset_id에 연결",
+    )
     profile.add_argument("--label-column")
     profile.add_argument(
         "--max-label-values",

@@ -20,9 +20,10 @@ from kodfc.profile_output import (
     render_profile_yaml,
     write_profile_output,
 )
-from kodfc.profilers import ProfileConfig, ProfileReport, profile_path
+from kodfc.profilers import ProfileConfig, ProfileError, ProfileReport, profile_path
 
 SCHEMA_PATH = Path(__file__).parents[1] / "schemas" / "profile-report.schema.json"
+LEGACY_REPORT_PATH = Path(__file__).parent / "fixtures" / "profile-report-v0.1-legacy.json"
 
 
 def _profile(
@@ -76,6 +77,72 @@ def test_profile_document_validates_against_v01_schema(tmp_path: Path) -> None:
     assert document["input_path"] == "dataset.csv"
     assert document["supported_formats"] == ["csv", "jsonl", "tsv", "txt"]
     assert cast(dict[str, int], document["limits"])["max_records"] == 1000
+    assert document["execution_environment"] == report.to_dict()["execution_environment"]
+    assert set(cast(dict[str, str], document["execution_environment"])) == {
+        "python_implementation",
+        "python_version",
+        "platform_system",
+        "platform_release",
+        "platform_machine",
+    }
+    assert "dataset_id" not in document
+
+
+def test_v01_legacy_report_without_evidence_fields_remains_schema_valid() -> None:
+    schema = _load_schema()
+    legacy_document = json.loads(LEGACY_REPORT_PATH.read_text(encoding="utf-8"))
+
+    assert "execution_environment" not in legacy_document
+    assert "dataset_id" not in legacy_document
+    assert Draft202012Validator(schema).is_valid(legacy_document)
+
+
+def test_profile_report_public_api_omits_unset_additive_fields(tmp_path: Path) -> None:
+    report, _ = _profile(tmp_path)
+
+    legacy_shape = replace(report, execution_environment=None, dataset_id=None).to_dict()
+
+    assert "execution_environment" not in legacy_shape
+    assert "dataset_id" not in legacy_shape
+
+
+def test_dataset_id_and_execution_environment_are_rendered_deterministically(
+    tmp_path: Path,
+) -> None:
+    report, config = _profile(tmp_path)
+    linked = profile_path(
+        tmp_path / "dataset.csv",
+        config=config,
+        dataset_id="example-korean-text",
+    )
+
+    json_document = json.loads(render_profile_json(linked, config=config))
+    yaml_document = yaml.safe_load(render_profile_yaml(linked, config=config))
+    markdown = render_profile_markdown(linked, config=config)
+    command_arguments = shlex.split(
+        build_reproduction_command(linked, config=config, output_format="json")
+    )
+
+    assert linked.execution_environment == report.execution_environment
+    assert json_document["dataset_id"] == "example-korean-text"
+    assert yaml_document["dataset_id"] == "example-korean-text"
+    assert json_document["execution_environment"] == yaml_document["execution_environment"]
+    assert "| 데이터셋 ID | example-korean-text |" in markdown
+    assert "| Python 버전 |" in markdown
+    assert command_arguments[command_arguments.index("--dataset-id") + 1] == "example-korean-text"
+    assert render_profile_json(linked, config=config) == render_profile_json(
+        linked,
+        config=config,
+    )
+
+
+def test_profile_rejects_invalid_dataset_id_with_specific_error(tmp_path: Path) -> None:
+    path = tmp_path / "dataset.txt"
+    path.write_text("공개 문장\n", encoding="utf-8")
+    config = ProfileConfig(allowed_root=tmp_path)
+
+    with pytest.raises(ProfileError, match="PROFILE_DATASET_ID_INVALID"):
+        profile_path(path, config=config, dataset_id="INVALID ID")
 
 
 def test_schema_rejects_unknown_fields_absolute_paths_and_bad_fingerprints(
@@ -89,10 +156,20 @@ def test_schema_rejects_unknown_fields_absolute_paths_and_bad_fingerprints(
     with_unknown = dict(document, unknown=True)
     with_absolute_path = dict(document, input_path="/private/data.csv")
     with_bad_fingerprint = dict(document, input_fingerprint="sha256:not-a-fingerprint")
+    with_bad_dataset_id = dict(document, dataset_id="INVALID ID")
+    with_bad_environment = dict(
+        document,
+        execution_environment={
+            **cast(dict[str, str], document["execution_environment"]),
+            "hostname": "internal.example",
+        },
+    )
 
     assert not validator.is_valid(with_unknown)
     assert not validator.is_valid(with_absolute_path)
     assert not validator.is_valid(with_bad_fingerprint)
+    assert not validator.is_valid(with_bad_dataset_id)
+    assert not validator.is_valid(with_bad_environment)
 
 
 def test_json_and_yaml_round_trip_to_the_same_document(tmp_path: Path) -> None:
@@ -263,6 +340,17 @@ def test_output_rejects_unsafe_or_incompatible_report_configuration(tmp_path: Pa
     changed_limits = replace(config, max_files=config.max_files + 1)
     with pytest.raises(ProfileOutputError, match="실행 제한"):
         build_profile_document(report, config=changed_limits)
+
+    with pytest.raises(ProfileOutputError, match="dataset_id"):
+        build_profile_document(replace(report, dataset_id="INVALID ID"), config=config)
+
+    assert report.execution_environment is not None
+    unsafe_environment = replace(report.execution_environment, platform_system="Darwin\nforged")
+    with pytest.raises(ProfileOutputError, match="실행 환경"):
+        build_profile_document(
+            replace(report, execution_environment=unsafe_environment),
+            config=config,
+        )
 
     plain_config = replace(config, include_column_names=True)
     plain_report = profile_path(tmp_path / "dataset.csv", config=plain_config)

@@ -18,6 +18,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from kodfc.errors import KODFCError
 from kodfc.profilers import ProfileConfig, ProfileReport
+from kodfc.profilers.models import DATASET_ID_PATTERN
 from kodfc.schema_store import load_schema
 
 SUPPORTED_PROFILE_FORMATS: Final[tuple[str, ...]] = ("csv", "jsonl", "tsv", "txt")
@@ -96,6 +97,8 @@ def build_reproduction_command(
         arguments.append("--include-column-names")
     if not config.has_header:
         arguments.append("--no-header")
+    if report.dataset_id is not None:
+        arguments.extend(("--dataset-id", report.dataset_id))
     arguments.extend(("--", report.input_path))
     return shlex.join(arguments)
 
@@ -186,6 +189,20 @@ def render_profile_markdown(
     limits = cast(dict[str, int], document["limits"])
     sampling = report.sampling
     duplicate = report.duplicate_signal
+    evidence_rows: list[str] = []
+    if report.dataset_id is not None:
+        evidence_rows.append(f"| 데이터셋 ID | {_markdown_text(report.dataset_id)} |")
+    environment = report.execution_environment
+    if environment is not None:
+        evidence_rows.extend(
+            (
+                f"| Python 구현 | {_markdown_text(environment.python_implementation)} |",
+                f"| Python 버전 | {_markdown_text(environment.python_version)} |",
+                f"| 플랫폼 | {_markdown_text(environment.platform_system)} |",
+                f"| 플랫폼 릴리스 | {_markdown_text(environment.platform_release)} |",
+                f"| 머신 아키텍처 | {_markdown_text(environment.platform_machine)} |",
+            )
+        )
 
     lines = [
         "# KODFC 데이터셋 프로파일링 보고서",
@@ -198,6 +215,7 @@ def render_profile_markdown(
         "|---|---:|",
         f"| 스키마 버전 | {_markdown_text(report.schema_version)} |",
         f"| 도구 버전 | {_markdown_text(report.tool_version)} |",
+        *evidence_rows,
         f"| 허용 루트 기준 상대 입력 | {_markdown_text(report.input_path)} |",
         f"| 입력 지문 | {_markdown_text(report.input_fingerprint)} |",
         f"| 프로필 유형 | {_markdown_text(report.profile_type)} |",
@@ -444,6 +462,24 @@ def write_profile_output(
 
 def _validate_report_config(report: ProfileReport, config: ProfileConfig) -> None:
     _validate_relative_input(report.input_path)
+    if report.dataset_id is not None and not DATASET_ID_PATTERN.fullmatch(report.dataset_id):
+        raise ProfileOutputError("보고서의 dataset_id 형식이 올바르지 않습니다.")
+    if report.execution_environment is not None:
+        environment_values = (
+            report.execution_environment.python_implementation,
+            report.execution_environment.python_version,
+            report.execution_environment.platform_system,
+            report.execution_environment.platform_release,
+            report.execution_environment.platform_machine,
+        )
+        if any(
+            not isinstance(value, str)
+            or not value
+            or len(value) > 256
+            or _contains_unsafe_text(value)
+            for value in environment_values
+        ):
+            raise ProfileOutputError("보고서의 실행 환경 정보가 올바르지 않습니다.")
     unsupported = set(report.formats).difference(SUPPORTED_PROFILE_FORMATS)
     if unsupported:
         names = ", ".join(sorted(unsupported))

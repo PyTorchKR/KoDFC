@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import stat
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -17,6 +18,7 @@ MAX_SAMPLE_SIZE: Final[int] = 100_000
 MAX_LABEL_VALUES: Final[int] = 10_000
 MAX_COLUMN_COUNT: Final[int] = 100_000
 MAX_COLUMN_NAME_LENGTH: Final[int] = 1_024
+DATASET_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9._-]{2,127}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +176,17 @@ class ProfileLimits:
 
 
 @dataclass(frozen=True, slots=True)
+class ExecutionEnvironment:
+    """보고서를 생성한 Python과 운영체제 환경의 재현 가능 스냅샷."""
+
+    python_implementation: str
+    python_version: str
+    platform_system: str
+    platform_release: str
+    platform_machine: str
+
+
+@dataclass(frozen=True, slots=True)
 class ProfileReport:
     """JSON 직렬화가 가능한 로컬 데이터셋 프로파일링 결과."""
 
@@ -200,11 +213,20 @@ class ProfileReport:
     duplicate_signal: DuplicateSignal
     limits: ProfileLimits
     warnings: tuple[str, ...]
+    execution_environment: ExecutionEnvironment | None = None
+    dataset_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """표준 ``json`` 모듈로 직렬화할 수 있는 사전을 반환한다."""
 
-        return asdict(self)
+        document = asdict(self)
+        # v0.1 초기 보고서와 공개 API의 호환성을 위해 새 선택 필드를 지정하지 않은
+        # ProfileReport는 기존과 같은 문서 형태로 직렬화한다.
+        if self.execution_environment is None:
+            document.pop("execution_environment")
+        if self.dataset_id is None:
+            document.pop("dataset_id")
+        return document
 
     def to_json(self, *, indent: int | None = 2) -> str:
         """한글을 보존한 JSON 문자열을 반환한다."""

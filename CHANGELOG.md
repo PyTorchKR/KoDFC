@@ -13,6 +13,8 @@
 - 저장된 JSON·CSV만 처리하는 AIHub 고정 snapshot offline adapter와 전용 CLI
 - 자동 수집 결과를 사람 검토 전 `draft`로 유지하고 `last_verified_at`을 비워 두는 안전한 기본값
 - JSONL·CSV·TSV·TXT 로컬 프로파일러와 JSON·YAML·Markdown 출력
+- 프로파일 보고서의 결정적 실행 환경 스냅샷과 선택적 카탈로그 `dataset_id` 연결
+- 새 증거 필드가 없는 초기 v0.1 프로파일 보고서의 스키마 호환성 유지
 - 단일 안전 스냅샷 기반 프로파일링, 열 이름 기본 비공개 처리와 교차 필드 무결성 검증
 - 카탈로그 공개 URL의 인증정보 차단과 경로 경합에 안전한 원자적 출력
 - 분석 원본·분석 디렉터리 보호 및 기존 프로파일 보고서 no-clobber 출력

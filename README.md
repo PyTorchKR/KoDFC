@@ -131,11 +131,13 @@ uv run kodfc catalog collect-aihub examples/collectors/aihub-metadata.example.js
 프로파일러는 `--allowed-root` 안의 지원 파일만 안전한 스냅샷으로 읽습니다. 원본
 레코드는 보고서에 포함하지 않으며 라벨 값과 열 이름은 기본적으로 SHA-256 식별자로
 대체합니다. 분석 입력과 분석 디렉터리 내부에는 보고서를 쓸 수 없고 기존 출력도
-덮어쓰지 않습니다.
+덮어쓰지 않습니다. 새 보고서는 Python·플랫폼 실행 환경을 자동으로 기록하며, 저장소에
+기여할 때는 `--dataset-id`로 카탈로그 항목을 연결합니다.
 
 ```bash
 uv run kodfc profile sample.csv \
   --allowed-root examples/profiling \
+  --dataset-id <dataset-id> \
   --output-format json \
   --output /tmp/kodfc-profile.json
 ```

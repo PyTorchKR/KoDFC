@@ -39,7 +39,11 @@ config = ProfileConfig(
     seed=0,
     label_column="label",
 )
-report = profile_path(Path("dataset"), config=config)
+report = profile_path(
+    Path("dataset"),
+    config=config,
+    dataset_id="example-korean-text",  # 저장소 기여 보고서일 때 지정
+)
 
 json_text = render_profile_json(report, config=config)
 yaml_text = render_profile_yaml(report, config=config)
@@ -77,6 +81,8 @@ markdown_text = render_profile_markdown(report, config=config)
 보고서에는 다음 재현 정보가 포함됩니다.
 
 - `schema_version`과 `tool_version`
+- Python 구현·버전과 운영체제·릴리스·머신 아키텍처를 담은 `execution_environment`
+- 카탈로그에 연결할 때 선택적으로 지정하는 `dataset_id`
 - 허용 루트 기준 `input_path`
 - 상대경로와 원본 파일 바이트를 결합한 `input_fingerprint`
 - 분석 및 지원 파일 형식
@@ -86,6 +92,11 @@ markdown_text = render_profile_markdown(report, config=config)
 
 Markdown은 같은 집계 수치를 사람이 읽을 수 있게 표현하지만, 라벨 값과 라벨
 해시는 항상 `라벨 1`, `라벨 2`처럼 마스킹합니다.
+
+`execution_environment`는 재현에 필요한 버전 정보만 기록합니다. 실행 시각, 사용자명,
+호스트명과 절대경로는 기록하지 않으므로 같은 입력·설정·실행 환경에서는 보고서가
+결정적으로 유지됩니다. `dataset_id`는 일반 로컬 실행에서는 생략할 수 있지만 저장소에
+기여할 보고서에는 반드시 지정해야 합니다.
 
 ## 라벨 값과 열 이름 보호
 
@@ -129,6 +140,7 @@ print(command)
 ```bash
 uv run kodfc profile dataset.csv \
   --allowed-root /approved/local/dataset-root \
+  --dataset-id <dataset-id> \
   --label-column label \
   --output-format json \
   --output profile-report.json
@@ -139,6 +151,10 @@ uv run kodfc profile dataset.csv \
 사용하거나 기존 보고서를 별도로 보관한 뒤 실행하세요. `--include-label-values`는
 JSON/YAML에 실제 라벨을 포함할 수 있으므로 공개 보고서에는 사용하지 않는 것이
 원칙입니다. 분석 입력 파일 자체나 분석한 디렉터리 내부에는 보고서를 저장할 수 없습니다.
+
+`--dataset-id`는 카탈로그와 같은 3~128자의 소문자 식별자 형식을 사용합니다. 형식이
+잘못되면 `PROFILE_DATASET_ID_INVALID` 오류로 실행을 중단합니다. 지정한 ID는 JSON·YAML·
+Markdown과 재현 명령에 함께 기록됩니다.
 
 프로파일러는 같은 권한의 다른 프로세스가 출력 디렉터리를 동시에 `rename`하는 상황에서도
 기존 파일을 교체하지 않는 no-clobber 게시를 사용합니다. 다만 그런 프로세스는 새 출력이

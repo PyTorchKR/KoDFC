@@ -1,0 +1,90 @@
+{
+  "column_name_mode": "sha256",
+  "columns": [
+    {
+      "analyzed_records": 3,
+      "empty_count": 0,
+      "missing_count": 0,
+      "name": "sha256:1aca80e8b55c802f",
+      "non_empty_count": 3,
+      "present_count": 3,
+      "unique_non_empty_count": 2,
+      "value_length": {
+        "count": 3,
+        "maximum": 8,
+        "mean": 8.0,
+        "minimum": 8
+      }
+    }
+  ],
+  "duplicate_signal": {
+    "duplicate_ratio": 0.3333333333333333,
+    "duplicate_record_count": 1,
+    "method": "sha256_format_aware_canonical_record",
+    "unique_record_count": 2
+  },
+  "empty_record_count": 0,
+  "file_count": 1,
+  "files": [
+    {
+      "columns": [
+        "sha256:1aca80e8b55c802f"
+      ],
+      "empty_record_count": 0,
+      "format": "csv",
+      "invalid_record_count": 0,
+      "path": "sample.csv",
+      "record_count": 3,
+      "size_bytes": 154
+    }
+  ],
+  "formats": [
+    "csv"
+  ],
+  "has_header": true,
+  "input_fingerprint": "sha256:cdae8fe4fa8ced54605e69a116caa4dce79fac4621c31d65841c2088e46460b0",
+  "input_path": "sample.csv",
+  "invalid_record_count": 0,
+  "label_column": "sha256:1aca80e8b55c802f",
+  "label_distribution": {
+    "sha256:09f04951af4cd503": 1,
+    "sha256:afa6e9ab3ac6574d": 2
+  },
+  "label_value_mode": "sha256",
+  "limits": {
+    "max_column_name_length": 1024,
+    "max_columns": 10000,
+    "max_file_bytes": 67108864,
+    "max_files": 1000,
+    "max_label_values": 10,
+    "max_records": 1000000,
+    "max_total_bytes": 268435456,
+    "sample_size": 10
+  },
+  "profile_type": "tabular",
+  "record_count": 3,
+  "record_length": {
+    "count": 3,
+    "maximum": 25,
+    "mean": 25.0,
+    "minimum": 25
+  },
+  "reproduction_command": "kodfc profile --allowed-root . --output-format json --sample-size 10 --seed 0 --max-files 1000 --max-total-bytes 268435456 --max-file-bytes 67108864 --max-records 1000000 --max-label-values 10 --max-columns 10000 --max-column-name-length 1024 --label-column=sha256:1aca80e8b55c802f -- sample.csv",
+  "sampling": {
+    "analyzed_size": 3,
+    "population_size": 3,
+    "requested_size": 10,
+    "seed": 0,
+    "strategy": "deterministic_reservoir"
+  },
+  "schema_version": "0.1.0",
+  "supported_formats": [
+    "csv",
+    "jsonl",
+    "tsv",
+    "txt"
+  ],
+  "tool_version": "0.1.0",
+  "total_size_bytes": 154,
+  "warnings": []
+}

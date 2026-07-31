@@ -4,6 +4,7 @@ from kodfc.profilers.local import ProfileError, profile_path
 from kodfc.profilers.models import (
     ColumnProfile,
     DuplicateSignal,
+    ExecutionEnvironment,
     FileProfile,
     NumericSummary,
     ProfileConfig,
@@ -15,6 +16,7 @@ from kodfc.profilers.models import (
 __all__ = [
     "ColumnProfile",
     "DuplicateSignal",
+    "ExecutionEnvironment",
     "FileProfile",
     "NumericSummary",
     "ProfileConfig",

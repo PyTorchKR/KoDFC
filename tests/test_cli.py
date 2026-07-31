@@ -312,6 +312,8 @@ def test_profile_outputs_schema_valid_redacted_json(
             "private_label_column",
             "--sample-size",
             "10",
+            "--dataset-id",
+            "example-korean-text",
         ]
     )
 
@@ -325,11 +327,37 @@ def test_profile_outputs_schema_valid_redacted_json(
     assert result == 0
     assert Draft202012Validator(cast(dict[str, Any], schema)).is_valid(document)
     assert document["record_count"] == 2
+    assert document["dataset_id"] == "example-korean-text"
+    assert document["execution_environment"]["python_version"]
     assert document["label_value_mode"] == "sha256"
     assert "TOP-SECRET-SAMPLE" not in output.out
     assert "private-label" not in output.out
     assert "private_text_column" not in output.out
     assert "private_label_column" not in output.out
+
+
+def test_profile_rejects_invalid_dataset_id_with_clear_cli_error(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    data = tmp_path / "dataset.txt"
+    data.write_text("공개 문장\n", encoding="utf-8")
+
+    result = main(
+        [
+            "profile",
+            "dataset.txt",
+            "--allowed-root",
+            str(tmp_path),
+            "--dataset-id",
+            "INVALID ID",
+        ]
+    )
+
+    output = capsys.readouterr()
+    assert result == 2
+    assert "PROFILE_DATASET_ID_INVALID" in output.err
+    assert "3~128자" in output.err
 
 
 def test_profile_writes_markdown_and_refuses_overwrite(

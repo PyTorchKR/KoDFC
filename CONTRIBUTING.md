@@ -105,6 +105,7 @@ uv run kodfc repository status --repository-root .
 ```bash
 uv run kodfc profile <relative-input> \
   --allowed-root <approved-local-root> \
+  --dataset-id <dataset-id> \
   --output-format json \
   --output /tmp/profile-report.json
 uv run kodfc schema show profile-report
@@ -112,6 +113,8 @@ uv run kodfc schema show profile-report
 
 PR에는 입력 데이터 자체가 아니라 입력 범위, 접근 권한, 보고서의
 `input_fingerprint`, 샘플링 설정, 실행 환경과 재현 명령을 적습니다.
+`--dataset-id`는 저장소 카탈로그의 ID와 정확히 같아야 하며, 생성된
+`execution_environment`를 삭제하거나 수정하지 않습니다.
 로드맵 수량으로 인정할 실제 보고서는 9월 gate의 schema·acceptance audit가 구현된 뒤
 `reports/profiles/<dataset-id>/`에 저장합니다. 카드의 `review.evidence`에서 안전한 저장소
 상대경로로 연결하고 `review.level`을 `local_profile` 또는 더 높은 `baseline`으로, 실제 분석

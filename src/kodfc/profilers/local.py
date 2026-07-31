@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import random
 import stat
 import tempfile
@@ -20,8 +21,10 @@ from typing import BinaryIO, Final, Protocol, TextIO, cast
 from kodfc import __version__
 from kodfc.errors import KODFCError
 from kodfc.profilers.models import (
+    DATASET_ID_PATTERN,
     ColumnProfile,
     DuplicateSignal,
+    ExecutionEnvironment,
     FileProfile,
     NumericSummary,
     ProfileConfig,
@@ -107,13 +110,19 @@ class _Aggregate:
     sample_population: int = 0
 
 
-def profile_path(input_path: Path, *, config: ProfileConfig) -> ProfileReport:
+def profile_path(
+    input_path: Path,
+    *,
+    config: ProfileConfig,
+    dataset_id: str | None = None,
+) -> ProfileReport:
     """명시한 파일 또는 디렉터리를 허용 루트 안에서 읽기 전용으로 분석한다.
 
     상대경로는 ``config.allowed_root``를 기준으로 해석한다. 디렉터리 입력은 정렬된
     상대경로 순서로 순회하며 JSONL, CSV, TSV, TXT 파일만 분석한다.
     """
 
+    validated_dataset_id = _validate_dataset_id(dataset_id)
     target = _resolve_input_path(input_path, config.allowed_root)
     discovered = _discover_files(target, config=config)
 
@@ -287,6 +296,31 @@ def profile_path(input_path: Path, *, config: ProfileConfig) -> ProfileReport:
             max_column_name_length=config.max_column_name_length,
         ),
         warnings=warnings,
+        execution_environment=_execution_environment(),
+        dataset_id=validated_dataset_id,
+    )
+
+
+def _validate_dataset_id(dataset_id: str | None) -> str | None:
+    if dataset_id is None:
+        return None
+    if not DATASET_ID_PATTERN.fullmatch(dataset_id):
+        raise ProfileError(
+            "PROFILE_DATASET_ID_INVALID: dataset_id는 소문자 영문 또는 숫자로 시작하고 "
+            "소문자 영문, 숫자, 마침표, 밑줄, 하이픈으로 된 3~128자여야 합니다."
+        )
+    return dataset_id
+
+
+def _execution_environment() -> ExecutionEnvironment:
+    """시간·호스트명처럼 실행마다 달라지는 값 없이 실행 환경을 기록한다."""
+
+    return ExecutionEnvironment(
+        python_implementation=platform.python_implementation() or "unknown",
+        python_version=platform.python_version() or "unknown",
+        platform_system=platform.system() or "unknown",
+        platform_release=platform.release() or "unknown",
+        platform_machine=platform.machine() or "unknown",
     )
 
 

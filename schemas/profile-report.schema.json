@@ -41,6 +41,12 @@
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$",
       "maxLength": 64
     },
+    "dataset_id": {
+      "$ref": "#/$defs/dataset_id"
+    },
+    "execution_environment": {
+      "$ref": "#/$defs/execution_environment"
+    },
     "input_fingerprint": {
       "type": "string",
       "pattern": "^sha256:[a-f0-9]{64}$"
@@ -375,6 +381,45 @@
     }
   ],
   "$defs": {
+    "dataset_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$",
+      "description": "연결한 KODFC 카탈로그의 안정적인 데이터셋 식별자"
+    },
+    "environment_value": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\u0000-\\u001F\\u007F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]+$"
+    },
+    "execution_environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "python_implementation",
+        "python_version",
+        "platform_system",
+        "platform_release",
+        "platform_machine"
+      ],
+      "properties": {
+        "python_implementation": {
+          "$ref": "#/$defs/environment_value"
+        },
+        "python_version": {
+          "$ref": "#/$defs/environment_value"
+        },
+        "platform_system": {
+          "$ref": "#/$defs/environment_value"
+        },
+        "platform_release": {
+          "$ref": "#/$defs/environment_value"
+        },
+        "platform_machine": {
+          "$ref": "#/$defs/environment_value"
+        }
+      }
+    },
     "non_negative_integer": {
       "type": "integer",
       "minimum": 0,
