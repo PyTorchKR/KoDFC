@@ -1,0 +1,137 @@
+{
+  "Dataset": {
+    "Identifier": "KODFC_SYNTHETIC_AIHUB_569",
+    "name": "KODFC 합성 행정 문서 질의응답",
+    "src_path": "synthetic/source",
+    "label_path": "synthetic/label",
+    "category": 2,
+    "type": 0
+  },
+  "data": [
+    {
+      "doc_id": "synthetic-doc-b",
+      "doc_title": "합성 안내문 B",
+      "doc_source": "KODFC 합성 생성기",
+      "doc_published": 20260801,
+      "created": "20260801000000",
+      "doc_class": {
+        "class": "합성 분류",
+        "code": "synthetic"
+      },
+      "paragraphs": [
+        {
+          "context_id": "context-06",
+          "context": "교육 장소 후보는 강당, 회의실, 도서관이다.",
+          "qas": [
+            {
+              "qa_type": 6,
+              "question_id": "question-06",
+              "question": "교육 장소 후보 중 두 번째는 무엇인가?",
+              "is_impossible": false,
+              "answers": [
+                {
+                  "text": "회의실",
+                  "options": ["강당", "회의실", "도서관"]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "context_id": "context-07",
+          "context": "문서에는 주차장 운영 정보가 없다.",
+          "qas": [
+            {
+              "qa_type": 7,
+              "question_id": "question-07",
+              "question": "주차장은 몇 시에 문을 닫는가?",
+              "is_impossible": true,
+              "answer": {
+                "text": ""
+              }
+            }
+          ]
+        },
+        {
+          "context_id": "context-05",
+          "context": "이 안내는 참가비가 없다고 명시한다.",
+          "qas": [
+            {
+              "qa_type": 5,
+              "question_id": "question-05",
+              "question": "참가비가 무료인가?",
+              "is_impossible": false,
+              "answer": {
+                "text": "Yes",
+                "clue_text": "참가비가 없다"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "doc_id": "synthetic-doc-a",
+      "doc_title": "합성 안내문 A",
+      "doc_source": "KODFC 합성 생성기",
+      "doc_published": 20260801,
+      "created": "20260801000000",
+      "doc_class": {
+        "class": "합성 분류",
+        "code": "synthetic"
+      },
+      "paragraphs": [
+        {
+          "context_id": "context-03",
+          "context": "지역|시간\n동쪽|10시\n서쪽|14시",
+          "qas": [
+            {
+              "qa_type": 3,
+              "question_id": "question-03",
+              "question": "서쪽 지역의 시간은 언제인가?",
+              "is_impossible": false,
+              "answer": {
+                "answer_start": 16,
+                "text": "14시"
+              }
+            }
+          ]
+        },
+        {
+          "context_id": "context-01",
+          "context": "파란시는 월요일에 회의를 연다.",
+          "qas": [
+            {
+              "qa_type": 1,
+              "question_id": "question-01",
+              "question": "파란시는 언제 회의를 여는가?",
+              "is_impossible": false,
+              "answer": {
+                "answer_start": 5,
+                "text": "월요일"
+              }
+            }
+          ]
+        },
+        {
+          "context_id": "context-02",
+          "context": "신청 절차는 누리집 접수 후 확인 메일 수신이다.",
+          "qas": [
+            {
+              "qa_type": 2,
+              "question_id": "question-02",
+              "question": "신청 절차는 어떻게 되는가?",
+              "is_impossible": false,
+              "answers": [
+                {
+                  "answer_start": 7,
+                  "text": "누리집 접수 후 확인 메일 수신"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

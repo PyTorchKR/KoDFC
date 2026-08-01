@@ -64,7 +64,28 @@ jobs:
         run: |
           uv venv .venv-smoke --python "${{ matrix.python-version }}"
           uv pip install --python .venv-smoke/bin/python --offline dist/kodfc-*.whl
+          .venv-smoke/bin/python -c 'import importlib.util; assert importlib.util.find_spec("torch") is None, "기본 wheel 설치에 torch가 포함되었습니다"'
           .venv-smoke/bin/kodfc --version
           .venv-smoke/bin/kodfc schema list
           .venv-smoke/bin/kodfc-mcp --help
           .venv-smoke/bin/python scripts/smoke_installed_mcp.py --repository-root .
+
+  pytorch-examples:
+    name: Ubuntu / Python 3.12 / CPU PyTorch examples
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      - name: uv 설치
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: PyTorch 예제 의존성 설치
+        run: uv sync --all-groups --extra pytorch --frozen
+
+      - name: CPU Dataset·DataLoader 예제 검사
+        run: uv run --frozen --extra pytorch pytest tests/pytorch

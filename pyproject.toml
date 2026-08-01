@@ -35,6 +35,11 @@ dependencies = [
   "PyYAML>=6.0.2,<7",
 ]
 
+[project.optional-dependencies]
+pytorch = [
+  "torch>=2,<3",
+]
+
 [project.scripts]
 kodfc = "kodfc.cli:main"
 kodfc-mcp = "kodfc.mcp_server:main"

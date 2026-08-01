@@ -1,0 +1,50 @@
+{
+  "Dataset": {
+    "Identifier": "KODFC_SYNTHETIC_AIHUB_71565",
+    "name": "KODFC 합성 표 정보 질의응답",
+    "src_path": "synthetic/source",
+    "label_path": "synthetic/label",
+    "category": 2,
+    "type": 0
+  },
+  "data": [
+    {
+      "doc_id": "synthetic-table-doc",
+      "doc_title": "합성 신청 건수 표",
+      "doc_source": "KODFC 합성 생성기",
+      "doc_published": 20260801,
+      "created": "20260801000000",
+      "doc_class": {
+        "class": "합성 분류",
+        "code": "synthetic"
+      },
+      "paragraphs": [
+        {
+          "context_id": "context-table",
+          "table_title": "분기별 합성 신청 건수",
+          "context": "분기|신청 건수\n1분기|12\n2분기|18",
+          "qas": [
+            {
+              "question_id": "question-02",
+              "question": "3분기 신청 건수는 몇 건인가?",
+              "is_impossible": true,
+              "answer": {
+                "answer_start": 0,
+                "text": ""
+              }
+            },
+            {
+              "question_id": "question-01",
+              "question": "2분기 신청 건수는 몇 건인가?",
+              "is_impossible": false,
+              "answer": {
+                "answer_start": 20,
+                "text": "18"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
