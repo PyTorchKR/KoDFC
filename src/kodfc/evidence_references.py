@@ -23,6 +23,10 @@ _CI_PATHS = (
     re.compile(r"/job/[A-Za-z0-9._-]+/[1-9][0-9]*/?$"),
     re.compile(r"/ci/(?:runs|pipelines|builds|jobs)/[A-Za-z0-9._-]+/?$"),
 )
+_RELEASE_PATHS = (
+    re.compile(r"/releases/tag/[A-Za-z0-9][A-Za-z0-9._+-]*/?$"),
+    re.compile(r"/-/releases/[A-Za-z0-9][A-Za-z0-9._+-]*/?$"),
+)
 _RESERVED_HOSTS = frozenset(
     {
         "example.com",
@@ -91,6 +95,9 @@ def reference_matches_repository(
             return False
     elif kind == "ci_run":
         if not any(pattern.search(reference.path) for pattern in _CI_PATHS):
+            return False
+    elif kind == "release":
+        if not any(pattern.search(reference.path) for pattern in _RELEASE_PATHS):
             return False
     else:
         raise ValueError(f"지원하지 않는 evidence reference kind입니다: {kind}")

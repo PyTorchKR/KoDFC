@@ -46,6 +46,7 @@
         "fitness_cards",
         "local_profiles",
         "pytorch",
+        "mcp",
         "provider_adapters",
         "external_validation",
         "release"
@@ -61,6 +62,9 @@
           "$ref": "#/$defs/identity"
         },
         "pytorch": {
+          "$ref": "#/$defs/identity"
+        },
+        "mcp": {
           "$ref": "#/$defs/identity"
         },
         "provider_adapters": {
@@ -246,12 +250,16 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "check_id",
         "command",
         "status",
         "exit_code",
         "summary"
       ],
       "properties": {
+        "check_id": {
+          "$ref": "#/$defs/gate_check_id"
+        },
         "command": {
           "$ref": "#/$defs/non_empty_text"
         },
@@ -281,6 +289,45 @@
           "$ref": "#/$defs/public_url"
         }
       }
+    },
+    "gate_check_id": {
+      "enum": [
+        "acceptance_audit_contract",
+        "analysis_candidate_contract",
+        "archive_checksums_verify",
+        "archive_checksums_write",
+        "card_workflow_contract",
+        "cleanroom_contract",
+        "dependency_sync",
+        "distribution_build",
+        "final_readiness_contract",
+        "fresh_wheel_cli_smoke",
+        "fresh_wheel_environment",
+        "fresh_wheel_install",
+        "fresh_wheel_mcp_smoke",
+        "fresh_wheel_torch_free",
+        "golden_repository_mcp_contract",
+        "large_profile_contract",
+        "mypy",
+        "official_adapter_contract",
+        "profile_reproducibility_contract",
+        "program_evidence",
+        "public_api_contract",
+        "pytorch_cpu_contract",
+        "pytest_coverage",
+        "release_contract",
+        "remote_ci_evidence",
+        "repository_audit",
+        "repository_status",
+        "ruff_check",
+        "ruff_format",
+        "sdist_evidence_status",
+        "sdist_inspect",
+        "sdist_repository_audit",
+        "sdist_repository_status",
+        "uv_lock",
+        "wheel_inspect"
+      ]
     },
     "omission": {
       "type": "object",
@@ -313,6 +360,7 @@
             "fitness_cards",
             "local_profiles",
             "pytorch",
+            "mcp",
             "provider_adapters",
             "external_validation",
             "release"

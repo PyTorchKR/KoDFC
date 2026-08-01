@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from kodfc.cli import main
 from kodfc.program_evidence import (
+    REQUIRED_GATE_CHECK_IDS,
     EvidenceFileReport,
     GateEvidenceSnapshot,
     ProgramEvidenceReport,
@@ -83,6 +85,21 @@ def _snapshot(month: str, actual: dict[str, tuple[str, ...]]) -> GateEvidenceSna
         repository_audit_sha256=AUDIT_DIGEST,
         accepted_counts={field: len(values) for field, values in ids.items()},
         accepted_ids=ids,
+        passed_check_ids=tuple(sorted(REQUIRED_GATE_CHECK_IDS[month])),
+        owner_roles=(
+            "catalog",
+            "external_validation",
+            "fitness_cards",
+            "local_profiles",
+            "mcp",
+            "provider_adapters",
+            "pytorch",
+            "release",
+        ),
+        ci_url="https://github.com/pytorchkr/KoDFC/actions/runs/1",
+        review_url="https://github.com/pytorchkr/KoDFC/pull/1",
+        release_url="https://github.com/pytorchkr/KoDFC/releases/tag/v0.1.0",
+        all_commands_passed=True,
     )
 
 
@@ -192,6 +209,12 @@ def test_latest_manifest_cannot_overclaim_actual_repository_state() -> None:
         repository_audit_sha256=latest.repository_audit_sha256,
         accepted_counts={**latest.accepted_counts, "catalogs": 101},
         accepted_ids=asserted,
+        passed_check_ids=latest.passed_check_ids,
+        owner_roles=latest.owner_roles,
+        ci_url=latest.ci_url,
+        review_url=latest.review_url,
+        release_url=latest.release_url,
+        all_commands_passed=latest.all_commands_passed,
     )
 
     reports = _assess_gate_chain(
@@ -206,6 +229,80 @@ def test_latest_manifest_cannot_overclaim_actual_repository_state() -> None:
     assert not reports[-1].ready
     assert reports[-1].checks["latest_manifest_exact"] is False
     assert reports[-1].checks["manifest_ids_supported"] is False
+
+
+def test_gate_chain_rejects_missing_or_failed_required_check() -> None:
+    actual = _actual_ids()
+    snapshots = [_snapshot(month, actual) for month in ROADMAP_MONTHS]
+    august = snapshots[1]
+    snapshots[1] = replace(
+        august,
+        passed_check_ids=august.passed_check_ids[1:],
+    )
+
+    reports = _assess_gate_chain(
+        program=_program(tuple(snapshots)),
+        remote_ci=_remote(),
+        release=_release(),
+        repository_audit_valid=True,
+        repository_audit_sha256=AUDIT_DIGEST,
+        actual_ids=actual,
+    )
+
+    assert not reports[1].ready
+    assert reports[1].checks["required_gate_checks_passed"] is False
+
+    snapshots[1] = replace(august, all_commands_passed=False)
+    reports = _assess_gate_chain(
+        program=_program(tuple(snapshots)),
+        remote_ci=_remote(),
+        release=_release(),
+        repository_audit_valid=True,
+        repository_audit_sha256=AUDIT_DIGEST,
+        actual_ids=actual,
+    )
+    assert reports[1].checks["all_manifest_commands_passed"] is False
+
+
+def test_gate_chain_requires_mcp_owner_and_same_repository_urls() -> None:
+    actual = _actual_ids()
+    snapshots = [_snapshot(month, actual) for month in ROADMAP_MONTHS]
+    august = snapshots[1]
+    snapshots[1] = replace(
+        august,
+        owner_roles=tuple(role for role in august.owner_roles if role != "mcp"),
+        review_url="https://github.com/another/project/pull/9",
+    )
+
+    reports = _assess_gate_chain(
+        program=_program(tuple(snapshots)),
+        remote_ci=_remote(),
+        release=_release(),
+        repository_audit_valid=True,
+        repository_audit_sha256=AUDIT_DIGEST,
+        actual_ids=actual,
+    )
+
+    assert reports[1].checks["mcp_owner_present"] is False
+    assert reports[1].checks["review_evidence_same_repository"] is False
+
+
+def test_gate_chain_requires_latest_target_source_snapshot() -> None:
+    actual = _actual_ids()
+    snapshots = tuple(_snapshot(month, actual) for month in ROADMAP_MONTHS)
+
+    reports = _assess_gate_chain(
+        program=_program(snapshots),
+        remote_ci=_remote(),
+        release=_release(),
+        repository_audit_valid=True,
+        repository_audit_sha256=AUDIT_DIGEST,
+        actual_ids=actual,
+        latest_source_state_matches=False,
+    )
+
+    assert not reports[-1].ready
+    assert reports[-1].checks["latest_source_state_matches"] is False
 
 
 @pytest.mark.parametrize(

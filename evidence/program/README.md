@@ -50,7 +50,10 @@ artifact SHA를 모두 요구합니다.
 
 `monthly-gates.jsonl`의 수량만으로 gate를 수락하지 않습니다. readiness에는 대응 인정 ID,
 현재 repository audit 지문, 같은 commit의 유효한 원격 matrix가 필요하며 11월에는 release
-publication record도 필요합니다. 자세한 규칙은
+publication record도 필요합니다. 각 행은 MCP를 포함한 8개 사람 owner와 월별 고정 check ID의
+canonical command 결과를 기록합니다. 실패·미실행을 설명해도 gate 성공으로 계산하지 않습니다.
+대상 source commit 뒤에는 이 디렉터리의 고정 attestation만 둔 깨끗한 증거 commit을 사용합니다.
+자세한 규칙은
 [로드맵 gate readiness 문서](../../docs/roadmap-readiness.md)를 참고하세요.
 
 release ledger는 sdist hash를 기록하므로 tag/sdist에 넣지 않고, tag에서 직접 분기한 게시 후

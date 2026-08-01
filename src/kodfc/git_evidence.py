@@ -16,6 +16,7 @@ GIT_COMMAND_TIMEOUT_SECONDS: Final = 2
 MAX_GIT_SIZE_OUTPUT_BYTES: Final = 128
 MAX_UNIQUE_COMMITS_PER_AUDIT: Final = 16
 MAX_UNIQUE_BLOBS_PER_AUDIT: Final = 64
+MAX_GIT_PATH_LIST_BYTES: Final = 1024 * 1024
 type FileState = tuple[int, int, int, int, int, int, int]
 
 
@@ -93,6 +94,54 @@ class LocalGitEvidence:
         digest = f"sha256:{hashlib.sha256(blob_result.stdout).hexdigest()}"
         self._blob_cache[cache_key] = digest
         return digest
+
+    def attestation_snapshot_matches(
+        self,
+        target_commit_sha: str,
+        *,
+        allowed_changed_paths: frozenset[str],
+        required_changed_path: str,
+    ) -> bool:
+        """Verify a clean post-target commit that changes only fixed attestations."""
+
+        if (
+            not self.commit_exists(target_commit_sha)
+            or required_changed_path not in allowed_changed_paths
+            or any(not _is_safe_git_path(path) for path in allowed_changed_paths)
+        ):
+            return False
+        head = self._run_git(("rev-parse", "--verify", "HEAD"))
+        if head is None or head.stdout.strip() == target_commit_sha.encode("ascii"):
+            return False
+        if self._run_git(("merge-base", "--is-ancestor", target_commit_sha, "HEAD")) is None:
+            return False
+        status = self._run_git(("status", "--porcelain=v1", "-z", "--untracked-files=all"))
+        if status is None or status.stdout:
+            return False
+        changed = self._run_git(
+            (
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                f"{target_commit_sha}..HEAD",
+                "--",
+            )
+        )
+        if changed is None or len(changed.stdout) > MAX_GIT_PATH_LIST_BYTES:
+            return False
+        try:
+            changed_paths = frozenset(
+                path.decode("utf-8") for path in changed.stdout.split(b"\0") if path
+            )
+        except UnicodeDecodeError:
+            return False
+        return (
+            required_changed_path in changed_paths
+            and changed_paths.issubset(allowed_changed_paths)
+            and all(_is_safe_git_path(path) for path in changed_paths)
+            and self._metadata_is_stable()
+        )
 
     def _snapshot_local_metadata(self) -> tuple[FileState | None, FileState | None]:
         try:

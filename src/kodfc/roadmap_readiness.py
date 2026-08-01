@@ -10,12 +10,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, cast
 
+from kodfc.evidence_references import reference_matches_repository
+from kodfc.git_evidence import LocalGitEvidence
 from kodfc.program_evidence import (
+    ADAPTER_APPROVAL_PATH,
+    EXTERNAL_SESSION_PATH,
+    MONTHLY_GATE_PATH,
+    REQUIRED_GATE_CHECK_IDS,
     GateEvidenceSnapshot,
     ProgramEvidenceReport,
     validate_program_evidence,
 )
-from kodfc.remote_ci import RemoteCiMatrixReport, validate_remote_ci_matrix
+from kodfc.release_evidence import RELEASE_PUBLICATION_PATH
+from kodfc.remote_ci import (
+    REMOTE_CI_MATRIX_PATH,
+    RemoteCiMatrixReport,
+    validate_remote_ci_matrix,
+)
 from kodfc.repository import DatasetCatalogService, RepositoryAuditReport, RepositoryConfig
 
 ROADMAP_MONTHS: Final = (
@@ -33,6 +44,17 @@ CORE_MANIFEST_FIELDS: Final = (
     "official_provider_adapters",
     "external_user_sessions",
     "large_profiles",
+)
+POST_TARGET_ATTESTATION_PATHS: Final = frozenset(
+    {
+        ADAPTER_APPROVAL_PATH,
+        EXTERNAL_SESSION_PATH,
+        MONTHLY_GATE_PATH,
+        RELEASE_PUBLICATION_PATH,
+        REMOTE_CI_MATRIX_PATH,
+        "evidence/program/analysis-candidates.jsonl",
+        "evidence/program/final-audits.jsonl",
+    }
 )
 
 # 월별 수량은 누적 최소값이다. remote matrix는 모든 gate의 공통 선행 조건이고,
@@ -196,6 +218,8 @@ class RoadmapReadinessReport:
                 "latest_manifest_requires_exact_accepted_id_match": True,
                 "historical_manifest_ids_must_remain_supported": True,
                 "remote_ci_requires_exact_four_cell_matrix": True,
+                "monthly_gate_requires_canonical_checks": True,
+                "latest_target_requires_clean_attestation_descendant": True,
                 "missing_evidence_counts_as_zero": True,
             },
             "repository": {
@@ -238,6 +262,10 @@ def evaluate_roadmap_readiness(repository_root: Path) -> RoadmapReadinessReport:
         repository_audit_valid=audit.is_valid,
         repository_audit_sha256=audit_sha256,
         actual_ids=actual_ids,
+        latest_source_state_matches=_latest_source_state_matches(
+            repository_root,
+            program.latest_gate_commit_sha,
+        ),
     )
     return RoadmapReadinessReport(
         repository_audit_valid=audit.is_valid,
@@ -346,6 +374,7 @@ def _assess_gate_chain(
     repository_audit_valid: bool,
     repository_audit_sha256: str,
     actual_ids: Mapping[str, tuple[str, ...]],
+    latest_source_state_matches: bool = True,
 ) -> tuple[MonthlyGateReadiness, ...]:
     snapshots = {snapshot.month: snapshot for snapshot in program.gate_snapshots}
     latest = (
@@ -374,6 +403,38 @@ def _assess_gate_chain(
             and release.accepted_count >= 1
             and latest.commit_sha in release.accepted_commits
         )
+        required_checks_passed = snapshot is not None and REQUIRED_GATE_CHECK_IDS[month].issubset(
+            snapshot.passed_check_ids
+        )
+        all_commands_passed = snapshot is not None and snapshot.all_commands_passed
+        mcp_owner_present = snapshot is not None and "mcp" in snapshot.owner_roles
+        ci_evidence_matches = (
+            snapshot is not None
+            and remote_ci.accepted_repository_url is not None
+            and reference_matches_repository(
+                snapshot.ci_url,
+                remote_ci.accepted_repository_url,
+                kind="ci_run",
+            )
+        )
+        review_evidence_matches = (
+            snapshot is not None
+            and remote_ci.accepted_repository_url is not None
+            and reference_matches_repository(
+                snapshot.review_url,
+                remote_ci.accepted_repository_url,
+                kind="pull_request",
+            )
+        )
+        release_evidence_matches = month != "2026-11" or (
+            snapshot is not None
+            and remote_ci.accepted_repository_url is not None
+            and reference_matches_repository(
+                snapshot.release_url,
+                remote_ci.accepted_repository_url,
+                kind="release",
+            )
+        )
         checks = {
             "program_evidence_valid": program.is_valid,
             "repository_audit_valid": repository_audit_valid,
@@ -385,6 +446,13 @@ def _assess_gate_chain(
             "latest_repository_audit_digest_matches": latest_audit_matches,
             "remote_matrix_same_commit": same_commit,
             "release_record_same_commit": release_current,
+            "required_gate_checks_passed": required_checks_passed,
+            "all_manifest_commands_passed": all_commands_passed,
+            "mcp_owner_present": mcp_owner_present,
+            "ci_evidence_same_repository": ci_evidence_matches,
+            "review_evidence_same_repository": review_evidence_matches,
+            "release_evidence_same_repository": release_evidence_matches,
+            "latest_source_state_matches": latest_source_state_matches,
             "prerequisite_gates_ready": prerequisites_ready,
         }
         reasons = tuple(
@@ -420,8 +488,27 @@ _GATE_FAILURE_MESSAGES: Final[dict[str, str]] = {
     "release_record_same_commit": (
         "v0.1.0 release record를 최신 manifest commit에서 확인할 수 없습니다."
     ),
+    "required_gate_checks_passed": "해당 월의 고정 gate check가 모두 성공하지 않았습니다.",
+    "all_manifest_commands_passed": "manifest에 실패하거나 실행하지 않은 command가 있습니다.",
+    "mcp_owner_present": "월별 manifest에 사람 MCP owner가 없습니다.",
+    "ci_evidence_same_repository": "CI run 근거가 검증된 원격 repository와 다릅니다.",
+    "review_evidence_same_repository": "review 근거가 검증된 원격 repository와 다릅니다.",
+    "release_evidence_same_repository": "release 근거가 검증된 원격 repository와 다릅니다.",
+    "latest_source_state_matches": (
+        "최신 manifest 대상 commit과 현재 깨끗한 증거 snapshot의 source 상태가 다릅니다."
+    ),
     "prerequisite_gates_ready": "선행 월 gate가 준비되지 않았습니다.",
 }
+
+
+def _latest_source_state_matches(repository_root: Path, commit_sha: str | None) -> bool:
+    if commit_sha is None:
+        return False
+    return LocalGitEvidence(repository_root).attestation_snapshot_matches(
+        commit_sha,
+        allowed_changed_paths=POST_TARGET_ATTESTATION_PATHS,
+        required_changed_path=MONTHLY_GATE_PATH,
+    )
 
 
 def _snapshot_is_supported(

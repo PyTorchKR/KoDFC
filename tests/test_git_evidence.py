@@ -49,6 +49,31 @@ def _initialize_repository(repository: Path) -> str:
     return _head_commit(repository)
 
 
+def _commit_all(repository: Path, message: str) -> str:
+    subprocess.run(["git", "-C", str(repository), "add", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repository),
+            "-c",
+            "user.name=KODFC Test",
+            "-c",
+            "user.email=kodfc-test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "--quiet",
+            "-m",
+            message,
+        ],
+        check=True,
+    )
+    return _head_commit(repository)
+
+
 def test_local_git_evidence_supports_worktree_metadata_file(tmp_path: Path) -> None:
     repository = tmp_path / "repository"
     checkout = tmp_path / "checkout"
@@ -152,3 +177,53 @@ def test_local_git_evidence_caps_unique_commit_and_blob_queries(
     assert verifier.blob_sha256(commit_sha, "README.md", max_bytes=1024 * 1024) is None
 
     assert len(calls) == 3
+
+
+def test_attestation_snapshot_requires_clean_post_target_evidence_commit(
+    tmp_path: Path,
+) -> None:
+    target_commit = _initialize_repository(tmp_path)
+    gate_path = "evidence/program/monthly-gates.jsonl"
+    allowed_paths = frozenset({gate_path, "evidence/program/remote-ci-matrix.json"})
+
+    verifier = LocalGitEvidence(tmp_path)
+    assert not verifier.attestation_snapshot_matches(
+        target_commit,
+        allowed_changed_paths=allowed_paths,
+        required_changed_path=gate_path,
+    )
+
+    gate = tmp_path / gate_path
+    gate.parent.mkdir(parents=True)
+    gate.write_text("{}\n", encoding="utf-8")
+    _commit_all(tmp_path, "test: record gate evidence")
+
+    verifier = LocalGitEvidence(tmp_path)
+    assert verifier.attestation_snapshot_matches(
+        target_commit,
+        allowed_changed_paths=allowed_paths,
+        required_changed_path=gate_path,
+    )
+
+    (tmp_path / "tracked.txt").write_text("dirty\n", encoding="utf-8")
+    assert not verifier.attestation_snapshot_matches(
+        target_commit,
+        allowed_changed_paths=allowed_paths,
+        required_changed_path=gate_path,
+    )
+
+
+def test_attestation_snapshot_rejects_committed_source_change(tmp_path: Path) -> None:
+    target_commit = _initialize_repository(tmp_path)
+    gate_path = "evidence/program/monthly-gates.jsonl"
+    gate = tmp_path / gate_path
+    gate.parent.mkdir(parents=True)
+    gate.write_text("{}\n", encoding="utf-8")
+    (tmp_path / "tracked.txt").write_text("changed\n", encoding="utf-8")
+    _commit_all(tmp_path, "test: mix source and evidence")
+
+    assert not LocalGitEvidence(tmp_path).attestation_snapshot_matches(
+        target_commit,
+        allowed_changed_paths=frozenset({gate_path}),
+        required_changed_path=gate_path,
+    )

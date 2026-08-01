@@ -49,8 +49,9 @@ URL 형식과 프로젝트 일치는 로컬에서 검사하지만 URL을 열어 
   profile의 인정 ID snapshot
 - `accepted_counts.large_profiles`: 대용량 실행 교집합의 누적 수량
 
-기존 manifest는 계속 schema-valid하지만 readiness에는 위 snapshot과 audit 지문이 반드시
-필요합니다. 각 `accepted_counts`는 대응하는 ID 배열 길이와 같아야 합니다. 과거 월 ID는 현재
+기존 manifest의 수량·ID 의미는 유지되지만, 현재 스키마는 MCP owner와 command `check_id`를
+추가로 요구합니다. readiness에는 위 snapshot과 audit 지문도 반드시 필요합니다. 각
+`accepted_counts`는 대응하는 ID 배열 길이와 같아야 합니다. 과거 월 ID는 현재
 검증된 ID의 부분집합이어야 하고, 최신 월은 현재 audit·실행·program ledger의 ID와 정확히
 같아야 합니다. 따라서 수량만 올리거나 ID를 바꾼 선언은 gate를 통과하지 못합니다.
 
@@ -58,6 +59,16 @@ URL 형식과 프로젝트 일치는 로컬에서 검사하지만 URL을 열어 
 최신 manifest와 원격 matrix의 commit SHA도 같아야 하며, 11월 gate에서는 같은 commit의
 검증된 `v0.1.0` release publication이 추가로 필요합니다. release validator가 포함되지 않은
 설치본에서는 release 수량을 보수적으로 0으로 둡니다.
+
+manifest는 대상 commit을 자기 자신 안에 넣을 수 없으므로 대상 source commit 뒤의 별도 증거
+commit에 기록합니다. readiness는 대상 commit이 로컬에 실제로 존재하고 현재 HEAD의 조상이며,
+그 사이 변경이 고정 `evidence/program/` attestation 경로뿐인지 확인합니다. monthly gate 파일은
+실제로 commit되어 있어야 하고 worktree는 깨끗해야 합니다. 존재하지 않는 SHA, 대상 이후의
+코드·문서 변경 또는 미커밋 증거가 있으면 `latest_source_state_matches`가 false입니다.
+
+각 월의 canonical check ID가 모두 성공하고, 모든 manifest command가 통과하며, 사람 MCP owner가
+있어야 합니다. CI·review URL은 remote matrix와 같은 repository여야 하고 11월 release URL도
+같은 repository의 tag release여야 합니다.
 
 CPU PyTorch ID는 repository audit가 노출한 dataset별 source commit과 repository URL이
 검증된 원격 matrix 및 최신 manifest의 commit·repository와 모두 같을 때만 월별 gate 입력으로

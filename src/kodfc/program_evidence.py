@@ -20,6 +20,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from kodfc.acceptance import looks_automated_reviewer
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import canonical_public_url, validate_public_url
+from kodfc.evidence_references import is_ci_run_reference, is_pull_request_reference
 from kodfc.json_safety import loads_finite_json
 from kodfc.release_evidence import RELEASE_PUBLICATION_PATH, ReleaseEvidenceReport
 from kodfc.release_evidence import validate_release_evidence as validate_release_publications
@@ -65,6 +66,127 @@ _COUNT_FIELDS: Final = (
     "external_user_sessions",
     "large_profiles",
 )
+
+CANONICAL_GATE_COMMANDS: Final[dict[str, str]] = {
+    "uv_lock": "uv lock --check",
+    "dependency_sync": "uv sync --all-groups --frozen",
+    "ruff_check": "uv run ruff check .",
+    "ruff_format": "uv run ruff format --check .",
+    "mypy": "uv run mypy",
+    "pytest_coverage": (
+        "uv run pytest --cov=kodfc --cov-branch --cov-report=term-missing --cov-fail-under=80"
+    ),
+    "repository_status": "uv run kodfc repository status --repository-root .",
+    "repository_audit": "uv run kodfc repository audit --repository-root .",
+    "program_evidence": "uv run kodfc evidence status --repository-root .",
+    "remote_ci_evidence": "uv run kodfc evidence remote-ci --repository-root .",
+    "distribution_build": "uv build --no-build-isolation --offline",
+    "archive_checksums_write": (
+        "uv run --frozen python scripts/release_artifacts.py checksums write --dist-dir dist"
+    ),
+    "archive_checksums_verify": (
+        "uv run --frozen python scripts/release_artifacts.py checksums verify --dist-dir dist"
+    ),
+    "wheel_inspect": (
+        "uv run --frozen python scripts/release_artifacts.py wheel inspect --dist-dir dist"
+    ),
+    "sdist_inspect": (
+        "uv run --frozen python scripts/release_artifacts.py sdist inspect --dist-dir dist "
+        "--extract-to .sdist-inspect"
+    ),
+    "sdist_repository_status": (
+        "uv run --frozen kodfc repository status --repository-root .sdist-inspect/kodfc-0.1.0"
+    ),
+    "sdist_repository_audit": (
+        "uv run --frozen kodfc repository audit --repository-root .sdist-inspect/kodfc-0.1.0"
+    ),
+    "sdist_evidence_status": (
+        "uv run --frozen kodfc evidence status --repository-root .sdist-inspect/kodfc-0.1.0"
+    ),
+    "fresh_wheel_environment": "uv venv .venv-smoke --python 3.12",
+    "fresh_wheel_install": (
+        "uv pip install --python .venv-smoke/bin/python --offline dist/kodfc-0.1.0-py3-none-any.whl"
+    ),
+    "fresh_wheel_torch_free": (
+        ".venv-smoke/bin/python -c 'import importlib.util; "
+        'assert importlib.util.find_spec("torch") is None'
+    ),
+    "fresh_wheel_cli_smoke": ".venv-smoke/bin/kodfc --version",
+    "fresh_wheel_mcp_smoke": (
+        ".venv-smoke/bin/python scripts/smoke_installed_mcp.py --repository-root ."
+    ),
+    "official_adapter_contract": ("uv run pytest tests/test_nia_aihub_catalog_adapter.py"),
+    "acceptance_audit_contract": "uv run pytest tests/test_repository_audit.py",
+    "card_workflow_contract": "uv run pytest tests/test_cleanroom_workflow.py",
+    "golden_repository_mcp_contract": "uv run pytest tests/test_golden_repository.py",
+    "analysis_candidate_contract": "uv run pytest tests/test_analysis_candidates.py",
+    "profile_reproducibility_contract": (
+        "uv run pytest tests/test_profilers.py tests/test_profile_output.py "
+        "tests/test_execution_evidence.py"
+    ),
+    "pytorch_cpu_contract": ("uv run --frozen --extra pytorch pytest tests/pytorch"),
+    "large_profile_contract": (
+        "uv run pytest tests/test_profilers.py tests/test_profile_output.py "
+        "tests/test_execution_evidence.py"
+    ),
+    "cleanroom_contract": (
+        "uv run pytest tests/test_cleanroom_workflow.py tests/test_program_evidence.py"
+    ),
+    "release_contract": (
+        "uv run pytest tests/test_release_artifacts.py tests/test_release_evidence.py"
+    ),
+    "final_readiness_contract": "uv run pytest tests/test_roadmap_readiness.py",
+    "public_api_contract": "uv run pytest tests/test_public_api_surface.py",
+}
+
+_CORE_GATE_CHECK_IDS: Final = frozenset(
+    {
+        "uv_lock",
+        "dependency_sync",
+        "ruff_check",
+        "ruff_format",
+        "mypy",
+        "pytest_coverage",
+        "repository_status",
+        "repository_audit",
+        "program_evidence",
+        "remote_ci_evidence",
+        "distribution_build",
+        "archive_checksums_write",
+        "archive_checksums_verify",
+        "wheel_inspect",
+        "sdist_inspect",
+        "sdist_repository_status",
+        "sdist_repository_audit",
+        "sdist_evidence_status",
+        "fresh_wheel_environment",
+        "fresh_wheel_install",
+        "fresh_wheel_torch_free",
+        "fresh_wheel_cli_smoke",
+        "fresh_wheel_mcp_smoke",
+    }
+)
+
+REQUIRED_GATE_CHECK_IDS: Final[dict[str, frozenset[str]]] = {
+    "2026-07": _CORE_GATE_CHECK_IDS,
+    "2026-08": frozenset(
+        {
+            "official_adapter_contract",
+            "acceptance_audit_contract",
+            "card_workflow_contract",
+            "golden_repository_mcp_contract",
+            "analysis_candidate_contract",
+        }
+    ),
+    "2026-09": frozenset({"profile_reproducibility_contract", "pytorch_cpu_contract"}),
+    "2026-10": frozenset({"large_profile_contract", "cleanroom_contract"}),
+    "2026-11": _CORE_GATE_CHECK_IDS
+    | {
+        "release_contract",
+        "final_readiness_contract",
+        "public_api_contract",
+    },
+}
 
 
 class _DuplicateKeyError(ValueError):
@@ -118,6 +240,12 @@ class GateEvidenceSnapshot:
     repository_audit_sha256: str | None
     accepted_counts: Mapping[str, int]
     accepted_ids: Mapping[str, tuple[str, ...]] | None
+    passed_check_ids: tuple[str, ...] = ()
+    owner_roles: tuple[str, ...] = ()
+    ci_url: str | None = None
+    review_url: str | None = None
+    release_url: str | None = None
+    all_commands_passed: bool = False
 
     def as_dict(self) -> dict[str, object]:
         """결정적인 JSON 직렬화 형태를 반환한다."""
@@ -132,6 +260,14 @@ class GateEvidenceSnapshot:
                 if self.accepted_ids is not None
                 else None
             ),
+            "passed_check_ids": list(self.passed_check_ids),
+            "owner_roles": list(self.owner_roles),
+            "evidence_urls": {
+                "ci": self.ci_url,
+                "review": self.review_url,
+                "release": self.release_url,
+            },
+            "all_commands_passed": self.all_commands_passed,
         }
 
 
@@ -321,6 +457,9 @@ def validate_program_evidence(repository_root: Path) -> ProgramEvidenceReport:
 
 
 def _gate_snapshot(record: Mapping[str, Any]) -> GateEvidenceSnapshot:
+    commands = cast(list[Mapping[str, Any]], record["commands"])
+    owners = cast(Mapping[str, Any], record["owners"])
+    evidence_urls = cast(Mapping[str, Any], record["evidence_urls"])
     return GateEvidenceSnapshot(
         month=cast(str, record["month"]),
         commit_sha=cast(str, record["commit_sha"]),
@@ -331,6 +470,20 @@ def _gate_snapshot(record: Mapping[str, Any]) -> GateEvidenceSnapshot:
         ),
         accepted_counts=dict(cast(Mapping[str, int], record["accepted_counts"])),
         accepted_ids=_accepted_id_snapshot(record),
+        passed_check_ids=tuple(
+            sorted(
+                cast(str, command["check_id"])
+                for command in commands
+                if command["status"] == "passed" and command["exit_code"] == 0
+            )
+        ),
+        owner_roles=tuple(sorted(owners)),
+        ci_url=cast(str | None, evidence_urls["ci"]),
+        review_url=cast(str | None, evidence_urls["review"]),
+        release_url=cast(str | None, evidence_urls["release"]),
+        all_commands_passed=all(
+            command["status"] == "passed" and command["exit_code"] == 0 for command in commands
+        ),
     )
 
 
@@ -1392,14 +1545,47 @@ def _validate_monthly_gate(
         allow_not_run=True,
         issues=issues,
     )
+    month = cast(str, record["month"])
+    if month not in REQUIRED_GATE_CHECK_IDS:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:month",
+                message="v0.1 지원기간의 2026-07부터 2026-11 gate만 기록할 수 있습니다.",
+            )
+        )
+    seen_check_ids: set[str] = set()
     for index, command_object in enumerate(cast(list[object], record["commands"])):
         command = cast(Mapping[str, Any], command_object)
+        check_id = cast(str, command["check_id"])
+        if check_id in seen_check_ids:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:commands.{index}.check_id",
+                    message="같은 gate check_id를 중복 기록할 수 없습니다.",
+                )
+            )
+        seen_check_ids.add(check_id)
+        expected_command = CANONICAL_GATE_COMMANDS.get(check_id)
+        if expected_command is None or command["command"] != expected_command:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:commands.{index}.command",
+                    message="gate check_id에 고정된 canonical command와 일치해야 합니다.",
+                )
+            )
         if "evidence_url" in command:
             _check_public_url(
                 command.get("evidence_url"),
                 location=f"{location}:commands.{index}.evidence_url",
                 issues=issues,
             )
+            if not is_ci_run_reference(command.get("evidence_url")):
+                issues.append(
+                    ValidationIssue(
+                        location=f"{location}:commands.{index}.evidence_url",
+                        message="command evidence는 식별 가능한 HTTPS CI run URL이어야 합니다.",
+                    )
+                )
     evidence_urls = cast(Mapping[str, Any], record["evidence_urls"])
     missing_evidence_kinds: set[str] = set()
     for kind, value in evidence_urls.items():
@@ -1411,6 +1597,22 @@ def _validate_monthly_gate(
             )
         else:
             missing_evidence_kinds.add(kind)
+    if evidence_urls.get("ci") is not None and not is_ci_run_reference(evidence_urls["ci"]):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:evidence_urls.ci",
+                message="CI evidence는 식별 가능한 HTTPS run URL이어야 합니다.",
+            )
+        )
+    if evidence_urls.get("review") is not None and not is_pull_request_reference(
+        evidence_urls["review"]
+    ):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:evidence_urls.review",
+                message="review evidence는 식별 가능한 HTTPS pull/merge request URL이어야 합니다.",
+            )
+        )
     commands = cast(list[Mapping[str, Any]], record["commands"])
     has_incomplete_command = any(command["status"] != "passed" for command in commands)
     omissions = cast(list[Mapping[str, Any]], record["omissions"])

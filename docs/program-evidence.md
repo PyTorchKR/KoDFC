@@ -83,9 +83,10 @@ reviewer와 owner에 bot·automation·Codex 같은 자동화 식별자를 사용
 `schemas/monthly-gate-manifest.schema.json`은 `YYYY-MM` 월마다 다음을 기록합니다.
 
 - 40자리 clean commit SHA와 `repository_state: clean`
-- `catalog`, `fitness_cards`, `local_profiles`, `pytorch`, `provider_adapters`,
-  `external_validation`, `release`의 정확한 7개 owner 역할
-- 실행 command별 `passed`, `failed`, `not_run`, exit code, 요약과 선택적 근거 URL
+- `catalog`, `fitness_cards`, `local_profiles`, `pytorch`, `mcp`, `provider_adapters`,
+  `external_validation`, `release`의 정확한 8개 사람 owner 역할
+- 실행 command별 고정 `check_id`, canonical command, `passed`, `failed`, `not_run`, exit code,
+  요약과 선택적 CI run URL
 - CI·release·review URL; 아직 없는 URL은 `null`로 두고 omission과 follow-up에 이유를 기록
 - catalog, card, local profile, PyTorch example, 공식 adapter, 외부 session과 선택적 대용량
   profile의 누적 인정 수량
@@ -102,6 +103,24 @@ manifest 중 한 행이라도 스키마·의미·누적 검사를 통과하지 �
 최신 상태를 추정하지 않습니다. 이 경우 `latest_gate_month`와
 `latest_gate_accepted_counts`는 모두 `null`이고, 그 행들을 adapter·session 교차 수량 검사의
 입력으로도 사용하지 않습니다.
+
+`check_id`는 임의 명령을 필수 gate로 바꾸어 부를 수 없게 합니다. 같은 ID는 한 행에서 한 번만
+기록하며 `src/kodfc/program_evidence.py`의 `CANONICAL_GATE_COMMANDS`와 command가 정확히
+같아야 합니다. readiness는 해당 월의 필수 ID가 전부 `passed`/exit code 0이고, 추가로 기록한
+command도 모두 통과했을 때만 gate를 엽니다.
+
+| 월 | 추가로 요구하는 check 그룹 |
+|---|---|
+| 7월 | lock/sync, Ruff, mypy, coverage, repository·program·remote 검증, build·checksum·wheel/sdist, 추출 sdist 재검증, fresh wheel 설치·무-PyTorch·CLI·stdio MCP |
+| 8월 | 공식 adapter, acceptance audit, card workflow, 실제 catalog MCP, 분석 후보 계약 |
+| 9월 | profile 재현성, CPython 3.12 CPU PyTorch 계약 |
+| 10월 | 대용량 profile 제한, clean-room workflow |
+| 11월 | 7월 품질·패키징 전부 재실행, release, 최종 readiness, 공개 API surface |
+
+CI와 review URL은 null이 아닌 식별 가능한 run과 pull/merge request여야 하며, readiness에서
+검증된 remote matrix의 repository와 다시 대조합니다. 11월 release URL도 같은 repository의
+tag release여야 합니다. 누락·실패를 omission/follow-up으로 설명할 수는 있지만, 설명 자체가
+성공한 gate로 승격시키지는 않습니다.
 
 ## 게시 릴리스 record
 

@@ -260,6 +260,19 @@ snapshot이 없으면 구조는 유효할 수 있지만 인정 수량은 0이고
 미커밋 ledger에서 strict 검증을 통과시키던 절차는 더 이상 호환되지 않습니다. 게시 후 commit은
 고정 program evidence 경로만 변경해야 하며, sdist source는 tag Git tree와 byte 단위로 같아야 합니다.
 
+### Monthly gate command·owner 호환성
+
+2026-08-01부터 `monthly-gate-manifest`의 owner에 `mcp`가 필수이며 follow-up 역할에도 `mcp`를
+사용할 수 있습니다. 각 command에는 월별 계약에 속한 `check_id`가 필요하고 ID별 command는
+고정 canonical 값과 같아야 합니다. 이전의 임의 command 문자열만 가진 manifest는 새
+validator에서 거부되므로 실제 실행 기록을 원래 결과에 맞는 ID와 함께 다시 작성해야 합니다.
+가상 성공값으로 자동 변환하지 않습니다.
+
+readiness는 필수 ID 전체와 모든 command의 성공, MCP owner, 같은 repository의 CI·review URL을
+추가로 검사합니다. 최신 manifest의 target commit은 현재 깨끗한 증거 commit의 조상이어야 하고,
+두 commit 사이에는 고정 program attestation만 허용됩니다. 이는 commit SHA를 문자열로만 맞춘
+이전 manifest를 readiness 근거로 인정하지 않는 보수적 호환성 변경입니다.
+
 ### External session clean-room workflow 호환성
 
 2026-08-01부터 `external-user-session` v0.1의 `workflow`와 정확히 일곱 command

@@ -14,9 +14,11 @@ import yaml
 import kodfc.program_evidence as evidence_module
 from kodfc.program_evidence import (
     ADAPTER_APPROVAL_PATH,
+    CANONICAL_GATE_COMMANDS,
     EXTERNAL_SESSION_PATH,
     MAX_EVIDENCE_FILE_BYTES,
     MONTHLY_GATE_PATH,
+    REQUIRED_GATE_CHECK_IDS,
     validate_program_evidence,
 )
 
@@ -288,23 +290,26 @@ def _gate_record(month: str = "2026-08") -> dict[str, Any]:
             "fitness_cards": "cards-bob",
             "local_profiles": "profiles-carol",
             "pytorch": "pytorch-dan",
+            "mcp": "mcp-hana",
             "provider_adapters": "adapters-eun",
             "external_validation": "validation-frank",
             "release": "release-grace",
         },
         "commands": [
             {
-                "command": "uv run pytest",
+                "check_id": check_id,
+                "command": CANONICAL_GATE_COMMANDS[check_id],
                 "status": "passed",
                 "exit_code": 0,
-                "summary": "전체 테스트 통과",
-                "evidence_url": "https://github.com/example/kodfc/actions/runs/1",
+                "summary": f"{check_id} 통과",
+                "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/1",
             }
+            for check_id in sorted(REQUIRED_GATE_CHECK_IDS[month])
         ],
         "evidence_urls": {
-            "ci": "https://github.com/example/kodfc/actions/runs/1",
-            "release": "https://github.com/example/kodfc/releases/tag/v0.1.0-rc1",
-            "review": "https://github.com/example/kodfc/pull/103",
+            "ci": "https://github.com/pytorchkr/KoDFC/actions/runs/1",
+            "release": "https://github.com/pytorchkr/KoDFC/releases/tag/v0.1.0-rc1",
+            "review": "https://github.com/pytorchkr/KoDFC/pull/103",
         },
         "accepted_counts": {
             "catalogs": 30,
@@ -862,6 +867,71 @@ def test_gate_missing_url_or_not_run_command_requires_omission_and_follow_up(
 
     assert not report.is_valid
     assert any("omission" in issue.message for issue in report.monthly_gates.issues)
+
+
+def test_monthly_gate_requires_human_mcp_owner(tmp_path: Path) -> None:
+    missing = _gate_record()
+    del missing["owners"]["mcp"]
+    _write_jsonl(tmp_path, MONTHLY_GATE_PATH, [missing])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert any("owners" in issue.location for issue in report.monthly_gates.issues)
+
+    automated = _gate_record()
+    automated["owners"]["mcp"] = "mcp-bot"
+    _write_jsonl(tmp_path, MONTHLY_GATE_PATH, [automated])
+    report = validate_program_evidence(tmp_path)
+    assert not report.is_valid
+    assert "자동화" in " ".join(issue.message for issue in report.monthly_gates.issues)
+
+
+def test_monthly_gate_accepts_mcp_follow_up_role(tmp_path: Path) -> None:
+    gate = _gate_record()
+    gate["follow_ups"].append(
+        {
+            "owner_role": "mcp",
+            "action": "설치본 stdio 회귀를 독립 환경에서 재확인",
+            "due_date": "2026-08-31",
+        }
+    )
+    _write_jsonl(tmp_path, MONTHLY_GATE_PATH, [gate])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert report.monthly_gates.is_valid
+
+
+def test_monthly_gate_rejects_duplicate_or_relabeled_canonical_command(
+    tmp_path: Path,
+) -> None:
+    gate = _gate_record()
+    gate["commands"][0]["command"] = "uv run pytest"
+    gate["commands"].append(deepcopy(gate["commands"][0]))
+    _write_jsonl(tmp_path, MONTHLY_GATE_PATH, [gate])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    messages = " ".join(issue.message for issue in report.monthly_gates.issues)
+    assert "canonical command" in messages
+    assert "중복" in messages
+
+
+def test_failed_required_gate_check_remains_visible_but_not_passed(tmp_path: Path) -> None:
+    gate = _gate_record()
+    gate["commands"][0]["status"] = "failed"
+    gate["commands"][0]["exit_code"] = 1
+    gate["omissions"] = [{"area": "required gate", "reason": "검증 실패"}]
+    _write_jsonl(tmp_path, MONTHLY_GATE_PATH, [gate])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert report.monthly_gates.is_valid
+    snapshot = report.gate_snapshots[0]
+    assert not snapshot.all_commands_passed
+    assert gate["commands"][0]["check_id"] not in snapshot.passed_check_ids
 
 
 def test_duplicate_key_and_deep_document_are_rejected(tmp_path: Path) -> None:
