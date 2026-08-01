@@ -57,19 +57,29 @@ class CsvSourceAdapter:
     payload: str
     delimiter: str = ","
     max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES
+    expected_headers: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         validate_source_id(self.source_id)
         _validate_size_limit(self.max_payload_bytes)
         if len(self.delimiter) != 1:
             raise ValueError("CSV delimiter는 문자 하나여야 합니다.")
+        if self.expected_headers is not None:
+            normalized = tuple(header.strip() for header in self.expected_headers)
+            if any(not header for header in normalized):
+                raise ValueError("expected_headers에는 빈 열 이름을 사용할 수 없습니다.")
+            if len(set(normalized)) != len(normalized):
+                raise ValueError("expected_headers의 열 이름이 중복됩니다.")
+            if normalized != self.expected_headers:
+                raise ValueError("expected_headers의 열 이름 앞뒤에는 공백을 사용할 수 없습니다.")
 
     def records(self) -> tuple[RawRecord, ...]:
         """중복되거나 비어 있는 헤더를 거부하고 CSV 행을 반환한다."""
 
         _ensure_payload_size(self.payload, self.max_payload_bytes)
+        payload = self.payload.removeprefix("\ufeff")
         try:
-            reader = csv.DictReader(StringIO(self.payload), delimiter=self.delimiter)
+            reader = csv.DictReader(StringIO(payload), delimiter=self.delimiter)
             headers = reader.fieldnames
             if headers is None:
                 raise AdapterError("CSV 헤더를 찾을 수 없습니다.")
@@ -78,6 +88,9 @@ class CsvSourceAdapter:
                 raise AdapterError("CSV 헤더에는 빈 열 이름을 사용할 수 없습니다.")
             if len(set(normalized_headers)) != len(normalized_headers):
                 raise AdapterError("CSV 헤더의 열 이름이 중복됩니다.")
+            if self.expected_headers is not None:
+                if tuple(headers) != self.expected_headers:
+                    raise AdapterError("CSV 헤더가 예상한 고정 형식과 일치하지 않습니다.")
 
             records: list[RawRecord] = []
             for index, row in enumerate(reader, start=1):

@@ -21,6 +21,7 @@ KODFC는 데이터셋에 단일 점수나 순위를 부여하지 않습니다. �
 - JSONL 카탈로그와 YAML/JSON 카드의 형식을 검사하는 CLI
 - 로컬 JSON·CSV 메타데이터와 명시적 mapping 설정을 사용하는 범용 수집·정규화 CLI
 - 저장된 AIHub 고정 snapshot을 읽는 전용 offline adapter와 CLI
+- NIA가 공공데이터포털에 공개한 AIHub 데이터셋 정보 CSV의 고정 형식 offline adapter
 - 검증된 카탈로그 항목에서 사람이 검토할 Fitness Card 초안을 만드는 CLI
 - 중복 ID, 분류체계 참조, 카드 경로·ID와 근거 참조를 확인하는 의미 검증
 - 출처·모달리티·태스크·검색어 기반 카탈로그 검색
@@ -72,6 +73,7 @@ kodfc schema show fitness-card
 kodfc schema show profile-report
 kodfc catalog collect <metadata.json|csv> --config <mapping.yaml> --collected-at YYYY-MM-DD
 kodfc catalog collect-aihub <snapshot.json|csv> --format <json|csv> --collected-at YYYY-MM-DD
+kodfc catalog collect-nia-aihub <official.csv> --collected-at YYYY-MM-DD [--encoding utf-8-sig|cp949]
 kodfc catalog validate <catalog.jsonl>
 kodfc catalog search <catalog.jsonl> [filters]
 kodfc card validate <card.yaml>
@@ -132,6 +134,16 @@ AIHub 데이터셋이 아닌 합성 메타데이터이며 네트워크·로그�
 uv run kodfc catalog collect-aihub examples/collectors/aihub-metadata.example.json \
   --format json \
   --collected-at 2026-07-31
+```
+
+공식 제공처 형식 경로는 NIA가 공공데이터포털에 공개한 여섯 열 CSV를 읽습니다. 저장소의
+예제는 공식 행을 복제하지 않고 같은 헤더만 사용한 완전 합성 메타데이터입니다. 출력은
+항상 `draft`이고 개별 데이터셋의 접근·이용 조건을 추론하지 않습니다.
+
+```bash
+uv run kodfc catalog collect-nia-aihub \
+  examples/collectors/nia-aihub-catalog.example.csv \
+  --collected-at 2026-08-01
 ```
 
 프로파일러는 `--allowed-root` 안의 지원 파일만 안전한 스냅샷으로 읽습니다. 원본

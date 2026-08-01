@@ -1,0 +1,6 @@
+구축년도,데이터명,분야,유형,소개,링크
+2025,정상 합성 행,한국어,텍스트,부분 실패 검증용 정상 행입니다.,https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=999999930
+2025,,한국어,텍스트,이름 누락 검증용 합성 행입니다.,https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=999999931
+2025,중복 합성 행,한국어,텍스트,식별자 중복 검증용 합성 행입니다.,https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=999999930
+2025,잘못된 호스트 합성 행,한국어,텍스트,호스트 검증용 합성 행입니다.,https://example.invalid/data/view.do?dataSetSn=999999932
+2025,식별자 누락 합성 행,한국어,텍스트,query 식별자 검증용 합성 행입니다.,https://www.aihub.or.kr/aihubdata/data/view.do

@@ -26,10 +26,12 @@ from kodfc.collectors import (
     CsvSourceAdapter,
     JsonSourceAdapter,
     MappingNormalizer,
+    NIAAIHubCatalogCsvAdapter,
     NormalizationError,
     SourceAdapter,
     collect_catalog_entries,
     create_aihub_normalizer,
+    create_nia_aihub_catalog_normalizer,
 )
 from kodfc.collectors.normalize import AccessType, CatalogStatus, UsagePermission
 from kodfc.collectors.urls import validate_public_url
@@ -38,6 +40,7 @@ from kodfc.schema_store import load_schema
 from kodfc.validation import load_yaml_document
 
 type InputFormat = Literal["json", "csv"]
+type TextEncoding = Literal["utf-8", "utf-8-sig", "cp949"]
 
 MAX_LOCAL_FILE_BYTES = 32 * 1024 * 1024
 CONFIG_VERSION = "0.1.0"
@@ -272,6 +275,34 @@ def collect_aihub_snapshot_from_file(
     )
 
 
+def collect_nia_aihub_catalog_from_file(
+    input_path: Path,
+    *,
+    collected_at: date,
+    input_encoding: TextEncoding = "utf-8-sig",
+    existing_catalog_path: Path | None = None,
+    allow_partial: bool = False,
+) -> CollectionWorkflowResult:
+    """NIA가 공개한 AIHub 데이터셋 정보 CSV를 오프라인에서 수집한다."""
+
+    payload = read_local_text(
+        input_path,
+        label="NIA AIHub catalog input",
+        encoding=input_encoding,
+    )
+    adapter = NIAAIHubCatalogCsvAdapter(
+        payload=payload,
+        max_payload_bytes=MAX_LOCAL_FILE_BYTES,
+    )
+    return _collect_workflow_result(
+        adapter,
+        create_nia_aihub_catalog_normalizer(),
+        collected_at=collected_at,
+        existing_catalog_path=existing_catalog_path,
+        allow_partial=allow_partial,
+    )
+
+
 def _collect_workflow_result(
     adapter: SourceAdapter,
     normalizer: MappingNormalizer,
@@ -424,8 +455,16 @@ def write_catalog_jsonl(path: Path, content: str) -> None:
             ) from cleanup_error
 
 
-def read_local_text(path: Path, *, label: str) -> str:
-    """symlink가 아닌 32 MiB 이하 일반 파일을 UTF-8로 읽는다."""
+def read_local_text(
+    path: Path,
+    *,
+    label: str,
+    encoding: TextEncoding = "utf-8",
+) -> str:
+    """symlink가 아닌 32 MiB 이하 일반 파일을 지정한 문자 인코딩으로 읽는다."""
+
+    if encoding not in {"utf-8", "utf-8-sig", "cp949"}:
+        raise ValueError("지원하지 않는 문자 인코딩입니다.")
 
     try:
         initial = path.lstat()
@@ -468,9 +507,16 @@ def read_local_text(path: Path, *, label: str) -> str:
     if len(payload) > MAX_LOCAL_FILE_BYTES:
         raise KODFCError(f"COLLECTION_INPUT_TOO_LARGE: {label}은 32 MiB를 초과할 수 없습니다.")
     try:
-        return payload.decode("utf-8")
+        return payload.decode(encoding)
     except UnicodeDecodeError as error:
-        raise KODFCError(f"COLLECTION_INPUT_INVALID: {label}은 UTF-8이어야 합니다.") from error
+        encoding_label = {
+            "utf-8": "UTF-8",
+            "utf-8-sig": "UTF-8-SIG",
+            "cp949": "CP949",
+        }[encoding]
+        raise KODFCError(
+            f"COLLECTION_INPUT_INVALID: {label}을 {encoding_label} 인코딩으로 해석할 수 없습니다."
+        ) from error
 
 
 def _field_mapping(fields: Mapping[object, object]) -> CatalogFieldMapping:

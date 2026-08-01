@@ -94,6 +94,9 @@ class MappingNormalizer:
     required_source_dataset_id: bool = False
     allowed_dataset_hosts: tuple[str, ...] = ()
     dataset_url_id_query_key: str | None = None
+    source_dataset_id_from_url_query_key: str | None = None
+    provenance_source_urls: tuple[str, ...] = ()
+    allowed_dataset_paths: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         validate_source_id(self.source_id)
@@ -101,17 +104,35 @@ class MappingNormalizer:
             raise ValueError("source_name은 비어 있을 수 없습니다.")
         if not self.list_separator:
             raise ValueError("list_separator는 비어 있을 수 없습니다.")
-        if self.required_source_dataset_id and self.fields.source_dataset_id is None:
+        if (
+            self.required_source_dataset_id
+            and self.fields.source_dataset_id is None
+            and self.source_dataset_id_from_url_query_key is None
+        ):
             raise ValueError("필수 source_dataset_id mapping이 필요합니다.")
         if any(
             not host.strip() or "/" in host or ":" in host for host in self.allowed_dataset_hosts
         ):
             raise ValueError("allowed_dataset_hosts에는 hostname만 사용할 수 있습니다.")
+        if any(
+            not path.startswith("/") or "?" in path or "#" in path
+            for path in self.allowed_dataset_paths
+        ):
+            raise ValueError(
+                "allowed_dataset_paths에는 query가 없는 절대 URL path만 사용할 수 있습니다."
+            )
         if self.dataset_url_id_query_key is not None:
             if not self.required_source_dataset_id:
                 raise ValueError("URL 식별자 검증에는 필수 source_dataset_id가 필요합니다.")
             if not self.dataset_url_id_query_key.strip():
                 raise ValueError("dataset_url_id_query_key는 비어 있을 수 없습니다.")
+        if (
+            self.source_dataset_id_from_url_query_key is not None
+            and not self.source_dataset_id_from_url_query_key.strip()
+        ):
+            raise ValueError("source_dataset_id_from_url_query_key는 비어 있을 수 없습니다.")
+        for source_url in self.provenance_source_urls:
+            validate_public_url(source_url, field="provenance_source_urls")
 
     def normalize(self, record: RawRecord, *, collected_at: date) -> CatalogEntry:
         """원시 레코드 하나를 v0.1 카탈로그 항목으로 변환한다."""
@@ -127,7 +148,21 @@ class MappingNormalizer:
                 raise NormalizationError(
                     "dataset_url이 허용된 제공처 hostname과 일치하지 않습니다."
                 )
+        if self.allowed_dataset_paths:
+            dataset_path = urlsplit(dataset_url).path
+            if dataset_path not in self.allowed_dataset_paths:
+                raise NormalizationError("dataset_url이 허용된 제공처 path와 일치하지 않습니다.")
         source_dataset_id = _optional_identifier(record, self.fields.source_dataset_id)
+        if self.source_dataset_id_from_url_query_key is not None:
+            query_source_dataset_id = _required_query_identifier(
+                dataset_url,
+                key=self.source_dataset_id_from_url_query_key,
+            )
+            if source_dataset_id is not None and source_dataset_id != query_source_dataset_id:
+                raise NormalizationError(
+                    "dataset_url의 제공처 식별자가 source_dataset_id와 일치하지 않습니다."
+                )
+            source_dataset_id = query_source_dataset_id
         if self.required_source_dataset_id and source_dataset_id is None:
             raise NormalizationError("source_dataset_id 필드에 식별자가 필요합니다.")
         if self.dataset_url_id_query_key is not None and source_dataset_id is not None:
@@ -223,7 +258,7 @@ class MappingNormalizer:
             "status": self.defaults.status,
             "provenance": {
                 "collected_at": collected_at.isoformat(),
-                "source_urls": [dataset_url],
+                "source_urls": list(dict.fromkeys((dataset_url, *self.provenance_source_urls))),
             },
         }
         if description:
@@ -295,6 +330,22 @@ class MappingNormalizer:
             if formats:
                 metadata["file_formats"] = formats
         return metadata
+
+
+def _required_query_identifier(dataset_url: str, *, key: str) -> str:
+    try:
+        values = parse_qs(
+            urlsplit(dataset_url).query,
+            keep_blank_values=True,
+            max_num_fields=1_000,
+        ).get(key)
+    except ValueError:
+        raise NormalizationError(
+            "dataset_url의 제공처 식별자 query를 해석할 수 없습니다."
+        ) from None
+    if values is None or len(values) != 1 or not values[0].strip():
+        raise NormalizationError("dataset_url에는 제공처 식별자 query 값이 정확히 하나 필요합니다.")
+    return values[0].strip()
 
 
 def _lookup(record: RawRecord, path: str | None) -> object:

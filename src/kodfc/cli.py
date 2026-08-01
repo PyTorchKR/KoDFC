@@ -8,7 +8,7 @@ import sys
 from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 from kodfc import __version__
 from kodfc.card_template import create_card_draft, default_card_path, write_card_draft
@@ -17,6 +17,7 @@ from kodfc.collector_workflow import (
     CollectionWorkflowResult,
     collect_aihub_snapshot_from_file,
     collect_from_files,
+    collect_nia_aihub_catalog_from_file,
     write_catalog_jsonl,
 )
 from kodfc.collectors import AIHubSnapshotFormat
@@ -96,6 +97,19 @@ def _catalog_collect_aihub(args: argparse.Namespace) -> int:
         Path(cast(str, args.input)),
         input_format=cast(AIHubSnapshotFormat, args.input_format),
         collected_at=cast(date, args.collected_at),
+        existing_catalog_path=(
+            Path(cast(str, args.existing_catalog)) if args.existing_catalog is not None else None
+        ),
+        allow_partial=cast(bool, args.allow_partial),
+    )
+    return _emit_collection_result(result, args)
+
+
+def _catalog_collect_nia_aihub(args: argparse.Namespace) -> int:
+    result = collect_nia_aihub_catalog_from_file(
+        Path(cast(str, args.input)),
+        collected_at=cast(date, args.collected_at),
+        input_encoding=cast(Literal["utf-8-sig", "cp949"], args.input_encoding),
         existing_catalog_path=(
             Path(cast(str, args.existing_catalog)) if args.existing_catalog is not None else None
         ),
@@ -355,6 +369,36 @@ def _build_parser() -> argparse.ArgumentParser:
         help="일부 레코드가 실패해도 검증된 항목 출력",
     )
     catalog_collect_aihub.set_defaults(handler=_catalog_collect_aihub)
+
+    catalog_collect_nia_aihub = catalog_commands.add_parser(
+        "collect-nia-aihub",
+        help="NIA 공공데이터포털의 공식 AIHub 데이터셋 정보 CSV를 오프라인 정규화",
+    )
+    catalog_collect_nia_aihub.add_argument("input", help="로컬 NIA AIHub 카탈로그 CSV 일반 파일")
+    catalog_collect_nia_aihub.add_argument(
+        "--encoding",
+        dest="input_encoding",
+        choices=("utf-8-sig", "cp949"),
+        default="utf-8-sig",
+        help="입력 문자 인코딩(기본 utf-8-sig; 제공처는 인코딩을 명시하지 않음)",
+    )
+    catalog_collect_nia_aihub.add_argument(
+        "--collected-at",
+        required=True,
+        type=_iso_date,
+        help="수집 기준일(YYYY-MM-DD)",
+    )
+    catalog_collect_nia_aihub.add_argument("--output", help="JSONL 출력 파일(기본 stdout)")
+    catalog_collect_nia_aihub.add_argument(
+        "--existing-catalog",
+        help="중복 검사에 사용할 기존 JSONL 카탈로그",
+    )
+    catalog_collect_nia_aihub.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="일부 레코드가 실패해도 검증된 항목 출력",
+    )
+    catalog_collect_nia_aihub.set_defaults(handler=_catalog_collect_nia_aihub)
 
     card = commands.add_parser("card", help="Fitness Card 관리")
     card_commands = card.add_subparsers(dest="card_command", required=True)

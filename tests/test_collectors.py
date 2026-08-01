@@ -90,6 +90,27 @@ def normalizer() -> MappingNormalizer:
     )
 
 
+def test_mapping_normalizer_preserves_legacy_positional_field_order() -> None:
+    fields = CatalogFieldMapping(
+        dataset_url="url",
+        source_dataset_id="id",
+        name_ko="name",
+    )
+    normalizer = MappingNormalizer(
+        "community",
+        "커뮤니티 예시",
+        fields,
+        CatalogDefaults(),
+        "|",
+        True,
+        ("data.example.kr",),
+        "datasetId",
+    )
+
+    assert normalizer.dataset_url_id_query_key == "datasetId"
+    assert normalizer.allowed_dataset_paths == ()
+
+
 def test_json_adapter_normalizes_schema_ready_entry(
     json_payload: str,
     normalizer: MappingNormalizer,

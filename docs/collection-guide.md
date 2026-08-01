@@ -25,6 +25,16 @@ uv run kodfc catalog collect-aihub examples/collectors/aihub-metadata.example.js
   --output /tmp/kodfc-aihub-collected.jsonl
 ```
 
+NIA가 공공데이터포털에 공개한 AIHub 데이터셋 정보 CSV는 공식 형식 전용 명령으로
+처리합니다.
+
+```bash
+uv run kodfc catalog collect-nia-aihub \
+  examples/collectors/nia-aihub-catalog.example.csv \
+  --collected-at 2026-08-01 \
+  --output /tmp/kodfc-nia-aihub-collected.jsonl
+```
+
 기존 카탈로그와 ID 중복을 확인하려면 다음 옵션을 추가합니다.
 
 ```bash
@@ -119,9 +129,49 @@ Python에서는 `kodfc.collectors.AIHubOfflineAdapter`와
 `kodfc.collectors.create_aihub_normalizer`, 또는 파일 워크플로인
 `kodfc.collector_workflow.collect_aihub_snapshot_from_file`을 사용할 수 있습니다.
 
+## NIA 공식 AIHub 데이터셋 정보 CSV
+
+한국지능정보사회진흥원(NIA)은 공공데이터포털의
+[AIHub 데이터셋 정보](https://www.data.go.kr/data/15135578/fileData.do)에서 다음 여섯 열의
+CSV를 공개합니다.
+
+| 공식 열 | KODFC 처리 |
+|---|---|
+| `구축년도` | `metadata.published_year` |
+| `데이터명` | `name.ko` |
+| `소개` | `description.ko` |
+| `링크` | `source.dataset_url`; 유일한 `dataSetSn` query를 안정 ID로 사용 |
+| `분야`, `유형` | 형식 변경 탐지에는 포함하되 v0.1 taxonomy 값으로 자동 추론하지 않음 |
+
+공식 여섯 열과 순서가 달라지면 제공처 형식 변경으로 보고 입력을 거부합니다. 링크는
+`aihub.or.kr`의 공개 URL이어야 하고 `dataSetSn` 값이 정확히 하나 있어야 합니다. 상세
+페이지 URL과 공공데이터포털 원문 페이지를 모두 `provenance.source_urls`에 보존합니다.
+
+CSV 행에는 개별 데이터셋의 접근 방식, 샘플 여부, 라이선스나 구축기관이 없으므로 해당
+값은 `unknown` 또는 `null`로 둡니다. `분야`와 `유형`도 NIA 분류와 KODFC taxonomy의
+동치 관계를 별도로 검토하기 전에는 `other`로 둡니다. 결과는 항상 `draft`이며 catalog
+owner가 공식 출처와 확인일을 대조하고 별도 승인하기 전에는 로드맵 수량에 포함하지
+않습니다.
+
+공식 페이지는 CSV의 문자 인코딩을 명시하지 않습니다. 명령은 일반 UTF-8과 UTF-8 BOM을
+처리하는 `utf-8-sig`를 기본 호환 모드로 사용하며, 실제 파일이 CP949인 경우에만
+`--encoding cp949`를 명시합니다. 자동 fallback으로 잘못 해석된 입력을 조용히 허용하지
+않습니다.
+
+원문 메타데이터 파일은
+[공공누리 제2유형](https://www.kogl.or.kr/info/license.do)(출처표시·비상업적 이용)으로
+표시되어 있습니다. 저장소 fixture와 예제는 공식 행이나 소개문을 복제하지 않은 완전
+합성값이며 공식 **열 형식만** 재현합니다. 이 원문 파일의 이용허락을 개별 AIHub
+데이터셋의 라이선스로 전파하지 않습니다.
+
+Python에서는 `kodfc.collectors.NIAAIHubCatalogCsvAdapter`와
+`kodfc.collectors.create_nia_aihub_catalog_normalizer`, 또는
+`kodfc.collector_workflow.collect_nia_aihub_catalog_from_file`을 사용합니다.
+
 ## 안전 경계
 
-- 입력, mapping, 기존 카탈로그는 UTF-8 일반 파일만 허용합니다.
+- 범용 입력, mapping, 기존 카탈로그는 UTF-8 일반 파일만 허용합니다. NIA 공식 CSV 경로만
+  명시적으로 `utf-8-sig` 또는 `cp949` 호환 모드를 선택할 수 있습니다.
 - 심볼릭 링크와 32 MiB 초과 파일을 거부합니다.
 - JSON 중복 키, YAML alias·중복 키·과도한 중첩, CSV 중복 헤더를 거부합니다.
 - 같은 제공처의 안전한 영속 ID는 `<source>-<provider-id>`로 유지합니다.
