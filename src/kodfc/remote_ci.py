@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
-import json
 import os
 import re
 import stat
@@ -20,6 +19,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from kodfc.acceptance import looks_automated_reviewer
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
+from kodfc.json_safety import loads_finite_json
 from kodfc.schema_store import load_schema
 from kodfc.validation import ValidationIssue
 
@@ -155,11 +155,7 @@ def validate_remote_ci_matrix(repository_root: Path) -> RemoteCiMatrixReport:
 
     issues: list[ValidationIssue] = []
     try:
-        document = json.loads(
-            payload.decode("utf-8"),
-            object_pairs_hook=_unique_json_object,
-            parse_constant=_reject_json_constant,
-        )
+        document = loads_finite_json(payload.decode("utf-8"), object_pairs_hook=_unique_json_object)
         _ensure_document_depth(document)
     except UnicodeDecodeError:
         issues.append(
@@ -169,7 +165,7 @@ def validate_remote_ci_matrix(repository_root: Path) -> RemoteCiMatrixReport:
             )
         )
         document = None
-    except (_DuplicateKeyError, ValueError, RecursionError, json.JSONDecodeError) as error:
+    except (_DuplicateKeyError, ValueError, RecursionError) as error:
         issues.append(
             ValidationIssue(
                 location=REMOTE_CI_MATRIX_PATH,
@@ -207,7 +203,9 @@ def validate_remote_ci_matrix(repository_root: Path) -> RemoteCiMatrixReport:
         present=True,
         checked_items=1,
         record_count=1 if accepted else 0,
-        accepted_commit_sha=(cast(str, document["commit_sha"]) if accepted else None),
+        accepted_commit_sha=(
+            cast(str, cast(dict[str, Any], document)["commit_sha"]) if accepted else None
+        ),
         file_sha256=(hashlib.sha256(payload).hexdigest() if accepted else None),
         issues=tuple(issues),
     )
@@ -693,10 +691,6 @@ def _state(status_result: os.stat_result) -> tuple[int, int, int, int, int]:
         status_result.st_mtime_ns,
         status_result.st_ctime_ns,
     )
-
-
-def _reject_json_constant(value: str) -> object:
-    raise ValueError(f"비표준 JSON 상수는 허용되지 않습니다: {value}")
 
 
 def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:

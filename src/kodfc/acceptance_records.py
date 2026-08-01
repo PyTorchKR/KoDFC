@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 from collections.abc import Callable, Mapping, Sequence
@@ -17,6 +16,7 @@ from kodfc.acceptance import looks_automated_reviewer
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
 from kodfc.evidence_references import is_pull_request_reference
+from kodfc.json_safety import loads_finite_json
 from kodfc.schema_store import load_schema
 from kodfc.validation import ValidationIssue
 
@@ -436,9 +436,9 @@ def _parse_records(
         checked_items += 1
         location = f"{ACCEPTANCE_RECORD_PATH}:line {line_number}"
         try:
-            instance = json.loads(line, object_pairs_hook=_unique_json_object)
+            instance = loads_finite_json(line, object_pairs_hook=_unique_json_object)
             _ensure_document_depth(instance)
-        except (_DuplicateKeyError, ValueError, RecursionError, json.JSONDecodeError) as error:
+        except (_DuplicateKeyError, ValueError, RecursionError) as error:
             issues.append(
                 ValidationIssue(
                     location=location,

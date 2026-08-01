@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
-import json
 import os
 import re
 import stat
@@ -21,6 +20,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from kodfc.acceptance import looks_automated_reviewer
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import canonical_public_url, validate_public_url
+from kodfc.json_safety import loads_finite_json
 from kodfc.schema_store import load_schema
 from kodfc.validation import ValidationIssue
 
@@ -224,9 +224,9 @@ def validate_release_evidence(repository_root: Path) -> ReleaseEvidenceReport:
             )
             break
         try:
-            instance = json.loads(line, object_pairs_hook=_unique_json_object)
+            instance = loads_finite_json(line, object_pairs_hook=_unique_json_object)
             _ensure_document_depth(instance)
-        except (_UnsafeJSONError, ValueError, RecursionError, json.JSONDecodeError) as error:
+        except (_UnsafeJSONError, ValueError, RecursionError) as error:
             issues.append(
                 ValidationIssue(
                     location=location,
@@ -646,9 +646,9 @@ def _validate_remote_matrix_reference(
             )
         )
     try:
-        matrix = json.loads(payload, object_pairs_hook=_unique_json_object)
+        matrix = loads_finite_json(payload, object_pairs_hook=_unique_json_object)
         _ensure_document_depth(matrix)
-    except (_UnsafeJSONError, ValueError, RecursionError, json.JSONDecodeError) as error:
+    except (_UnsafeJSONError, ValueError, RecursionError) as error:
         issues.append(
             ValidationIssue(
                 location=f"{location}.path",

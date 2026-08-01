@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import shlex
@@ -21,6 +20,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from kodfc.acceptance import looks_automated_reviewer
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import canonical_public_url, validate_public_url
+from kodfc.json_safety import loads_finite_json
 from kodfc.release_evidence import RELEASE_PUBLICATION_PATH, ReleaseEvidenceReport
 from kodfc.release_evidence import validate_release_evidence as validate_release_publications
 from kodfc.schema_store import load_schema
@@ -395,9 +395,9 @@ def _load_jsonl_records(
         checked_items += 1
         location = f"{path}:line {line_number}"
         try:
-            instance = json.loads(line, object_pairs_hook=_unique_json_object)
+            instance = loads_finite_json(line, object_pairs_hook=_unique_json_object)
             _ensure_document_depth(instance)
-        except (_DuplicateKeyError, ValueError, RecursionError, json.JSONDecodeError) as error:
+        except (_DuplicateKeyError, ValueError, RecursionError) as error:
             issues.append(
                 ValidationIssue(
                     location=location,

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -15,6 +14,7 @@ from yaml.nodes import MappingNode, Node, SequenceNode
 from kodfc.artifact_paths import PROFILE_SUFFIXES, PYTORCH_SUFFIXES, inspect_artifact_path
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
+from kodfc.json_safety import ensure_finite_numbers, loads_finite_json
 from kodfc.profile_invariants import validate_profile_report_invariants
 from kodfc.pytorch_run_invariants import validate_pytorch_run_report_invariants
 from kodfc.schema_store import load_schema
@@ -173,7 +173,7 @@ def parse_and_validate_catalog_content(
             continue
         checked_items += 1
         try:
-            instance = json.loads(line, object_pairs_hook=_unique_json_object)
+            instance = loads_finite_json(line, object_pairs_hook=_unique_json_object)
         except DuplicateKeyError as error:
             issues.append(
                 ValidationIssue(
@@ -190,11 +190,11 @@ def parse_and_validate_catalog_content(
                 )
             )
             continue
-        except json.JSONDecodeError as error:
+        except ValueError as error:
             issues.append(
                 ValidationIssue(
                     location=f"line {line_number}",
-                    message=f"JSON을 해석할 수 없습니다: {error.msg}",
+                    message=f"JSON을 해석할 수 없습니다: {error}",
                 )
             )
             continue
@@ -311,7 +311,7 @@ def load_card_document(path: Path) -> object:
 
     content = _read_text_limited(path, max_bytes=MAX_CARD_BYTES)
     if path.suffix.casefold() == ".json":
-        return json.loads(content, object_pairs_hook=_unique_json_object)
+        return loads_finite_json(content, object_pairs_hook=_unique_json_object)
     return load_yaml_document(path, content=content)
 
 
@@ -329,6 +329,7 @@ def load_yaml_document(
         _ensure_unique_yaml_keys(yaml_node)
     document = cast(object, yaml.safe_load(yaml_content))
     _ensure_document_depth(document)
+    ensure_finite_numbers(document)
     return document
 
 
@@ -498,15 +499,13 @@ def parse_and_validate_card_content(
 
     try:
         if suffix.casefold() == ".json":
-            instance = json.loads(content, object_pairs_hook=_unique_json_object)
+            instance = loads_finite_json(content, object_pairs_hook=_unique_json_object)
         else:
             instance = load_yaml_document(Path(f"card{suffix}"), content=content)
         _ensure_document_depth(instance)
     except (
-        DuplicateKeyError,
-        DocumentDepthError,
         UnsupportedYamlAliasError,
-        json.JSONDecodeError,
+        ValueError,
         yaml.YAMLError,
     ) as error:
         return None, ValidationReport(
@@ -575,15 +574,13 @@ def parse_and_validate_profile_content(
         )
     try:
         if normalized_suffix == ".json":
-            instance = json.loads(content, object_pairs_hook=_unique_json_object)
+            instance = loads_finite_json(content, object_pairs_hook=_unique_json_object)
         else:
             instance = load_yaml_document(Path(f"profile{normalized_suffix}"), content=content)
         _ensure_document_depth(instance)
     except (
-        DuplicateKeyError,
-        DocumentDepthError,
         UnsupportedYamlAliasError,
-        json.JSONDecodeError,
+        ValueError,
         yaml.YAMLError,
     ) as error:
         return None, ValidationReport(
@@ -641,9 +638,9 @@ def parse_and_validate_pytorch_run_report_content(
     """한 번 읽은 JSON PyTorch CPU 실행 보고서를 검증한다."""
 
     try:
-        instance = json.loads(content, object_pairs_hook=_unique_json_object)
+        instance = loads_finite_json(content, object_pairs_hook=_unique_json_object)
         _ensure_document_depth(instance)
-    except (DuplicateKeyError, DocumentDepthError, json.JSONDecodeError) as error:
+    except ValueError as error:
         return None, ValidationReport(
             checked_items=0,
             issues=(
