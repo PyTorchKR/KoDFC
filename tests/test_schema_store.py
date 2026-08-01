@@ -10,6 +10,7 @@ def test_available_schemas_are_stable() -> None:
         "catalog",
         "fitness-card",
         "profile-report",
+        "pytorch-run-report",
         "acceptance-record",
         "adapter-approval-record",
         "external-user-session",

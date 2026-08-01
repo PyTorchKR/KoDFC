@@ -13,6 +13,7 @@ SCHEMA_FILES: Final[dict[str, str]] = {
     "catalog": "dataset-catalog.schema.json",
     "fitness-card": "fitness-card.schema.json",
     "profile-report": "profile-report.schema.json",
+    "pytorch-run-report": "pytorch-run-report.schema.json",
     "acceptance-record": "acceptance-record.schema.json",
     "adapter-approval-record": "adapter-approval-record.schema.json",
     "external-user-session": "external-user-session.schema.json",

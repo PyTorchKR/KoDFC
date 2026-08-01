@@ -16,11 +16,13 @@ from kodfc.artifact_paths import PROFILE_SUFFIXES, PYTORCH_SUFFIXES, inspect_art
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
 from kodfc.profile_invariants import validate_profile_report_invariants
+from kodfc.pytorch_run_invariants import validate_pytorch_run_report_invariants
 from kodfc.schema_store import load_schema
 
 MAX_CATALOG_BYTES = 64 * 1024 * 1024
 MAX_CARD_BYTES = 16 * 1024 * 1024
 MAX_PROFILE_REPORT_BYTES = 16 * 1024 * 1024
+MAX_PYTORCH_RUN_REPORT_BYTES = 4 * 1024 * 1024
 MAX_DOCUMENT_DEPTH = 100
 
 
@@ -626,6 +628,63 @@ def validate_profile_report_file(path: Path) -> ValidationReport:
     _, report = parse_and_validate_profile_content(
         content,
         suffix=path.suffix,
+        error_location=str(path),
+    )
+    return report
+
+
+def parse_and_validate_pytorch_run_report_content(
+    content: str,
+    *,
+    error_location: str = "$",
+) -> tuple[object | None, ValidationReport]:
+    """한 번 읽은 JSON PyTorch CPU 실행 보고서를 검증한다."""
+
+    try:
+        instance = json.loads(content, object_pairs_hook=_unique_json_object)
+        _ensure_document_depth(instance)
+    except (DuplicateKeyError, DocumentDepthError, json.JSONDecodeError) as error:
+        return None, ValidationReport(
+            checked_items=0,
+            issues=(
+                ValidationIssue(
+                    location=error_location,
+                    message=f"문서를 해석할 수 없습니다: {error}",
+                ),
+            ),
+        )
+    except RecursionError:
+        return None, ValidationReport(
+            checked_items=0,
+            issues=(
+                ValidationIssue(
+                    location=error_location,
+                    message="문서의 중첩 깊이가 너무 커서 안전하게 해석할 수 없습니다.",
+                ),
+            ),
+        )
+
+    issues = _validate_instance(instance, schema_name="pytorch-run-report")
+    if not issues and isinstance(instance, Mapping):
+        issues.extend(
+            ValidationIssue(location=issue.location, message=issue.message)
+            for issue in validate_pytorch_run_report_invariants(instance)
+        )
+    return instance, ValidationReport(checked_items=1, issues=tuple(issues))
+
+
+def validate_pytorch_run_report_file(path: Path) -> ValidationReport:
+    """JSON PyTorch 실행 보고서를 크기 제한과 함께 검증한다."""
+
+    try:
+        content = _read_text_limited(path, max_bytes=MAX_PYTORCH_RUN_REPORT_BYTES)
+    except OSError as error:
+        return ValidationReport(
+            checked_items=0,
+            issues=(ValidationIssue(location=str(path), message=str(error)),),
+        )
+    _, report = parse_and_validate_pytorch_run_report_content(
+        content,
         error_location=str(path),
     )
     return report

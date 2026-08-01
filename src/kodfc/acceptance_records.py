@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -22,7 +22,13 @@ from kodfc.validation import ValidationIssue
 ACCEPTANCE_RECORD_PATH: Final = "acceptance/records.jsonl"
 MAX_ACCEPTANCE_RECORD_BYTES: Final = 8 * 1024 * 1024
 MAX_ACCEPTANCE_RECORD_DEPTH: Final = 32
-type AcceptanceRecordScope = Literal["catalog", "fitness_card"]
+type AcceptanceRecordScope = Literal[
+    "catalog",
+    "fitness_card",
+    "profile_execution",
+    "pytorch_execution",
+]
+type ExecutionRecordScope = Literal["profile_execution", "pytorch_execution"]
 type RecordKey = tuple[str, AcceptanceRecordScope]
 
 
@@ -123,6 +129,27 @@ class AcceptanceRecordRegistry:
 
         key: RecordKey = (dataset_id, "fitness_card")
         return self._verify_once(key, lambda record: self._verify_fitness_card(record, card))
+
+    def dataset_ids_for_scope(self, scope: AcceptanceRecordScope) -> tuple[str, ...]:
+        """지정 scope 레코드의 dataset_id를 결정적 순서로 반환한다."""
+
+        return tuple(
+            sorted(dataset_id for dataset_id, item_scope in self._records if item_scope == scope)
+        )
+
+    def execution_verified(
+        self,
+        dataset_id: str,
+        scope: ExecutionRecordScope,
+        verifier: Callable[[Mapping[str, Any]], Sequence[str]],
+    ) -> bool:
+        """실행 레코드의 사람 승인과 호출자가 제공한 의미 검증을 함께 수행한다."""
+
+        key: RecordKey = (dataset_id, scope)
+        return self._verify_once(
+            key,
+            lambda record: self._verify_execution(record, scope=scope, verifier=verifier),
+        )
 
     def _verify_once(
         self,
@@ -245,6 +272,27 @@ class AcceptanceRecordRegistry:
             reviewed_at=assertions.get("reviewed_at"),
             provenance=provenance,
         )
+
+    def _verify_execution(
+        self,
+        record: Mapping[str, Any],
+        *,
+        scope: ExecutionRecordScope,
+        verifier: Callable[[Mapping[str, Any]], Sequence[str]],
+    ) -> None:
+        dataset_id = cast(str, record["dataset_id"])
+        assertions = cast(Mapping[str, Any], record["assertions"])
+        provenance = cast(Mapping[str, Any], record["provenance"])
+        reviewed_at = assertions.get("reviewed_at")
+        self._verify_people_and_provenance(
+            dataset_id=dataset_id,
+            scope=scope,
+            reviewer=assertions.get("reviewer"),
+            reviewed_at=reviewed_at,
+            provenance=provenance,
+        )
+        for message in verifier(record):
+            self._add_issue(dataset_id, scope, message)
 
     def _verify_people_and_provenance(
         self,

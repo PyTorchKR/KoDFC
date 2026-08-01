@@ -229,6 +229,14 @@ def test_mcp_resources_and_prompt(repository_root: Path) -> None:
             assert profile_schema.structured_content is not None
             assert profile_schema.structured_content["title"].startswith("KODFC Local")
 
+            pytorch_schema = await client.call_tool(
+                "get_schema",
+                {"name": "pytorch-run-report"},
+            )
+            assert not pytorch_schema.is_error
+            assert pytorch_schema.structured_content is not None
+            assert pytorch_schema.structured_content["title"].startswith("KODFC PyTorch")
+
             taxonomy = await client.call_tool("get_taxonomy")
             assert not taxonomy.is_error
             assert taxonomy.structured_content is not None

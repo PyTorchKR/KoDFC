@@ -1,0 +1,63 @@
+{
+  "schema_version": "0.1.0",
+  "dataset_id": "example-korean-text",
+  "run_scope": "synthetic_fixture",
+  "executed_at": "2026-08-01T09:00:00+09:00",
+  "environment": {
+    "python_implementation": "CPython",
+    "python_version": "3.12.11",
+    "pytorch_version": "2.7.1",
+    "platform_system": "Linux",
+    "platform_release": "6.8.0",
+    "platform_architecture": "x86_64"
+  },
+  "device": "cpu",
+  "input": {
+    "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "file_count": 1,
+    "record_count": 4
+  },
+  "redaction": {
+    "raw_records_included": false,
+    "absolute_paths_included": false,
+    "hostname_included": false,
+    "environment_variables_included": false,
+    "stdout_included": false,
+    "label_values": "not_present"
+  },
+  "artifacts": {
+    "dataset": {
+      "path": "examples/pytorch/example-korean-text/dataset.py",
+      "sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    "dataloader": {
+      "path": "examples/pytorch/example-korean-text/dataloader.py",
+      "sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    }
+  },
+  "execution": {
+    "batch_count": 2,
+    "batch_size": 2,
+    "sample_count": 4,
+    "tensors": [
+      {
+        "name": "input_ids",
+        "shape": [
+          2,
+          16
+        ],
+        "dtype": "torch.int64",
+        "device": "cpu"
+      }
+    ]
+  },
+  "checks": {
+    "dataset_loaded": true,
+    "dataloader_iterated": true,
+    "cpu_only": true,
+    "finite_batches": true,
+    "artifact_hashes_recorded": true,
+    "redaction_reviewed": true
+  },
+  "ci_reference": "https://github.com/example/project/actions/runs/123456"
+}

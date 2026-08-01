@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pytorch.kr/kodfc/schemas/v0.1/acceptance-record.schema.json",
   "title": "KODFC Repository Acceptance Record v0.1",
-  "description": "카탈로그 또는 Fitness Card의 사람 검토와 owner 승인을 기록하는 저장소 audit 레코드",
+  "description": "카탈로그, Fitness Card와 실행 증거의 사람 검토 및 owner 승인을 기록하는 저장소 audit 레코드",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -27,7 +27,9 @@
     "scope": {
       "enum": [
         "catalog",
-        "fitness_card"
+        "fitness_card",
+        "profile_execution",
+        "pytorch_execution"
       ]
     },
     "assertions": {
@@ -72,6 +74,44 @@
         "properties": {
           "assertions": {
             "$ref": "#/$defs/fitness_card_assertions"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "profile_execution"
+          }
+        },
+        "required": [
+          "scope"
+        ]
+      },
+      "then": {
+        "properties": {
+          "assertions": {
+            "$ref": "#/$defs/profile_execution_assertions"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "pytorch_execution"
+          }
+        },
+        "required": [
+          "scope"
+        ]
+      },
+      "then": {
+        "properties": {
+          "assertions": {
+            "$ref": "#/$defs/pytorch_execution_assertions"
           }
         }
       }
@@ -133,6 +173,168 @@
         "reviewed_at": {
           "type": "string",
           "format": "date"
+        }
+      }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "relative_json_path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*\\\\)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\u0000-\\u001F]+\\.json$"
+    },
+    "execution_environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "python_implementation",
+        "python_version",
+        "platform_system",
+        "platform_release",
+        "platform_machine"
+      ],
+      "properties": {
+        "python_implementation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "python_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "platform_system": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "platform_release": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "platform_machine": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "profile_execution_run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "report_path",
+        "report_sha256",
+        "executed_at",
+        "command",
+        "environment",
+        "input_fingerprint",
+        "aggregate_sha256"
+      ],
+      "properties": {
+        "report_path": {
+          "$ref": "#/$defs/relative_json_path"
+        },
+        "report_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "executed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "command": {
+          "type": "string",
+          "pattern": "^kodfc profile(?: |$)",
+          "minLength": 13,
+          "maxLength": 16384
+        },
+        "environment": {
+          "$ref": "#/$defs/execution_environment"
+        },
+        "input_fingerprint": {
+          "$ref": "#/$defs/sha256"
+        },
+        "aggregate_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "profile_execution_assertions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reviewer",
+        "reviewed_at",
+        "runs"
+      ],
+      "properties": {
+        "reviewer": {
+          "$ref": "#/$defs/identity"
+        },
+        "reviewed_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "runs": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/profile_execution_run"
+          }
+        }
+      }
+    },
+    "pytorch_execution_run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "report_path",
+        "report_sha256",
+        "ci_reference"
+      ],
+      "properties": {
+        "report_path": {
+          "$ref": "#/$defs/relative_json_path"
+        },
+        "report_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "ci_reference": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2048
+        }
+      }
+    },
+    "pytorch_execution_assertions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reviewer",
+        "reviewed_at",
+        "runs"
+      ],
+      "properties": {
+        "reviewer": {
+          "$ref": "#/$defs/identity"
+        },
+        "reviewed_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "runs": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/pytorch_execution_run"
+          }
         }
       }
     },

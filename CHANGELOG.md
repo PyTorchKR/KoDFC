@@ -35,6 +35,10 @@
 - 카드 반환 전 local profile·PyTorch 저장소 상대경로 의미 검증과 계획 artifact 존재 검사
 - 외부 profile report에 생성기와 동일한 집계·샘플링·중복 교차 불변식 적용
 - PyTorch artifact의 비차단 경로·kind별 suffix·일반 파일 검증 및 CPU 실행 `not_verifiable` 분리
+- 동일 입력 profile 2회 실행의 명령·환경·fingerprint·보고서/집계 SHA-256 재현성 audit
+- 원본·절대경로·hostname·환경 변수·stdout을 금지하는 `pytorch-run-report` 스키마와 validator
+- 합성 fixture와 승인 데이터 CPU 실행, 현재 카드·source digest, 사람 owner·PR·CI를 대조하는 실행 acceptance
+- 공개 profile 3건과 CPU PyTorch 예제 2건 목표의 증거 교집합을 직접 출력하는 repository audit
 - MCP Python SDK v2 기반 로컬 stdio 읽기 전용 실험판
 - MCP 인메모리 프로토콜 및 실제 stdio 프로세스 테스트
 - 설치된 wheel의 `kodfc-mcp` 진입점을 실제 stdio client로 왕복하는 CI smoke 검사

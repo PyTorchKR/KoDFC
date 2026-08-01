@@ -114,11 +114,16 @@ KODFC 검토 범위를 나타냅니다.
 
 `schemas/acceptance-record.schema.json`은 로드맵 목표 수량에 사용할 사람 검토와 owner 승인
 선언 한 건을 검증합니다. 저장 위치는 `acceptance/records.jsonl`로 고정되며 한 JSONL 행이
-한 `dataset_id`의 `catalog` 또는 `fitness_card` scope를 나타냅니다.
+한 `dataset_id`의 `catalog`, `fitness_card`, `profile_execution` 또는
+`pytorch_execution` scope를 나타냅니다.
 
 - `catalog` assertions는 승격 `status`, 공식 출처 URL, 확인일과 사람 reviewer를 요구합니다.
 - `fitness_card` assertions는 검토 `status`, 카드에 기록된 사람 reviewer와 검토일을
   요구합니다.
+- `profile_execution` assertions는 동일 입력으로 만든 두 profile run의 메타데이터와
+  보고서·집계 SHA-256을 요구합니다.
+- `pytorch_execution` assertions는 합성 fixture와 승인 데이터 CPU run 보고서의 상대경로,
+  SHA-256과 공개 CI URL을 요구합니다.
 - 공통 `provenance`는 책임 owner, 승인 시각과 pull request reference를 요구합니다.
 - 알 수 없는 필드는 허용하지 않으며 `(dataset_id, scope)` 중복은 저장소 audit에서
   거부합니다.
@@ -253,3 +258,16 @@ uv run kodfc repository audit --repository-root .
 실행하지 않으며 카드당 32개로 제한합니다. `planned`는 경로와 존재 여부를 검사하되 목표
 수량에서는 제외합니다. 실제 CPU 실행은 정적 검사로 추론하지 않습니다.
 Profile artifact 통과는 사람 검토·owner 승인을 뜻하지 않으며 최종 카드 수량과 분리됩니다.
+
+### 실행 증거 스키마와 acceptance 호환성
+
+2026-08-01부터 번들 schema 목록에 `pytorch-run-report`가 추가되고 기존
+`acceptance-record` v0.1 scope에 `profile_execution`, `pytorch_execution`이 추가됩니다.
+기존 `catalog`와 `fitness_card` 레코드의 필드·판정 의미는 바뀌지 않으며 그대로 유효합니다.
+새 scope를 모르는 이전 스키마 사본은 실행 레코드를 거부할 수 있으므로 실행 증거를 검토하는
+소비자는 저장소의 최신 v0.1 스키마로 갱신해야 합니다.
+
+실행 보고서는 JSON만 허용하고 고정 dataset 경로에서만 repository audit가 읽습니다.
+`pytorch-run-report`는 원본·절대경로·hostname·환경 변수·stdout을 필드로 수용하지 않으며,
+추가 속성도 거부합니다. 실행 보고서나 acceptance 레코드가 없으면 기존 저장소의 구조 검증과
+`catalog`/`fitness_card` 판정은 유지되고 새 실행 및 최종 목표 수량만 0입니다.

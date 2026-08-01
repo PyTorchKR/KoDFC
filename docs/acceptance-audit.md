@@ -26,12 +26,25 @@ uv run kodfc repository audit --repository-root .
 - `checked_items`, `record_count`: 읽은 비어 있지 않은 행과 스키마가 유효한 고유 레코드 수
 - `is_valid`, `issue_count`, `issues`: 파일·스키마·대조 검증 결과와 한국어 오류
 
-`acceptance` 아래에는 네 카테고리가 있습니다.
+`acceptance` 아래에는 여섯 카테고리가 있습니다.
 
 - `catalog`: 공개 카탈로그 목표 후보
 - `fitness_cards`: 사람 검토 Fitness Card 목표 후보
 - `profile_reports`: 카드가 실제 분석 범위 또는 `local_profile` evidence를 주장한 보고서
 - `pytorch_artifacts`: `loader_verified` 또는 `baseline_verified`를 주장한 카드의 예제
+- `profile_execution`: 같은 입력으로 만든 독립 실행 보고서 두 건의 재현성 증거
+- `pytorch_execution`: 합성 fixture와 승인된 실제 데이터 범위의 CPU 실행 증거
+
+최상위 `final_goal_intersections`는 정적 artifact 수량을 최종 목표로 오인하지 않도록 다음
+교집합을 직접 출력합니다.
+
+- `profile_cards`: Fitness Card acceptance ∩ `published` ∩ 정적 profile artifact ∩
+  동일 입력 2회 재현성
+- `pytorch_cpu_examples`: Fitness Card acceptance ∩ `loader_verified`/`baseline_verified` ∩
+  정적 PyTorch artifact ∩ 합성+승인 범위 CPU 실행
+
+각 항목은 로드맵 `target_count`, 현재 `accepted_count`, `remaining_count`, 정렬된 ID와
+교집합에 사용한 각 증거 집합을 함께 표시합니다.
 
 각 카테고리는 다음 값을 담습니다.
 
@@ -53,8 +66,9 @@ card snapshot이 모두 유효하면 종료 코드 `0`, 셋 중 하나에 문제
 ## 고정 레코드 형식
 
 audit는 저장소 루트 아래의 `acceptance/records.jsonl`만 읽습니다. 다른 경로를 인자로
-받거나 검색하지 않습니다. 한 행은 한 `dataset_id`의 `catalog` 또는 `fitness_card` scope
-하나를 나타냅니다. 동일한 `dataset_id`와 `scope` 조합은 중복될 수 없습니다.
+받거나 검색하지 않습니다. 한 행은 한 `dataset_id`의 `catalog`, `fitness_card`,
+`profile_execution`, `pytorch_execution` scope 하나를 나타냅니다. 동일한 `dataset_id`와
+`scope` 조합은 중복될 수 없습니다.
 
 카탈로그 검토 예시는 다음과 같습니다.
 
@@ -67,6 +81,13 @@ Fitness Card 검토 예시는 다음과 같습니다.
 ```json
 {"schema_version":"0.1.0","dataset_id":"example-korean-text","scope":"fitness_card","assertions":{"status":"in_review","reviewer":"human-card-reviewer","reviewed_at":"2026-08-05"},"provenance":{"owner":"card-review-owner","approved_at":"2026-08-06T10:00:00+09:00","evidence":{"kind":"pull_request","reference":"https://github.com/example/project/pull/123","description":"카드 근거와 한계 검토 승인"}}}
 ```
+
+실행 scope의 전체 형식은 길이가 크므로 예시 레코드를 golden ledger에 넣지 않습니다.
+`profile_execution.assertions.runs`에는 정확히 두 run의 `report_path`, `report_sha256`,
+`executed_at`, 안전한 `kodfc profile` 명령, 실행환경, `input_fingerprint`, 집계 결과의
+`aggregate_sha256`을 기록합니다. `pytorch_execution.assertions.runs`에는 정확히 두
+`pytorch-run-report`의 상대경로·SHA-256과 공개 CI URL을 기록합니다. 두 scope 모두 사람
+`reviewer`, `reviewed_at`과 공통 owner·PR 승인 provenance가 필수입니다.
 
 정식 형식은 `schemas/acceptance-record.schema.json` 또는 다음 명령으로 확인합니다.
 
@@ -111,6 +132,31 @@ Fitness Card 레코드는 다음 조건을 모두 만족해야 합니다.
 스키마, 중복 또는 알 수 없는 ID 문제가 있으면 모호한 부분 승인 대신 파일의 모든 레코드를
 사용하지 않습니다.
 
+Profile 실행 레코드는 두 JSON 보고서를 `reports/profiles/<dataset-id>/` 아래에서 다시 읽어
+다음을 모두 대조합니다.
+
+- 서로 다른 보고서 경로와 `executed_at`, 현재 보고서 바이트의 SHA-256
+- 보고서의 `reproduction_command`, `execution_environment`, `input_fingerprint`,
+  `dataset_id`가 ledger 선언과 정확히 일치
+- 명령 인자에 절대경로, 홈 경로, Windows 절대경로와 역슬래시가 없음
+- 두 보고서의 입력 fingerprint가 같고 실행 메타데이터를 제외한 모든 집계 결과가 같음
+- ledger의 `aggregate_sha256`이 실제 정규 JSON 집계 SHA-256과 같음
+- 공개 해시 모드이며 최소 한 보고서가 현재 카드의 `local_profile` evidence에 연결됨
+
+`report_sha256`은 저장된 UTF-8 파일 바이트의 SHA-256입니다. `aggregate_sha256`은 보고서에서
+`schema_version`, `tool_version`, `dataset_id`, `execution_environment`, `input_fingerprint`,
+`input_path`, `reproduction_command`를 제외하고, 나머지 객체를 key 정렬·공백 없는 UTF-8
+JSON으로 직렬화한 바이트의 SHA-256입니다. 두 값 모두 `sha256:<64 lowercase hex>` 형식입니다.
+
+PyTorch 실행 레코드는 `reports/pytorch-runs/<dataset-id>/` 아래 정확히 두 JSON 보고서를
+읽습니다. 한 건은 `synthetic_fixture`, 다른 한 건은 `authorized_local_sample` 또는
+`authorized_full_dataset`이어야 합니다. `redistributable_fixture`만 두 번 실행한 결과는
+승인된 실제 데이터 실행을 대신하지 않습니다. 두 보고서는 `pytorch-run-report` 스키마와
+교차 불변식을 통과하고, 현재 카드가 `loader_verified` 또는 `baseline_verified`이며,
+Dataset/DataLoader 상대경로와 SHA-256이 현재 카드·source 파일과 모두 일치해야 합니다.
+사람 reviewer·owner·PR와 공개 CI URL도 ledger와 보고서에서 대조합니다.
+source SHA-256도 저장된 UTF-8 Python 파일 바이트를 그대로 사용합니다.
+
 ## v0.1 판정 기준
 
 카탈로그는 저장소 무결성, `indexed` 또는 `reviewed` 상태,
@@ -148,9 +194,10 @@ Fitness Card는 저장소 연결·스키마 무결성, `in_review` 또는 `publi
 고정된 실패 사유만 출력합니다.
 
 `profile_reports.accepted_count`는 저장소에 연결된 **정적 artifact 조건**을 통과한 수량입니다.
-사람 reviewer와 card owner 승인까지 포함한 최종 “실제 profile 카드” 수량이 아닙니다. 최종
-목표 수량은 이 ID와 `fitness_cards` acceptance 및 별도 owner 승인 기록의 교집합으로
-산정해야 하며, JSON `policy.artifact_acceptance_is_final_goal_count`도 `false`로 고정됩니다.
+사람 reviewer와 card owner 승인까지 포함한 최종 “실제 profile 카드” 수량이 아닙니다.
+최종 수량은 `final_goal_intersections.profile_cards`에서 공개 카드·사람 승인·정적 보고서·
+동일 입력 2회 재현성의 교집합으로 산정하며, JSON
+`policy.artifact_acceptance_is_final_goal_count`도 `false`로 고정됩니다.
 
 ### PyTorch artifact
 
@@ -165,10 +212,16 @@ callback도 실행하지 않은 채 제외합니다.
 파일 존재 여부를 같은 방식으로 검사합니다. 다만 계획 상태는
 `PYTORCH_VERIFIED_STATUS`에서 실패하므로 목표 후보 수량에는 포함하지 않습니다.
 
-audit는 Python 파일을 import하거나 실행하지 않고 내용도 읽지 않습니다. 카드의
+정적 artifact audit는 Python 파일을 import하거나 실행하지 않고 내용도 읽지 않습니다. 카드의
 `tested_environments`에 CPU 선언이 있는지는 정적으로 확인하지만 실제 CPU 실행 성공은
-추론하지 않습니다. 따라서 `PYTORCH_CPU_EXECUTION`은 별도 실행 증거 형식이 도입될 때까지
-`not_verifiable`이며 해당 목표 후보는 보수적으로 제외됩니다.
+추론하지 않습니다. 따라서 정적 `PYTORCH_CPU_EXECUTION` check는 계속 `not_verifiable`입니다.
+별도 `pytorch_execution` 판정만 현재 Dataset/DataLoader source를 실행하지 않고 읽어 digest를
+대조하며, 합성+승인 범위 CPU 보고서와 사람 승인까지 확인한 ID만 최종 교집합에 넣습니다.
+
+`pytorch-run-report`는 정확한 Python/PyTorch/platform/release/architecture, `device: cpu`,
+입력 fingerprint와 파일·레코드 수, Dataset/DataLoader 경로·SHA-256, 배치 수·크기·표본 수,
+tensor shape/dtype/device와 필수 성공 check를 기록합니다. redaction 선언은 원본 레코드,
+절대경로, hostname, 환경 변수와 stdout이 모두 포함되지 않았음을 명시해야 합니다.
 
 ## 안전 경계
 
@@ -186,11 +239,17 @@ artifact 검사도 기존 Repository API와 같은 고정 디렉터리 descripto
 - `acceptance/records.jsonl`
 - 안전한 `local_profile` evidence가 연결한 `reports/profiles/<dataset-id>/` 아래 JSON/YAML
   집계 보고서
+- 실행 ledger가 연결한 `reports/profiles/<dataset-id>/` 아래 JSON 재현 보고서와
+  `reports/pytorch-runs/<dataset-id>/` 아래 JSON CPU 실행 보고서
+- 실행 보고서와 현재 카드가 모두 가리키는
+  `examples/pytorch/<dataset-id>/` 아래 Dataset/DataLoader Python source
 
-PyTorch artifact는 고정 루트 FD에서 no-follow·nonblocking 방식으로 열어 일반 파일과
-inode만 확인하고 내용은 읽지 않습니다. profile report도 nonblocking open 뒤 일반 파일임을
+정적 PyTorch artifact는 고정 루트 FD에서 no-follow·nonblocking 방식으로 열어 일반 파일과
+inode만 확인합니다. 실행 ledger가 있을 때만 Dataset/DataLoader source를 같은 경계에서 읽어
+SHA-256을 대조하며 import·실행하지 않습니다. profile과 run report도 nonblocking open 뒤 일반 파일임을
 확인하므로 FIFO가 audit를 대기시키지 못합니다. 절대경로, `..`, 역슬래시, 비정규화 경로,
-잘못된 suffix, symlink와 읽는 중 바뀐 profile snapshot은 거부합니다. artifact 검사 뒤 카드
+잘못된 suffix, symlink, 과대 파일과 두 번 읽는 사이 identity가 바뀐 snapshot은 거부합니다.
+artifact 검사 뒤 카드
 경로를 같은 방식으로 다시 열어 처음 읽은 inode와 일치하는지도 확인합니다. 원본 데이터와
 보고서의 `input_path`, acceptance record의 PR URL은 열지 않고 외부 URL도 요청하지 않습니다.
 
@@ -206,4 +265,6 @@ report = service.audit_repository()
 payload = report.as_dict()
 profile_ids = report.artifacts.profile_reports.as_dict()["accepted_ids"]
 pytorch_exclusions = report.artifacts.pytorch_artifacts.excluded
+final_profile_ids = report.execution_evidence.final_profile_cards.accepted_ids
+final_cpu_ids = report.execution_evidence.final_pytorch_cpu_examples.accepted_ids
 ```

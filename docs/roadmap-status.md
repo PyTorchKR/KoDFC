@@ -189,7 +189,7 @@ uv pip install --python .venv-smoke/bin/python --offline dist/kodfc-*.whl
 - Ruff lint·format과 strict mypy 통과
 - 카탈로그 3건, 카드 2건과 저장소 무결성·acceptance audit 통과
 - offline wheel·sdist 빌드 통과
-- 새 Python 3.12 환경에 wheel을 설치해 `kodfc --version`, 4개 번들 schema 조회,
+- 새 Python 3.12 환경에 wheel을 설치해 `kodfc --version`, 5개 번들 schema 조회,
   설치된 `kodfc-mcp`의 실제 stdio 초기화·6개 tool 목록·`get_catalog_status` 왕복 통과
 
 원격 CI 성공 증거는 아직 없습니다. 위 로컬 결과는 원격 tested matrix와 사람·콘텐츠

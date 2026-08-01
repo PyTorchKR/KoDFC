@@ -1,0 +1,318 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.1/pytorch-run-report.schema.json",
+  "title": "KODFC PyTorch CPU Run Report v0.1",
+  "description": "원본 데이터, 절대경로, 환경 변수와 stdout을 포함하지 않는 PyTorch CPU 실행 증거",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "dataset_id",
+    "run_scope",
+    "executed_at",
+    "environment",
+    "device",
+    "input",
+    "redaction",
+    "artifacts",
+    "execution",
+    "checks",
+    "ci_reference"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "dataset_id": {
+      "$ref": "#/$defs/dataset_id"
+    },
+    "run_scope": {
+      "enum": [
+        "synthetic_fixture",
+        "redistributable_fixture",
+        "authorized_local_sample",
+        "authorized_full_dataset"
+      ]
+    },
+    "executed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "environment": {
+      "$ref": "#/$defs/execution_environment"
+    },
+    "device": {
+      "const": "cpu"
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fingerprint",
+        "file_count",
+        "record_count"
+      ],
+      "properties": {
+        "fingerprint": {
+          "$ref": "#/$defs/sha256"
+        },
+        "file_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "record_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        }
+      }
+    },
+    "redaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "raw_records_included",
+        "absolute_paths_included",
+        "hostname_included",
+        "environment_variables_included",
+        "stdout_included",
+        "label_values"
+      ],
+      "properties": {
+        "raw_records_included": {
+          "const": false
+        },
+        "absolute_paths_included": {
+          "const": false
+        },
+        "hostname_included": {
+          "const": false
+        },
+        "environment_variables_included": {
+          "const": false
+        },
+        "stdout_included": {
+          "const": false
+        },
+        "label_values": {
+          "enum": [
+            "not_present",
+            "redacted",
+            "sha256"
+          ]
+        }
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset",
+        "dataloader"
+      ],
+      "properties": {
+        "dataset": {
+          "$ref": "#/$defs/artifact"
+        },
+        "dataloader": {
+          "$ref": "#/$defs/artifact"
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "batch_count",
+        "batch_size",
+        "sample_count",
+        "tensors"
+      ],
+      "properties": {
+        "batch_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        },
+        "batch_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "sample_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        },
+        "tensors": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/tensor"
+          }
+        }
+      }
+    },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset_loaded",
+        "dataloader_iterated",
+        "cpu_only",
+        "finite_batches",
+        "artifact_hashes_recorded",
+        "redaction_reviewed"
+      ],
+      "properties": {
+        "dataset_loaded": {
+          "const": true
+        },
+        "dataloader_iterated": {
+          "const": true
+        },
+        "cpu_only": {
+          "const": true
+        },
+        "finite_batches": {
+          "const": true
+        },
+        "artifact_hashes_recorded": {
+          "const": true
+        },
+        "redaction_reviewed": {
+          "const": true
+        }
+      }
+    },
+    "ci_reference": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048
+    }
+  },
+  "$defs": {
+    "dataset_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[0-9A-Za-z._+-]*)$"
+    },
+    "platform_value": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?=.*[0-9])[0-9A-Za-z][0-9A-Za-z._+-]*$"
+    },
+    "execution_environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "python_implementation",
+        "python_version",
+        "pytorch_version",
+        "platform_system",
+        "platform_release",
+        "platform_architecture"
+      ],
+      "properties": {
+        "python_implementation": {
+          "enum": [
+            "CPython",
+            "PyPy"
+          ]
+        },
+        "python_version": {
+          "$ref": "#/$defs/version"
+        },
+        "pytorch_version": {
+          "$ref": "#/$defs/version"
+        },
+        "platform_system": {
+          "enum": [
+            "Linux",
+            "Darwin",
+            "Windows"
+          ]
+        },
+        "platform_release": {
+          "$ref": "#/$defs/platform_value"
+        },
+        "platform_architecture": {
+          "enum": [
+            "x86_64",
+            "amd64",
+            "aarch64",
+            "arm64"
+          ]
+        }
+      }
+    },
+    "relative_python_path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*\\\\)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\u0000-\\u001F]+\\.py$"
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/relative_python_path"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "tensor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "shape",
+        "dtype",
+        "device"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$"
+        },
+        "shape": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "dtype": {
+          "type": "string",
+          "pattern": "^torch\\.[a-z0-9_]+$",
+          "maxLength": 64
+        },
+        "device": {
+          "const": "cpu"
+        }
+      }
+    }
+  }
+}

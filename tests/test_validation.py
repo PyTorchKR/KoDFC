@@ -6,7 +6,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kodfc.validation import validate_card_file, validate_catalog_file
+from kodfc import validate_pytorch_run_report_file
+from kodfc.validation import (
+    validate_card_file,
+    validate_catalog_file,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -186,6 +190,59 @@ def test_empty_catalog_is_valid(tmp_path: Path) -> None:
 
     assert report.is_valid
     assert report.checked_items == 0
+
+
+def test_valid_pytorch_run_report_fixture() -> None:
+    report = validate_pytorch_run_report_file(FIXTURES / "pytorch-run-report-valid.json")
+
+    assert report.is_valid
+    assert report.checked_items == 1
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_location"),
+    [
+        ("absolute_path", "artifacts.dataset.path"),
+        ("hostname", "environment"),
+        ("stdout", "redaction.stdout_included"),
+        ("gpu", "device"),
+        ("failed_check", "checks.dataset_loaded"),
+        ("wildcard_version", "environment.pytorch_version"),
+        ("bad_counts", "execution.sample_count"),
+        ("secret_ci", "ci_reference"),
+    ],
+)
+def test_pytorch_run_report_rejects_unsafe_or_inconsistent_evidence(
+    tmp_path: Path,
+    mutation: str,
+    expected_location: str,
+) -> None:
+    document = json.loads((FIXTURES / "pytorch-run-report-valid.json").read_text(encoding="utf-8"))
+    secret = "DO-NOT-LEAK"
+    if mutation == "absolute_path":
+        document["artifacts"]["dataset"]["path"] = "/private/dataset.py"
+    elif mutation == "hostname":
+        document["environment"]["hostname"] = secret
+    elif mutation == "stdout":
+        document["redaction"]["stdout_included"] = True
+    elif mutation == "gpu":
+        document["device"] = "cuda"
+    elif mutation == "failed_check":
+        document["checks"]["dataset_loaded"] = False
+    elif mutation == "wildcard_version":
+        document["environment"]["pytorch_version"] = "2.x"
+    elif mutation == "bad_counts":
+        document["execution"]["sample_count"] = 5
+    else:
+        document["ci_reference"] = f"https://example.com/run?api_key={secret}"
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    report = validate_pytorch_run_report_file(path)
+
+    assert not report.is_valid
+    assert any(issue.location == expected_location for issue in report.issues)
+    assert all(secret not in issue.message for issue in report.issues)
 
 
 def test_valid_card_fixture() -> None:

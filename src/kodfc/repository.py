@@ -36,6 +36,7 @@ from kodfc.catalog import CatalogEntry, search_catalog
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
 from kodfc.errors import KODFCError
+from kodfc.execution_evidence import ExecutionEvidenceReport, audit_execution_evidence
 from kodfc.schema_store import available_schemas, load_schema
 from kodfc.validation import (
     MAX_CARD_BYTES,
@@ -118,6 +119,7 @@ class RepositoryAuditReport:
     catalog: AcceptanceCategoryReport
     fitness_cards: AcceptanceCategoryReport
     artifacts: ArtifactAuditReport
+    execution_evidence: ExecutionEvidenceReport
 
     @property
     def is_structurally_valid(self) -> bool:
@@ -150,6 +152,8 @@ class RepositoryAuditReport:
                 "final_profile_count_requires_fitness_card_acceptance": True,
                 "profile_report_reference_limit_per_card": MAX_PROFILE_REPORT_REFERENCES,
                 "pytorch_artifact_reference_limit_per_card": MAX_PYTORCH_ARTIFACT_REFERENCES,
+                "profile_execution_requires_two_same_input_runs": True,
+                "pytorch_execution_requires_synthetic_and_authorized_runs": True,
             },
             "read_only": True,
             "structural_status": self.structural_status.as_dict(),
@@ -160,6 +164,14 @@ class RepositoryAuditReport:
                 "fitness_cards": self.fitness_cards.as_dict(),
                 "profile_reports": self.artifacts.profile_reports.as_dict(),
                 "pytorch_artifacts": self.artifacts.pytorch_artifacts.as_dict(),
+                "profile_execution": self.execution_evidence.profile_execution.as_dict(),
+                "pytorch_execution": self.execution_evidence.pytorch_execution.as_dict(),
+            },
+            "final_goal_intersections": {
+                "profile_cards": self.execution_evidence.final_profile_cards.as_dict(),
+                "pytorch_cpu_examples": (
+                    self.execution_evidence.final_pytorch_cpu_examples.as_dict()
+                ),
             },
             "limitations": [
                 (
@@ -171,8 +183,8 @@ class RepositoryAuditReport:
                     "owner 승인을 추정하지 않습니다."
                 ),
                 (
-                    "PyTorch artifact는 정적으로 일반 파일 여부만 확인하며 import하거나 "
-                    "실행하지 않으므로 실제 CPU 실행 성공은 증명하지 않습니다."
+                    "PyTorch source artifact는 import하지 않습니다. CPU 실행 인정은 별도 "
+                    "실행 보고서, 현재 source digest와 사람 승인 기록의 교집합으로만 계산합니다."
                 ),
                 (
                     "profile report에서는 집계 보고서만 읽고 원본 데이터 경로는 열지 않으며, "
@@ -609,12 +621,21 @@ class DatasetCatalogService:
             else decision
             for decision in card_decisions
         ]
+        fitness_card_report = AcceptanceCategoryReport.from_decisions(card_decisions)
+        execution_evidence = audit_execution_evidence(
+            auditable_cards,
+            records=acceptance_records,
+            artifacts=artifact_report,
+            fitness_cards=fitness_card_report,
+            read_text=self._read_audit_artifact,
+        )
         return RepositoryAuditReport(
             structural_status=structural_status,
             acceptance_records=acceptance_records.report,
             catalog=AcceptanceCategoryReport.from_decisions(catalog_decisions),
-            fitness_cards=AcceptanceCategoryReport.from_decisions(card_decisions),
+            fitness_cards=fitness_card_report,
             artifacts=artifact_report,
+            execution_evidence=execution_evidence,
         )
 
     def _read_audit_artifact(

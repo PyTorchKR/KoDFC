@@ -77,6 +77,7 @@ kodfc schema show monthly-gate-manifest
 kodfc schema show catalog
 kodfc schema show fitness-card
 kodfc schema show profile-report
+kodfc schema show pytorch-run-report
 kodfc catalog collect <metadata.json|csv> --config <mapping.yaml> --collected-at YYYY-MM-DD
 kodfc catalog collect-aihub <snapshot.json|csv> --format <json|csv> --collected-at YYYY-MM-DD
 kodfc catalog collect-nia-aihub <official.csv> --collected-at YYYY-MM-DD [--encoding utf-8-sig|cp949]
