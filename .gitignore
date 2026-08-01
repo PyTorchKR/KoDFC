@@ -8,6 +8,7 @@
 htmlcov/
 dist/
 build/
+.sdist-inspect/
 *.egg-info/
 __pycache__/
 *.py[cod]

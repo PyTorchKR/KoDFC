@@ -105,6 +105,7 @@ CLI의 출력과 오류 메시지는 한글을 기본으로 하며, 명령어·�
 ├── evidence/program/        # adapter·외부 session·월별 gate 실행 증거
 ├── catalog/                 # 데이터셋 목록, 출처, 분류체계
 ├── cards/                   # 출처별 Fitness Card
+├── reports/                 # 공개 검토 전에는 비어 있는 집계 보고서 구조
 ├── schemas/                 # JSON Schema v0.1
 ├── examples/                # 수집 mapping과 프로파일링용 가상 예제
 ├── src/kodfc/               # 수집기, 프로파일러, Repository API, CLI와 MCP
@@ -122,6 +123,28 @@ CLI의 출력과 오류 메시지는 한글을 기본으로 하며, 명령어·�
 5. **원본 데이터 비포함**: 승인·이용 제한이 있는 원본 데이터는 저장소에 재배포하지 않습니다.
 
 자세한 필드와 작성 규칙은 [스키마 v0.1 문서](docs/schema-v0.1.md)를 참고하세요.
+
+## 배포 아티팩트 무결성
+
+빌드 결과는 표준 라이브러리만 사용하는 스크립트로 wheel·sdist 내용과 checksum을
+검사합니다. `SHA256SUMS`는 checksum 파일 자체와 `uv build`의 고정 `dist/.gitignore`
+marker를 제외하고 KODFC wheel과 sdist를 파일명 순서대로 기록합니다. 검증 시 중복·안전하지
+않은 파일명, 누락·추가 파일과 바뀐 바이트를 거부합니다.
+
+```bash
+uv build --no-build-isolation --offline
+uv run --frozen python scripts/release_artifacts.py checksums write --dist-dir dist
+uv run --frozen python scripts/release_artifacts.py checksums verify --dist-dir dist
+uv run --frozen python scripts/release_artifacts.py wheel inspect --dist-dir dist
+uv run --frozen python scripts/release_artifacts.py sdist inspect --dist-dir dist
+```
+
+checksum은 아티팩트 무결성을 확인하지만 배포자 신원이나 빌드 재현성을 증명하지 않습니다.
+현재 release·maintenance·security owner, 공식 배포 URL과 비공개 보안 채널은 미지정이며
+게시된 `v0.1.0` 릴리스를 주장하지 않습니다. 배포 전에는
+[릴리스 체크리스트](docs/release-checklist.md),
+[알려진 제한 사항](docs/known-limitations.md)과
+[유지보수·보안 정책](docs/maintenance-security-policy.md)을 확인하세요.
 
 ## 메타데이터 수집과 로컬 프로파일링
 
@@ -183,6 +206,8 @@ KODFC 저장소에는 데이터셋의 메타데이터, 공개 문서에 근거�
 새 데이터셋 등록, 카드 작성, 출처 확인, 스키마 개선, 프로파일러 개발, PyTorch 예제와
 문서 개선을 환영합니다. 시작하기 전에 [CONTRIBUTING.md](CONTRIBUTING.md)와
 [행동강령](CODE_OF_CONDUCT.md)을 확인해 주세요.
+민감한 보안 정보는 공개 이슈에 게시하지 말고, 현재 연락 채널 상태는
+[SECURITY.md](SECURITY.md)를 확인해 주세요.
 
 ## MCP 읽기 전용 실험판
 

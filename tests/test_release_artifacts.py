@@ -1,0 +1,333 @@
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import io
+import stat
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+import pytest
+
+SCRIPT_PATH = Path(__file__).parents[1] / "scripts" / "release_artifacts.py"
+SCRIPT_SPEC = importlib.util.spec_from_file_location("kodfc_release_artifacts", SCRIPT_PATH)
+assert SCRIPT_SPEC is not None and SCRIPT_SPEC.loader is not None
+release_artifacts = importlib.util.module_from_spec(SCRIPT_SPEC)
+sys.modules[SCRIPT_SPEC.name] = release_artifacts
+SCRIPT_SPEC.loader.exec_module(release_artifacts)
+
+MANIFEST_FILENAME = release_artifacts.MANIFEST_FILENAME
+ReleaseArtifactError = release_artifacts.ReleaseArtifactError
+inspect_sdist = release_artifacts.inspect_sdist
+inspect_wheels = release_artifacts.inspect_wheels
+main = release_artifacts.main
+verify_checksums = release_artifacts.verify_checksums
+write_checksums = release_artifacts.write_checksums
+
+SDIST_REQUIRED = {
+    "CHANGELOG.md",
+    "README.md",
+    "SECURITY.md",
+    "pyproject.toml",
+    "acceptance/README.md",
+    "acceptance/records.jsonl",
+    "cards/README.md",
+    "catalog/README.md",
+    "catalog/datasets.jsonl",
+    "catalog/sources.yaml",
+    "catalog/taxonomy.yaml",
+    "examples/pytorch/README.md",
+    "docs/known-limitations.md",
+    "docs/maintenance-security-policy.md",
+    "docs/release-checklist.md",
+    "reports/README.md",
+    "schemas/acceptance-record.schema.json",
+    "schemas/dataset-catalog.schema.json",
+    "schemas/fitness-card.schema.json",
+    "schemas/profile-report.schema.json",
+    "scripts/release_artifacts.py",
+    "scripts/smoke_installed_mcp.py",
+}
+WHEEL_REQUIRED = {
+    "kodfc/__init__.py",
+    "kodfc/cli.py",
+    "kodfc/mcp_server.py",
+    "kodfc/schemas/acceptance-record.schema.json",
+    "kodfc/schemas/dataset-catalog.schema.json",
+    "kodfc/schemas/fitness-card.schema.json",
+    "kodfc/schemas/profile-report.schema.json",
+    "kodfc-0.1.0.dist-info/METADATA",
+    "kodfc-0.1.0.dist-info/RECORD",
+    "kodfc-0.1.0.dist-info/WHEEL",
+    "kodfc-0.1.0.dist-info/entry_points.txt",
+}
+
+
+def _write_dist_artifacts(dist_dir: Path) -> tuple[Path, Path]:
+    dist_dir.mkdir()
+    wheel = dist_dir / "kodfc-0.1.0-py3-none-any.whl"
+    sdist = dist_dir / "kodfc-0.1.0.tar.gz"
+    wheel.write_bytes(b"deterministic wheel\n")
+    sdist.write_bytes(b"deterministic sdist\n")
+    return wheel, sdist
+
+
+def _tar_entry(name: str, content: bytes = b"fixture\n") -> tuple[tarfile.TarInfo, bytes]:
+    info = tarfile.TarInfo(name)
+    info.size = len(content)
+    info.mode = 0o644
+    return info, content
+
+
+def _write_sdist(
+    path: Path,
+    *,
+    extra_entries: tuple[tuple[tarfile.TarInfo, bytes | None], ...] = (),
+    omit: frozenset[str] = frozenset(),
+) -> None:
+    with tarfile.open(path, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
+        for relative_path in sorted(SDIST_REQUIRED - omit):
+            info, content = _tar_entry(f"kodfc-0.1.0/{relative_path}")
+            archive.addfile(info, io.BytesIO(content))
+        for info, content in extra_entries:
+            archive.addfile(info, None if content is None else io.BytesIO(content))
+
+
+def _write_wheel(
+    path: Path,
+    *,
+    extra_entries: tuple[tuple[zipfile.ZipInfo | str, bytes], ...] = (),
+    omit: frozenset[str] = frozenset(),
+) -> None:
+    with zipfile.ZipFile(path, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name in sorted(WHEEL_REQUIRED - omit):
+            archive.writestr(name, b"fixture\n")
+        for name, content in extra_entries:
+            archive.writestr(name, content)
+
+
+def test_checksum_manifest_is_deterministic_and_excludes_itself(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    wheel, sdist = _write_dist_artifacts(dist_dir)
+
+    manifest = write_checksums(dist_dir)
+    first = manifest.read_text(encoding="ascii")
+    write_checksums(dist_dir)
+
+    assert manifest.read_text(encoding="ascii") == first
+    assert first == "".join(
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+        for path in sorted((wheel, sdist), key=lambda item: item.name)
+    )
+    assert MANIFEST_FILENAME not in first
+    verify_checksums(dist_dir)
+
+
+def test_checksum_writer_allows_only_the_exact_uv_dist_marker(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    _write_dist_artifacts(dist_dir)
+    marker = dist_dir / ".gitignore"
+    marker.write_bytes(b"*")
+
+    write_checksums(dist_dir)
+    verify_checksums(dist_dir)
+
+    marker.write_bytes(b"*\n")
+    with pytest.raises(ReleaseArtifactError, match="내용이 예상값과 다릅니다"):
+        verify_checksums(dist_dir)
+
+
+def test_checksum_verification_rejects_changed_artifact(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    wheel, _ = _write_dist_artifacts(dist_dir)
+    write_checksums(dist_dir)
+
+    wheel.write_bytes(b"changed wheel\n")
+
+    with pytest.raises(ReleaseArtifactError, match="SHA-256 불일치"):
+        verify_checksums(dist_dir)
+
+
+def test_checksum_verification_rejects_unrecorded_artifact(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    _write_dist_artifacts(dist_dir)
+    write_checksums(dist_dir)
+    (dist_dir / "kodfc-0.1.0-py2-none-any.whl").write_bytes(b"another wheel")
+
+    with pytest.raises(ReleaseArtifactError, match="SHA256SUMS에 없는 아티팩트"):
+        verify_checksums(dist_dir)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"{'0' * 64}  ../kodfc-0.1.0.tar.gz\n",
+        f"{'0' * 64}  /kodfc-0.1.0.tar.gz\n",
+        f"{'0' * 64}  kodfc-0.1.0.tar.gz\n{'1' * 64}  kodfc-0.1.0.tar.gz\n",
+        f"{'0' * 64} *kodfc-0.1.0.tar.gz\n",
+    ],
+)
+def test_checksum_verification_rejects_unsafe_or_duplicate_manifest_names(
+    tmp_path: Path, line: str
+) -> None:
+    dist_dir = tmp_path / "dist"
+    _write_dist_artifacts(dist_dir)
+    (dist_dir / MANIFEST_FILENAME).write_text(line, encoding="ascii")
+
+    with pytest.raises(ReleaseArtifactError):
+        verify_checksums(dist_dir)
+
+
+def test_checksum_writer_rejects_dist_pollution(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    _write_dist_artifacts(dist_dir)
+    (dist_dir / "release-notes.txt").write_text("not an artifact", encoding="utf-8")
+
+    with pytest.raises(ReleaseArtifactError, match=r"wheel, sdist, uv \.gitignore"):
+        write_checksums(dist_dir)
+
+
+def test_checksum_writer_rejects_artifact_symlink(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    _, sdist = _write_dist_artifacts(dist_dir)
+    wheel = dist_dir / "kodfc-0.1.0-py3-none-any.whl"
+    wheel.unlink()
+    wheel.symlink_to(sdist)
+
+    with pytest.raises(ReleaseArtifactError, match="일반 파일"):
+        write_checksums(dist_dir)
+
+
+def test_sdist_inspection_and_safe_extraction(tmp_path: Path) -> None:
+    sdist = tmp_path / "kodfc-0.1.0.tar.gz"
+    _write_sdist(sdist)
+
+    extracted_root = inspect_sdist(sdist, extract_to=tmp_path / "unpacked")
+
+    assert extracted_root == tmp_path / "unpacked" / "kodfc-0.1.0"
+    assert extracted_root is not None
+    assert (extracted_root / "reports" / "README.md").read_bytes() == b"fixture\n"
+    assert (extracted_root / "acceptance" / "records.jsonl").is_file()
+
+
+def test_sdist_inspection_rejects_missing_package_content(tmp_path: Path) -> None:
+    sdist = tmp_path / "kodfc-0.1.0.tar.gz"
+    _write_sdist(sdist, omit=frozenset({"reports/README.md"}))
+
+    with pytest.raises(ReleaseArtifactError, match="sdist 필수 파일"):
+        inspect_sdist(sdist)
+
+
+def test_sdist_inspection_rejects_traversal_member(tmp_path: Path) -> None:
+    sdist = tmp_path / "kodfc-0.1.0.tar.gz"
+    traversal, content = _tar_entry("kodfc-0.1.0/../outside.txt")
+    _write_sdist(sdist, extra_entries=((traversal, content),))
+
+    with pytest.raises(ReleaseArtifactError, match="경로 이탈"):
+        inspect_sdist(sdist, extract_to=tmp_path / "unpacked")
+    assert not (tmp_path / "outside.txt").exists()
+
+
+def test_sdist_inspection_rejects_link_and_duplicate_members(tmp_path: Path) -> None:
+    symlink_sdist = tmp_path / "kodfc-0.1.0.tar.gz"
+    link = tarfile.TarInfo("kodfc-0.1.0/reports/link")
+    link.type = tarfile.SYMTYPE
+    link.linkname = "../../outside"
+    _write_sdist(symlink_sdist, extra_entries=((link, None),))
+
+    with pytest.raises(ReleaseArtifactError, match="일반 파일과 디렉터리"):
+        inspect_sdist(symlink_sdist)
+
+    duplicate_sdist = tmp_path / "other" / "kodfc-0.1.0.tar.gz"
+    duplicate_sdist.parent.mkdir()
+    duplicate, content = _tar_entry("kodfc-0.1.0/reports/README.md", b"duplicate")
+    _write_sdist(duplicate_sdist, extra_entries=((duplicate, content),))
+
+    with pytest.raises(ReleaseArtifactError, match="중복 경로"):
+        inspect_sdist(duplicate_sdist)
+
+
+def test_wheel_inspection_checks_package_schemas_and_metadata(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    wheel = dist_dir / "kodfc-0.1.0-py3-none-any.whl"
+    sdist = dist_dir / "kodfc-0.1.0.tar.gz"
+    _write_wheel(wheel)
+    sdist.write_bytes(b"sdist placeholder")
+
+    assert inspect_wheels(dist_dir) == (wheel,)
+
+
+def test_wheel_inspection_rejects_missing_schema(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    wheel = dist_dir / "kodfc-0.1.0-py3-none-any.whl"
+    _write_wheel(wheel, omit=frozenset({"kodfc/schemas/profile-report.schema.json"}))
+    (dist_dir / "kodfc-0.1.0.tar.gz").write_bytes(b"sdist placeholder")
+
+    with pytest.raises(ReleaseArtifactError, match="wheel 필수 파일"):
+        inspect_wheels(dist_dir)
+
+
+@pytest.mark.parametrize("unsafe_name", ["../outside", "/absolute", "kodfc\\outside"])
+def test_wheel_inspection_rejects_unsafe_paths(tmp_path: Path, unsafe_name: str) -> None:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    wheel = dist_dir / "kodfc-0.1.0-py3-none-any.whl"
+    _write_wheel(wheel, extra_entries=((unsafe_name, b"unsafe"),))
+    (dist_dir / "kodfc-0.1.0.tar.gz").write_bytes(b"sdist placeholder")
+
+    with pytest.raises(ReleaseArtifactError, match="아카이브 경로"):
+        inspect_wheels(dist_dir)
+
+
+def test_wheel_inspection_rejects_symlink_member(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    wheel = dist_dir / "kodfc-0.1.0-py3-none-any.whl"
+    link = zipfile.ZipInfo("kodfc/link")
+    link.create_system = 3
+    link.external_attr = (stat.S_IFLNK | 0o777) << 16
+    _write_wheel(wheel, extra_entries=((link, b"../outside"),))
+    (dist_dir / "kodfc-0.1.0.tar.gz").write_bytes(b"sdist placeholder")
+
+    with pytest.raises(ReleaseArtifactError, match="일반 파일과 디렉터리"):
+        inspect_wheels(dist_dir)
+
+
+def test_wheel_inspection_rejects_duplicate_member(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    wheel = dist_dir / "kodfc-0.1.0-py3-none-any.whl"
+    with pytest.warns(UserWarning, match="Duplicate name"):
+        _write_wheel(
+            wheel,
+            extra_entries=(("kodfc/schemas/profile-report.schema.json", b"duplicate"),),
+        )
+    (dist_dir / "kodfc-0.1.0.tar.gz").write_bytes(b"sdist placeholder")
+
+    with pytest.raises(ReleaseArtifactError, match="중복 경로"):
+        inspect_wheels(dist_dir)
+
+
+def test_release_artifact_cli_writes_and_verifies_checksums(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dist_dir = tmp_path / "dist"
+    _write_dist_artifacts(dist_dir)
+
+    assert main(["checksums", "write", "--dist-dir", str(dist_dir)]) == 0
+    assert main(["checksums", "verify", "--dist-dir", str(dist_dir)]) == 0
+    assert "검증 완료" in capsys.readouterr().out
+
+
+def test_release_artifact_cli_returns_nonzero_for_invalid_dist(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+
+    assert main(["checksums", "write", "--dist-dir", str(dist_dir)]) == 2
+    assert "오류:" in capsys.readouterr().err

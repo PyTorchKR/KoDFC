@@ -54,10 +54,27 @@ jobs:
         run: uv run kodfc repository status --repository-root .
 
       - name: Acceptance ledger와 audit 무결성 검사
-        run: uv run kodfc repository audit --repository-root .
+        run: |
+          uv run kodfc repository audit --repository-root .
+          uv run kodfc evidence status --repository-root .
 
       - name: 배포 아티팩트 빌드
         run: uv build --no-build-isolation --offline
+
+      - name: 배포 아티팩트 checksum 생성과 엄격 검증
+        run: |
+          uv run --frozen python scripts/release_artifacts.py checksums write --dist-dir dist
+          uv run --frozen python scripts/release_artifacts.py checksums verify --dist-dir dist
+
+      - name: wheel·sdist 내용과 추출 저장소 검사
+        shell: bash
+        run: |
+          uv run --frozen python scripts/release_artifacts.py wheel inspect --dist-dir dist
+          SDIST_ROOT="$(uv run --frozen python scripts/release_artifacts.py sdist inspect --dist-dir dist --extract-to .sdist-inspect)"
+          uv run --frozen kodfc repository status --repository-root "$SDIST_ROOT"
+          uv run --frozen kodfc repository audit --repository-root "$SDIST_ROOT"
+          uv run --frozen kodfc evidence status --repository-root "$SDIST_ROOT"
+          uv run --frozen python scripts/release_artifacts.py checksums verify --dist-dir dist
 
       - name: 설치본 CLI·MCP smoke test
         shell: bash

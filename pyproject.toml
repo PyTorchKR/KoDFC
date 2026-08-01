@@ -70,6 +70,8 @@ include = [
   "/cards",
   "/docs",
   "/examples",
+  "/evidence",
+  "/reports",
   "/schemas",
   "/scripts",
   "/src",
@@ -79,6 +81,7 @@ include = [
   "/CONTRIBUTING.md",
   "/LICENSE",
   "/README.md",
+  "/SECURITY.md",
   "/pyproject.toml",
 ]
 
