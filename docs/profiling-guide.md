@@ -70,6 +70,10 @@ markdown_text = render_profile_markdown(report, config=config)
 높일 수 있습니다. 주요 하드 상한은 파일 100,000개, 전체·개별 파일 64GiB, 레코드 1억 건,
 표본 100,000건입니다. `max_file_bytes <= max_total_bytes`, `sample_size <= max_records` 같은
 교차 제한도 지켜야 하며, 보고서의 `limits`에는 실제 적용한 값이 기록됩니다.
+검증기는 `file_count`, `total_size_bytes`, 각 파일의 `size_bytes`, `record_count`가 각각
+보고서에 선언된 `max_files`, `max_total_bytes`, `max_file_bytes`, `max_records`를 넘으면
+보고서를 거부합니다. 따라서 집계 규모는 더 작은 한도를 선언해 실행 경계를 우회할 수
+없습니다.
 
 ## 출력과 스키마
 
@@ -187,7 +191,8 @@ uv run kodfc card init \
 10월 규모 목표는 같은 입력·설정의 보고서 두 건을 별도 `large_profile_execution` scope로
 검토합니다. 각 실제 보고서가 1 GiB 이상 또는 100만 레코드 이상이고, 각 run이 3600초,
 peak memory 8 GiB, temporary disk 8 GiB 이내여야 합니다. 일반 profile 카드 목표와 별도
-`final_goal_intersections.large_profile_executions`에서 목표 1건으로 집계합니다.
+`final_goal_intersections.large_profile_executions`에서 목표 1건으로 집계합니다. 규모 기준을
+충족하더라도 보고서 집계가 자체 `limits`를 넘으면 유효한 실행 증거로 인정하지 않습니다.
 
 ## 해석 시 주의사항
 

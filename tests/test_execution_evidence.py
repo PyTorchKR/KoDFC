@@ -55,6 +55,7 @@ def _profile_document(
     *,
     large_input: bool = False,
     large_record_count: bool = False,
+    declared_limit_overrun: str | None = None,
 ) -> dict[str, Any]:
     document = json.loads(
         (FIXTURES / "profile-report-v0.1-legacy.json").read_text(encoding="utf-8")
@@ -79,14 +80,21 @@ def _profile_document(
         document["duplicate_signal"]["unique_record_count"] = 999_999
         document["duplicate_signal"]["duplicate_record_count"] = 1
         document["duplicate_signal"]["duplicate_ratio"] = 0.000001
+    if declared_limit_overrun == "max_total_bytes":
+        document["limits"]["max_total_bytes"] = document["total_size_bytes"] - 1
+    elif declared_limit_overrun == "max_records":
+        document["limits"]["max_records"] = document["record_count"] - 1
+    elif declared_limit_overrun is not None:
+        raise AssertionError(f"지원하지 않는 테스트 한도: {declared_limit_overrun}")
     command = shlex.split(document["reproduction_command"])
     command[-1] = document["input_path"]
-    if large_input:
-        for option, field in (
-            ("--max-total-bytes", "max_total_bytes"),
-            ("--max-file-bytes", "max_file_bytes"),
-        ):
-            command[command.index(option) + 1] = str(document["limits"][field])
+    for option, field in (
+        ("--max-files", "max_files"),
+        ("--max-total-bytes", "max_total_bytes"),
+        ("--max-file-bytes", "max_file_bytes"),
+        ("--max-records", "max_records"),
+    ):
+        command[command.index(option) + 1] = str(document["limits"][field])
     separator = command.index("--")
     command[separator:separator] = ["--dataset-id", DATASET_ID]
     document["reproduction_command"] = shlex.join(command)
@@ -176,6 +184,7 @@ def _prepare_execution_repository(
     include_large_profile: bool = False,
     large_input: bool = False,
     large_record_count: bool = False,
+    declared_limit_overrun: str | None = None,
 ) -> dict[str, Path]:
     card_path = repository_root / "cards" / "community" / f"{DATASET_ID}.yaml"
     card = yaml.safe_load(card_path.read_text(encoding="utf-8"))
@@ -239,6 +248,7 @@ def _prepare_execution_repository(
     profile = _profile_document(
         large_input=large_input,
         large_record_count=large_record_count,
+        declared_limit_overrun=declared_limit_overrun,
     )
     profile_dir = repository_root / "reports" / "profiles" / DATASET_ID
     first_profile_path = profile_dir / "run-1.json"
@@ -457,6 +467,38 @@ def test_repository_audit_accepts_bounded_large_profile_execution_separately(
             "bounded_large_profile_execution": [DATASET_ID],
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("large_input", "large_record_count", "declared_limit_overrun"),
+    [
+        (True, False, "max_total_bytes"),
+        (False, True, "max_records"),
+    ],
+)
+def test_repository_audit_rejects_large_profile_scale_outside_declared_limits(
+    repository_root: Path,
+    large_input: bool,
+    large_record_count: bool,
+    declared_limit_overrun: str,
+) -> None:
+    _prepare_execution_repository(
+        repository_root,
+        include_large_profile=True,
+        large_input=large_input,
+        large_record_count=large_record_count,
+        declared_limit_overrun=declared_limit_overrun,
+    )
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.large_profile_execution.excluded[0]
+
+    assert _statuses(decision)["PROFILE_EXECUTION_REPORT_SCHEMA"] == "failed"
+    assert report.execution_evidence.large_profile_execution.accepted == ()
+    assert (
+        report.as_dict()["final_goal_intersections"]["large_profile_executions"]["accepted_count"]
+        == 0
+    )
 
 
 def test_repository_audit_rejects_large_profile_claim_below_actual_scale(

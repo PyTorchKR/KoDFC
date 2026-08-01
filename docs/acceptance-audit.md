@@ -167,6 +167,8 @@ JSON으로 직렬화한 바이트의 SHA-256입니다. 두 값 모두 `sha256:<6
 규모는 ledger 선언이 아니라 다시 읽은 실제 profile report 값으로 판정합니다. 최종 목표
 1건은 `final_goal_intersections.large_profile_executions`에서만 계산하며 일반 profile 카드
 목표 3건의 달성 수치와 합치지 않습니다.
+두 보고서의 실제 집계가 각 문서에 선언된 파일·전체 바이트·개별 파일 바이트·레코드
+한도를 넘으면 profile-report 불변식 검증에서 제외되므로 규모 목표에도 포함되지 않습니다.
 
 PyTorch 실행 레코드는 `reports/pytorch-runs/<dataset-id>/` 아래 정확히 두 JSON 보고서를
 읽습니다. 한 건은 `synthetic_fixture`, 다른 한 건은 `authorized_local_sample` 또는

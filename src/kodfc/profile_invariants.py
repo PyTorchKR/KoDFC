@@ -38,6 +38,7 @@ def validate_profile_report_invariants(
     issues: list[ProfileInvariantIssue] = []
     files = _mapping_items(report["files"])
     columns = _mapping_items(report["columns"])
+    limits = _mapping(report["limits"])
 
     if report["file_count"] != len(files) or report["file_count"] < 1:
         issues.append(
@@ -84,6 +85,33 @@ def validate_profile_report_invariants(
     if report["invalid_record_count"] > report["record_count"]:
         issues.append(
             _issue("invalid_record_count", "오류 레코드 수가 전체 레코드 수를 초과합니다.")
+        )
+
+    if report["file_count"] > limits["max_files"]:
+        issues.append(
+            _issue("file_count", "보고서의 파일 수가 선언된 max_files 한도를 초과합니다.")
+        )
+    if report["total_size_bytes"] > limits["max_total_bytes"]:
+        issues.append(
+            _issue(
+                "total_size_bytes",
+                "보고서의 전체 크기가 선언된 max_total_bytes 한도를 초과합니다.",
+            )
+        )
+    for index, item in enumerate(files):
+        if item["size_bytes"] > limits["max_file_bytes"]:
+            issues.append(
+                _issue(
+                    f"files.{index}.size_bytes",
+                    "보고서의 개별 파일 크기가 선언된 max_file_bytes 한도를 초과합니다.",
+                )
+            )
+    if report["record_count"] > limits["max_records"]:
+        issues.append(
+            _issue(
+                "record_count",
+                "보고서의 레코드 수가 선언된 max_records 한도를 초과합니다.",
+            )
         )
 
     file_formats = {item["format"] for item in files}

@@ -47,7 +47,7 @@
   증거와 대조하는 누적 최소치·선행 gate·최종 release readiness
 - profile 보고서의 안전 경로·크기·schema·dataset·실행환경·fingerprint 중복과 공개 해시 모드 audit
 - 카드 반환 전 local profile·PyTorch 저장소 상대경로 의미 검증과 계획 artifact 존재 검사
-- 외부 profile report에 생성기와 동일한 집계·샘플링·중복 교차 불변식 적용
+- 외부 profile report에 생성기와 동일한 집계·샘플링·중복 및 선언 실행 한도 교차 불변식 적용
 - PyTorch artifact의 비차단 경로·kind별 suffix·일반 파일 검증 및 CPU 실행 `not_verifiable` 분리
 - 동일 입력 profile 2회 실행의 명령·환경·fingerprint·보고서/집계 SHA-256 재현성 audit
 - profile 실행 명령의 단일 canonical 생성, 두 보고서의 서로 다른 inode·동일 실행 context와
