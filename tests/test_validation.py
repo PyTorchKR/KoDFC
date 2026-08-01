@@ -414,6 +414,7 @@ def test_card_rejects_unsafe_local_profile_uri(tmp_path: Path, uri: str) -> None
             "type": "local_profile",
             "description": "로컬 집계 보고서",
             "uri": uri,
+            "sha256": "a" * 64,
         }
     )
     path = tmp_path / "unsafe-local-profile.yaml"

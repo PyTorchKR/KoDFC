@@ -210,6 +210,7 @@ Fitness Card는 저장소 연결·스키마 무결성, `in_review` 또는 `publi
 - `review.evidence[type=local_profile].uri`가 하나 이상 존재
 - URI가 `reports/profiles/<dataset-id>/` 아래의 정규화된 저장소 상대경로
 - suffix가 `.json`, `.yaml`, `.yml` 중 하나이고 16MiB 이하의 일반 파일
+- `local_profile` evidence의 lowercase SHA-256이 현재 UTF-8 보고서 바이트와 일치
 - `profile-report` v0.1 스키마와 생성기와 동일한 집계·샘플링·중복 교차 불변식 검증 통과
 - 보고서 `dataset_id`가 카드와 일치하고 `execution_environment`가 존재
 - 공개 기본값인 `column_name_mode: sha256`, `label_value_mode: sha256` 사용
@@ -219,7 +220,8 @@ Fitness Card는 저장소 연결·스키마 무결성, `in_review` 또는 `publi
 `local_profile` URI는 Repository API와 MCP 반환 전 의미 검증에서도 위 저장소 경로만
 허용합니다. 외부 문서는 목적에 맞는 다른 evidence type이나 `references`에 기록해야 합니다.
 보고서의 JSON/YAML 파싱·스키마·교차 불변식 오류나 내용은 audit JSON으로 복사하지 않고
-고정된 실패 사유만 출력합니다.
+고정된 실패 사유만 출력합니다. 카드 생성 뒤 내용이 교체된 보고서는 스키마가 계속
+유효하더라도 `PROFILE_REPORT_SHA256` 실패로 정적·최종 acceptance에서 제외합니다.
 
 `profile_reports.accepted_count`는 저장소에 연결된 **정적 artifact 조건**을 통과한 수량입니다.
 사람 reviewer와 card owner 승인까지 포함한 최종 “실제 profile 카드” 수량이 아닙니다.

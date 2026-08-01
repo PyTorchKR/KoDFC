@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from copy import deepcopy
@@ -69,6 +70,7 @@ def _link_profile(card: dict[str, Any], uri: object) -> None:
             "type": "local_profile",
             "description": "공개 가능한 집계 프로파일 보고서",
             "uri": uri,
+            "sha256": "a" * 64,
         }
     )
 
@@ -87,6 +89,18 @@ def _write_profile(
         path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
     else:
         path.write_text(yaml.safe_dump(document, allow_unicode=True), encoding="utf-8")
+    card_path = repository_root / "cards" / "community" / f"{dataset_id}.yaml"
+    if card_path.is_file():
+        card = yaml.safe_load(card_path.read_text(encoding="utf-8"))
+        for evidence in card.get("review", {}).get("evidence", []):
+            if evidence.get("type") == "local_profile" and evidence.get("uri") == (
+                path.relative_to(repository_root).as_posix()
+            ):
+                evidence["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        card_path.write_text(
+            yaml.safe_dump(card, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
     return path
 
 
@@ -126,6 +140,25 @@ def test_repository_audit_does_not_count_draft_profile_claim(
     decision = _service(repository_root).audit_repository().artifacts.profile_reports.excluded[0]
 
     assert _decision_statuses(decision)["PROFILE_REVIEW_STATUS"] == "failed"
+
+
+def test_repository_audit_excludes_profile_replaced_after_card_fingerprint(
+    repository_root: Path,
+) -> None:
+    card = _load_card(repository_root)
+    uri = "reports/profiles/example-korean-text/profile.json"
+    _link_profile(card, uri)
+    _write_card(repository_root, card)
+    report_path = _write_profile(repository_root, _profile_document())
+    replacement = _profile_document()
+    replacement["warnings"] = ["카드 생성 뒤 교체된 유효한 보고서"]
+    report_path.write_text(json.dumps(replacement, ensure_ascii=False), encoding="utf-8")
+
+    decision = _service(repository_root).audit_repository().artifacts.profile_reports.excluded[0]
+
+    statuses = _decision_statuses(decision)
+    assert statuses["PROFILE_REPORT_SCHEMA"] == "passed"
+    assert statuses["PROFILE_REPORT_SHA256"] == "failed"
 
 
 @pytest.mark.parametrize(

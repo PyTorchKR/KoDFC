@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 import kodfc.program_evidence as evidence_module
 from kodfc.program_evidence import (
@@ -18,6 +19,8 @@ from kodfc.program_evidence import (
     MONTHLY_GATE_PATH,
     validate_program_evidence,
 )
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _write_jsonl(root: Path, relative_path: str, records: list[dict[str, Any]]) -> Path:
@@ -69,21 +72,87 @@ def _adapter_record(root: Path) -> dict[str, Any]:
     }
 
 
-def _session_record(root: Path) -> dict[str, Any]:
+def _session_record(
+    root: Path,
+    *,
+    session_id: str = "external-session-001",
+    participant_identity: str = "external-carol",
+    artifact_variant: str = "",
+) -> dict[str, Any]:
     tutorial = root / "docs" / "end-to-end-tutorial.md"
     fixture = root / "examples" / "end-to-end" / "catalog.synthetic.csv"
     tutorial.parent.mkdir(parents=True, exist_ok=True)
     fixture.parent.mkdir(parents=True, exist_ok=True)
     tutorial.write_text("# 클린룸 튜토리얼\n", encoding="utf-8")
     fixture.write_text("구축년도,데이터명\n2026,합성 예제\n", encoding="utf-8")
+    dataset_id = "aihub-999999930"
+    variant = f"-{artifact_variant}" if artifact_variant else ""
+    collected_path = f"catalog/collected{variant}.jsonl"
+    catalog_path = f"catalog/datasets{variant}.jsonl"
+    profile_path = f"reports/profiles/{dataset_id}/profile{variant}.json"
+    card_path = f"cards/aihub{variant}/{dataset_id}.yaml"
+
+    catalog_entry = json.loads((FIXTURES / "catalog-valid.jsonl").read_text(encoding="utf-8"))
+    catalog_entry["dataset_id"] = dataset_id
+    catalog_entry["card_path"] = card_path
+    catalog_entry["source"]["source_dataset_id"] = "SYNTHETIC-999999930"
+    collected_entry = deepcopy(catalog_entry)
+    collected_entry.pop("card_path")
+    _write_jsonl(root, collected_path, [collected_entry])
+    final_catalog = _write_jsonl(root, catalog_path, [catalog_entry])
+
+    profile_document = json.loads(
+        (FIXTURES / "profile-report-v0.1-legacy.json").read_text(encoding="utf-8")
+    )
+    profile_document["dataset_id"] = dataset_id
+    profile_document["input_path"] = fixture.name
+    profile_document["execution_environment"] = {
+        "python_implementation": "CPython",
+        "python_version": "3.12.4",
+        "platform_system": "Linux",
+        "platform_release": "6.8",
+        "platform_machine": "x86_64",
+    }
+    profile_target = root / profile_path
+    profile_target.parent.mkdir(parents=True, exist_ok=True)
+    profile_target.write_text(
+        json.dumps(profile_document, ensure_ascii=False, sort_keys=True),
+        encoding="utf-8",
+    )
+    profile_sha256 = hashlib.sha256(profile_target.read_bytes()).hexdigest()
+
+    card_document = yaml.safe_load((FIXTURES / "card-valid.yaml").read_text(encoding="utf-8"))
+    card_document["card_id"] = dataset_id
+    card_document["dataset_id"] = dataset_id
+    card_document["review"]["status"] = "draft"
+    card_document["review"]["level"] = "local_profile"
+    card_document["review"]["reviewed_at"] = "2026-08-01"
+    card_document["review"]["reviewers"] = [participant_identity]
+    card_document["review"]["evidence"].append(
+        {
+            "id": "local-profile-report",
+            "type": "local_profile",
+            "description": "합성 clean-room profile report",
+            "uri": profile_path,
+            "sha256": profile_sha256,
+        }
+    )
+    card_document["data_profile"]["scope"] = "local_sample"
+    card_target = root / card_path
+    card_target.parent.mkdir(parents=True, exist_ok=True)
+    card_target.write_text(
+        yaml.safe_dump(card_document, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
     return {
         "$schema": "../../../schemas/external-user-session.schema.json",
         "schema_version": "0.1.0",
-        "session_id": "external-session-001",
+        "session_id": session_id,
         "session_date": "2026-08-01",
         "commit_sha": "a" * 40,
         "participant": {
-            "identity": "external-carol",
+            "identity": participant_identity,
             "role": "ML engineer",
             "relationship": "external_to_maintainers",
         },
@@ -105,16 +174,16 @@ def _session_record(root: Path) -> dict[str, Any]:
             },
             "outputs": {
                 "catalog": {
-                    "path": "catalog/datasets.jsonl",
-                    "sha256": "b" * 64,
+                    "path": catalog_path,
+                    "sha256": hashlib.sha256(final_catalog.read_bytes()).hexdigest(),
                 },
                 "profile_report": {
-                    "path": "reports/profiles/aihub-999999930/profile.json",
-                    "sha256": "c" * 64,
+                    "path": profile_path,
+                    "sha256": profile_sha256,
                 },
                 "fitness_card": {
-                    "path": "cards/aihub/aihub-999999930.yaml",
-                    "sha256": "d" * 64,
+                    "path": card_path,
+                    "sha256": hashlib.sha256(card_target.read_bytes()).hexdigest(),
                 },
             },
         },
@@ -129,8 +198,8 @@ def _session_record(root: Path) -> dict[str, Any]:
             {
                 "operation": "catalog_collect",
                 "command": (
-                    "kodfc catalog collect-nia-aihub input.csv --collected-at 2026-08-01 "
-                    "--output collected.jsonl"
+                    "kodfc catalog collect-nia-aihub input/catalog.synthetic.csv "
+                    f"--collected-at 2026-08-01 --output {collected_path}"
                 ),
                 "status": "passed",
                 "exit_code": 0,
@@ -138,7 +207,7 @@ def _session_record(root: Path) -> dict[str, Any]:
             },
             {
                 "operation": "catalog_validate",
-                "command": "kodfc catalog validate collected.jsonl",
+                "command": f"kodfc catalog validate {collected_path}",
                 "status": "passed",
                 "exit_code": 0,
                 "summary": "수집 카탈로그 검증",
@@ -146,9 +215,8 @@ def _session_record(root: Path) -> dict[str, Any]:
             {
                 "operation": "profile",
                 "command": (
-                    "kodfc profile input.csv --allowed-root inputs --dataset-id aihub-999999930 "
-                    "--output-format json --output "
-                    "reports/profiles/aihub-999999930/profile.json"
+                    "kodfc profile catalog.synthetic.csv --allowed-root input "
+                    f"--dataset-id {dataset_id} --output-format json --output {profile_path}"
                 ),
                 "status": "passed",
                 "exit_code": 0,
@@ -157,8 +225,8 @@ def _session_record(root: Path) -> dict[str, Any]:
             {
                 "operation": "catalog_link_card",
                 "command": (
-                    "kodfc catalog link-card collected.jsonl --dataset-id aihub-999999930 "
-                    "--card-path cards/aihub/aihub-999999930.yaml --output catalog.jsonl"
+                    f"kodfc catalog link-card {collected_path} --dataset-id {dataset_id} "
+                    f"--card-path {card_path} --output {catalog_path}"
                 ),
                 "status": "passed",
                 "exit_code": 0,
@@ -167,9 +235,9 @@ def _session_record(root: Path) -> dict[str, Any]:
             {
                 "operation": "card_init",
                 "command": (
-                    "kodfc card init --repository-root cleanroom --dataset-id aihub-999999930 "
-                    "--reviewer external-carol "
-                    "--profile-report reports/profiles/aihub-999999930/profile.json"
+                    f"kodfc card init --repository-root . --dataset-id {dataset_id} "
+                    f"--reviewer {participant_identity} --reviewed-at 2026-08-01 "
+                    f"--profile-report {profile_path}"
                 ),
                 "status": "passed",
                 "exit_code": 0,
@@ -177,10 +245,17 @@ def _session_record(root: Path) -> dict[str, Any]:
             },
             {
                 "operation": "card_validate",
-                "command": "kodfc card validate cards/aihub/aihub-999999930.yaml",
+                "command": f"kodfc card validate {card_path}",
                 "status": "passed",
                 "exit_code": 0,
                 "summary": "연결 카드 검증",
+            },
+            {
+                "operation": "repository_status",
+                "command": "kodfc repository status --repository-root .",
+                "status": "passed",
+                "exit_code": 0,
+                "summary": "저장소 교차 참조 검증",
             },
         ],
         "findings": [
@@ -321,9 +396,12 @@ def test_distinct_adapter_and_session_evidence_records_are_accepted(tmp_path: Pa
     distinct_adapter["provider"] = {"id": "kdata", "name": "두 번째 합성 제공처"}
     distinct_adapter["official_source_url"] = "https://data.example.org/second-catalog"
     session = _session_record(tmp_path)
-    distinct_session = deepcopy(session)
-    distinct_session["session_id"] = "external-session-002"
-    distinct_session["participant"]["identity"] = "external-david"
+    distinct_session = _session_record(
+        tmp_path,
+        session_id="external-session-002",
+        participant_identity="external-david",
+        artifact_variant="session-2",
+    )
     _write_jsonl(tmp_path, ADAPTER_APPROVAL_PATH, [adapter, distinct_adapter])
     _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session, distinct_session])
 
@@ -518,7 +596,6 @@ def test_automated_people_and_maintainer_participant_are_rejected(tmp_path: Path
 
 def test_external_session_requires_complete_cleanroom_workflow(tmp_path: Path) -> None:
     session = _session_record(tmp_path)
-    session["commands"].pop(2)
     session["workflow"]["tutorial"]["sha256"] = "e" * 64
     session["workflow"]["outputs"]["profile_report"]["path"] = "outside/profile.json"
     _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session])
@@ -527,9 +604,19 @@ def test_external_session_requires_complete_cleanroom_workflow(tmp_path: Path) -
 
     assert not report.is_valid
     messages = " ".join(issue.message for issue in report.external_user_sessions.issues)
-    assert "순서" in messages
     assert "SHA-256" in messages
     assert "profile_report" in messages
+
+
+def test_external_session_requires_all_seven_operations(tmp_path: Path) -> None:
+    session = _session_record(tmp_path)
+    session["commands"].pop(2)
+    _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert any("minItems" in issue.message for issue in report.external_user_sessions.issues)
 
 
 @pytest.mark.parametrize(
@@ -552,8 +639,186 @@ def test_external_session_rejects_unscoped_or_shell_commands(
 
     assert not report.is_valid
     assert any(
-        "허용된 kodfc CLI" in issue.message for issue in report.external_user_sessions.issues
+        "허용된 kodfc CLI 문법" in issue.message for issue in report.external_user_sessions.issues
     )
+
+
+@pytest.mark.parametrize(
+    "mutated_command",
+    [
+        (
+            "kodfc profile catalog.synthetic.csv --allowed-root input "
+            "--dataset-id aihub-999999930 --output-format json "
+            "--output reports/profiles/aihub-999999930/profile.json --help"
+        ),
+        (
+            "kodfc profile catalog.synthetic.csv --allowed-root input "
+            "--dataset-id aihub-999999930 --output-format json "
+            "--output reports/profiles/aihub-999999930/profile.json --unknown value"
+        ),
+        (
+            "kodfc profile catalog.synthetic.csv --allowed-root input "
+            "--dataset-id aihub-999999930 --dataset-id aihub-999999930 "
+            "--output-format json --output reports/profiles/aihub-999999930/profile.json"
+        ),
+        (
+            "kodfc profile catalog.synthetic.csv --allowed-root input "
+            "--dataset-id aihub-999999930 --output-format json --output"
+        ),
+        (
+            "kodfc profile /etc/passwd --allowed-root / --dataset-id aihub-999999930 "
+            "--output-format json --output reports/profiles/aihub-999999930/profile.json"
+        ),
+    ],
+)
+def test_external_session_rejects_help_unknown_duplicate_missing_and_absolute_arguments(
+    tmp_path: Path,
+    mutated_command: str,
+) -> None:
+    session = _session_record(tmp_path)
+    session["commands"][2]["command"] = mutated_command
+    _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert report.external_user_sessions.accepted_count == 0
+
+
+@pytest.mark.parametrize(
+    ("operation_index", "help_only_command"),
+    [
+        (0, "kodfc catalog collect-nia-aihub --help"),
+        (1, "kodfc catalog validate --help"),
+        (2, "kodfc profile --help"),
+        (3, "kodfc catalog link-card --help"),
+        (4, "kodfc card init --help"),
+        (5, "kodfc card validate --help"),
+        (6, "kodfc repository status --help"),
+    ],
+)
+def test_external_session_rejects_help_only_command_for_every_operation(
+    tmp_path: Path,
+    operation_index: int,
+    help_only_command: str,
+) -> None:
+    session = _session_record(tmp_path)
+    session["commands"][operation_index]["command"] = help_only_command
+    _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert report.external_user_sessions.accepted_count == 0
+
+
+@pytest.mark.parametrize(
+    ("operation_index", "replacement"),
+    [
+        (
+            0,
+            "kodfc catalog collect-nia-aihub input/other.synthetic.csv "
+            "--collected-at 2026-08-01 --output catalog/collected.jsonl",
+        ),
+        (1, "kodfc catalog validate catalog/other.jsonl"),
+        (
+            2,
+            "kodfc profile catalog.synthetic.csv --allowed-root other "
+            "--dataset-id aihub-999999930 --output-format json "
+            "--output reports/profiles/aihub-999999930/profile.json",
+        ),
+        (
+            3,
+            "kodfc catalog link-card catalog/collected.jsonl "
+            "--dataset-id aihub-999999930 --card-path cards/aihub/other.yaml "
+            "--output catalog/datasets.jsonl",
+        ),
+        (
+            4,
+            "kodfc card init --repository-root . --dataset-id aihub-999999930 "
+            "--reviewer someone-else --reviewed-at 2026-08-01 "
+            "--profile-report reports/profiles/aihub-999999930/profile.json",
+        ),
+        (5, "kodfc card validate cards/aihub/other.yaml"),
+        (6, "kodfc repository status --repository-root cleanroom"),
+    ],
+)
+def test_external_session_links_every_command_argument_to_workflow(
+    tmp_path: Path,
+    operation_index: int,
+    replacement: str,
+) -> None:
+    session = _session_record(tmp_path)
+    session["commands"][operation_index]["command"] = replacement
+    _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert any("workflow" in issue.message for issue in report.external_user_sessions.issues)
+
+
+@pytest.mark.parametrize("artifact_name", ["catalog", "profile_report", "fitness_card"])
+def test_external_session_requires_real_single_link_output_with_matching_digest(
+    tmp_path: Path,
+    artifact_name: str,
+) -> None:
+    session = _session_record(tmp_path)
+    artifact = session["workflow"]["outputs"][artifact_name]
+    target = tmp_path / artifact["path"]
+    target.unlink()
+    artifact["sha256"] = "e" * 64
+    _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert report.external_user_sessions.accepted_count == 0
+    assert any("artifact" in issue.message for issue in report.external_user_sessions.issues)
+
+
+def test_external_session_rejects_hardlinked_output(tmp_path: Path) -> None:
+    session = _session_record(tmp_path)
+    artifact = session["workflow"]["outputs"]["profile_report"]
+    target = tmp_path / artifact["path"]
+    second_link = target.with_name("profile-copy.json")
+    os.link(target, second_link)
+    _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert report.external_user_sessions.accepted_count == 0
+
+
+def test_external_session_rejects_structurally_unrelated_output_even_with_current_digest(
+    tmp_path: Path,
+) -> None:
+    session = _session_record(tmp_path)
+    artifact = session["workflow"]["outputs"]["catalog"]
+    target = tmp_path / artifact["path"]
+    entry = json.loads(target.read_text(encoding="utf-8"))
+    entry["dataset_id"] = "unrelated-synthetic-dataset"
+    entry["card_path"] = "cards/aihub/unrelated-synthetic-dataset.yaml"
+    target.write_text(json.dumps(entry, ensure_ascii=False) + "\n", encoding="utf-8")
+    artifact["sha256"] = hashlib.sha256(target.read_bytes()).hexdigest()
+    _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert any("dataset_id" in issue.message for issue in report.external_user_sessions.issues)
+
+
+def test_external_session_review_evidence_must_be_public_pull_request(tmp_path: Path) -> None:
+    session = _session_record(tmp_path)
+    session["review"]["evidence_url"] = "https://github.com/example/kodfc/issues/102"
+    _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert any("pull request" in issue.message for issue in report.external_user_sessions.issues)
 
 
 def test_gate_missing_url_or_not_run_command_requires_omission_and_follow_up(

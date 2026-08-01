@@ -201,6 +201,9 @@ v0.1 문서를 계속 읽을 수 있도록 스키마에서 선택 필드로 추�
 규칙을 위반하면 카드 검증, Repository API와 MCP 반환에서 거부합니다.
 `review.evidence[type=local_profile].uri`의 문자열 값은
 `reports/profiles/<dataset-id>/` 아래 JSON/YAML 상대경로여야 하고,
+같은 evidence의 `sha256`에는 연결 당시 UTF-8 report 파일 바이트의 lowercase
+SHA-256을 기록해야 합니다. `repository audit`는 현재 report SHA-256을 다시 계산해
+카드 값과 다르면 교체된 근거로 제외합니다.
 `pytorch.artifacts[*].path`는 상태가 `planned`여도
 `examples/pytorch/<dataset-id>/` 아래 kind별 허용 suffix를 사용해야 합니다. 절대경로,
 `..`, 역슬래시와 다른 dataset prefix는 허용하지 않습니다. 이 검사는 파일을 열지 않으며,
@@ -244,15 +247,19 @@ catalog·card·profile·acceptance 문서 형식은 바뀌지 않습니다. 파�
 
 ### External session clean-room workflow 호환성
 
-2026-08-01부터 `external-user-session` v0.1의 `workflow`와 command `operation`이
-필수입니다. 이는 실제 ledger가 없는 개발 단계에서 임의 한 명령을 외부
-사용성 gate로 잘못 세지 않도록 수락 계약을 구체화한 변경입니다.
+2026-08-01부터 `external-user-session` v0.1의 `workflow`와 정확히 일곱 command
+operation이 필수입니다. 마지막 `repository_status`까지 포함하며, operation별 허용
+문법과 모든 입력·출력·root·dataset·reviewer·날짜가 workflow에 연결되어야 합니다.
+이는 실제 ledger가 없는 개발 단계에서 `--help`, 임의 한 명령 또는 존재하지 않는
+산출물의 임의 SHA를 외부 사용성 gate로 잘못 세지 않도록 수락 계약을 구체화한 변경입니다.
 
 이전 스키마 초안으로 작성한 session JSON은 새 검증기에서 거부됩니다.
 공개된 외부 session record는 아직 없었으므로 자동 마이그레이션하거나 가상
 증거를 추가하지 않습니다. 실제 외부 사용자가
 [clean-room 튜토리얼](end-to-end-tutorial.md)을 새 환경에서 완료한 뒤 실제
-명령·산출물 SHA·사람 검토를 기록해야 합니다.
+명령·실제 일반 단일-link 산출물 SHA·사람 PR/MR 검토를 기록해야 합니다. 이전 초안의
+6-operation session과 profile SHA-256이 없는 `local_profile` 카드 evidence는 자동
+승격하지 않으며, 원본 session/report를 다시 대조해 지문을 채워야 합니다.
 
 ### Roadmap readiness 필드 호환성
 
@@ -311,7 +318,8 @@ uv run kodfc repository audit --repository-root .
 `repository audit`는 `local_profile` evidence가 연결한 JSON/YAML 보고서를
 `reports/profiles/<dataset-id>/` 아래에서만 no-follow 방식으로 읽습니다. 저장소 기여
 보고서는 schema-valid해야 하며 카드와 일치하는 `dataset_id`, `execution_environment`, 공개용
-열·라벨 해시 모드를 포함해야 합니다. 같은 경로·inode·`input_fingerprint`의 중복과 카드당
+열·라벨 해시 모드를 포함해야 합니다. 카드의 `local_profile` SHA-256이 현재 보고서와
+일치해야 하며, 같은 경로·inode·`input_fingerprint`의 중복과 카드당
 16개를 넘는 보고서 evidence는 거부합니다. 프로파일 인정에는 카드의
 `data_profile.scope`가 `local_sample` 또는 `full_dataset`이어야 합니다.
 `planned`·`loader_verified`·`baseline_verified` 카드의 PyTorch artifact는

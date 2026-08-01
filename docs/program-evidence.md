@@ -55,15 +55,19 @@ fixture를 통과한 구현은 **승인 후보**일 뿐이며 실제 사람 reco
 - 고정 튜토리얼·합성 input의 저장소 경로와 SHA-256
 - catalog·profile report·Fitness Card 출력의 안전한 상대경로와 SHA-256
 - `catalog_collect` → `catalog_validate` → `profile` → `catalog_link_card` →
-  `card_init` → `card_validate` 순서의 실제 command, 결과, exit code와 요약
+  `card_init` → `card_validate` → `repository_status` 순서의 실제 command, 결과,
+  exit code와 요약
 - 각 finding의 disposition과 설명; finding이 없었다면 빈 배열
 - 사람 reviewer·owner, 검토 시각과 공개 evidence URL
 
-session 수량으로 인정할 workflow의 여섯 command는 모두 exit code 0이어야 합니다.
-명령은 허용된 `kodfc` 접두사와 정확한 순서를 사용하고 `--dataset-id`를
-workflow와 일치시켜야 합니다. shell 연산자, 명령 치환, 상위 경로와 `uv run`으로
-설치본 실행을 대체하는 기록은 거부합니다. 고정 문서와 input SHA는 현재
-저장소 파일을 no-follow로 다시 읽어 대조합니다. 실제 절차와 종료 코드 표는
+session 수량으로 인정할 workflow의 일곱 command는 모두 exit code 0이어야 합니다.
+validator는 operation별 전체 허용 문법을 파싱하고 collect→validate→link 입력·출력,
+profile 입력·allowed root·출력, card 경로·reviewer·날짜, 마지막 repository root를
+workflow와 대조합니다. `--help`, 알 수 없는·중복·누락 옵션, 절대·상위 경로,
+shell 연산자, 명령 치환과 `uv run` 기록은 거부합니다. 고정 문서·input과 세 출력은
+현재 저장소에서 no-follow/nonblocking 방식의 일반 단일-link 파일로 다시 읽고 SHA-256을
+대조합니다. 출력 catalog/profile/card의 스키마와 dataset/card/profile 연결도 확인합니다.
+실제 절차와 종료 코드 표는
 [clean-room 튜토리얼](end-to-end-tutorial.md)에 있습니다.
 
 participant,

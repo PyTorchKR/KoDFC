@@ -24,7 +24,12 @@ from kodfc.json_safety import loads_finite_json
 from kodfc.release_evidence import RELEASE_PUBLICATION_PATH, ReleaseEvidenceReport
 from kodfc.release_evidence import validate_release_evidence as validate_release_publications
 from kodfc.schema_store import load_schema
-from kodfc.validation import ValidationIssue
+from kodfc.validation import (
+    ValidationIssue,
+    parse_and_validate_card_content,
+    parse_and_validate_catalog_content,
+    parse_and_validate_profile_content,
+)
 
 EVIDENCE_DIRECTORY: Final = "evidence/program"
 ADAPTER_APPROVAL_PATH: Final = f"{EVIDENCE_DIRECTORY}/adapter-approvals.jsonl"
@@ -628,10 +633,11 @@ def _validate_external_session(
                 message="외부 검증 participant 역할을 maintainer로 기록할 수 없습니다.",
             )
         )
-    _check_public_url(
+    _check_pull_request_url(
         review.get("evidence_url"),
         location=f"{location}:review.evidence_url",
         issues=issues,
+        subject="외부 session 검토",
     )
     if _date_prefix(cast(str, review["reviewed_at"])) < date.fromisoformat(
         cast(str, record["session_date"])
@@ -678,6 +684,7 @@ _CLEANROOM_OPERATIONS: Final = (
     "catalog_link_card",
     "card_init",
     "card_validate",
+    "repository_status",
 )
 _COMMAND_PREFIXES: Final[dict[str, tuple[str, ...]]] = {
     "catalog_collect": ("kodfc", "catalog", "collect-nia-aihub"),
@@ -686,24 +693,91 @@ _COMMAND_PREFIXES: Final[dict[str, tuple[str, ...]]] = {
     "catalog_link_card": ("kodfc", "catalog", "link-card"),
     "card_init": ("kodfc", "card", "init"),
     "card_validate": ("kodfc", "card", "validate"),
+    "repository_status": ("kodfc", "repository", "status"),
 }
-_REQUIRED_COMMAND_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
-    "catalog_collect": ("--collected-at", "--output"),
-    "catalog_validate": (),
-    "profile": ("--allowed-root", "--dataset-id", "--output-format", "--output"),
-    "catalog_link_card": ("--dataset-id", "--card-path", "--output"),
-    "card_init": ("--repository-root", "--dataset-id", "--reviewer", "--profile-report"),
-    "card_validate": (),
-}
-_FORBIDDEN_CLEANROOM_OPTIONS: Final = frozenset(
-    {
-        "--allow-partial",
-        "--force",
-        "--include-column-names",
-        "--include-label-values",
-    }
-)
 _UNSAFE_COMMAND_TEXT: Final = re.compile(r"[;|&><`$\r\n]")
+
+
+@dataclass(frozen=True, slots=True)
+class _CleanroomCommandGrammar:
+    positional_count: int
+    required_options: frozenset[str] = frozenset()
+    value_options: frozenset[str] = frozenset()
+    flag_options: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class _ParsedCleanroomCommand:
+    operation: str
+    positionals: tuple[str, ...]
+    options: Mapping[str, str | bool]
+
+
+_COMMAND_GRAMMARS: Final[dict[str, _CleanroomCommandGrammar]] = {
+    "catalog_collect": _CleanroomCommandGrammar(
+        positional_count=1,
+        required_options=frozenset({"--collected-at", "--output"}),
+        value_options=frozenset({"--collected-at", "--encoding", "--output"}),
+    ),
+    "catalog_validate": _CleanroomCommandGrammar(positional_count=1),
+    "profile": _CleanroomCommandGrammar(
+        positional_count=1,
+        required_options=frozenset(
+            {"--allowed-root", "--dataset-id", "--output-format", "--output"}
+        ),
+        value_options=frozenset(
+            {
+                "--allowed-root",
+                "--dataset-id",
+                "--output-format",
+                "--output",
+                "--sample-size",
+                "--seed",
+                "--label-column",
+                "--max-label-values",
+                "--max-files",
+                "--max-total-bytes",
+                "--max-file-bytes",
+                "--max-records",
+                "--max-columns",
+                "--max-column-name-length",
+            }
+        ),
+        flag_options=frozenset({"--no-header"}),
+    ),
+    "catalog_link_card": _CleanroomCommandGrammar(
+        positional_count=1,
+        required_options=frozenset({"--dataset-id", "--card-path", "--output"}),
+        value_options=frozenset({"--dataset-id", "--card-path", "--output"}),
+    ),
+    "card_init": _CleanroomCommandGrammar(
+        positional_count=0,
+        required_options=frozenset(
+            {
+                "--repository-root",
+                "--dataset-id",
+                "--reviewer",
+                "--reviewed-at",
+                "--profile-report",
+            }
+        ),
+        value_options=frozenset(
+            {
+                "--repository-root",
+                "--dataset-id",
+                "--reviewer",
+                "--reviewed-at",
+                "--profile-report",
+            }
+        ),
+    ),
+    "card_validate": _CleanroomCommandGrammar(positional_count=1),
+    "repository_status": _CleanroomCommandGrammar(
+        positional_count=0,
+        required_options=frozenset({"--repository-root"}),
+        value_options=frozenset({"--repository-root"}),
+    ),
+}
 
 
 def _validate_cleanroom_workflow(
@@ -813,11 +887,12 @@ def _validate_cleanroom_workflow(
                 location=f"{location}:commands",
                 message=(
                     "clean-room command는 catalog_collect → catalog_validate → profile → "
-                    "catalog_link_card → card_init → card_validate 순서로 각각 한 번 "
-                    "실행해야 합니다."
+                    "catalog_link_card → card_init → card_validate → repository_status "
+                    "순서로 각각 한 번 실행해야 합니다."
                 ),
             )
         )
+    parsed_commands: dict[str, _ParsedCleanroomCommand] = {}
     for index, command in enumerate(commands):
         operation = cast(str, command["operation"])
         raw = cast(str, command["command"])
@@ -831,47 +906,50 @@ def _validate_cleanroom_workflow(
                     ),
                 )
             )
-        tokens = _safe_command_tokens(raw)
-        command_prefix = _COMMAND_PREFIXES.get(operation)
-        if (
-            tokens is None
-            or command_prefix is None
-            or tuple(tokens[: len(command_prefix)]) != command_prefix
-        ):
-            issues.append(
-                ValidationIssue(
-                    location=f"{location}:commands.{index}.command",
-                    message=f"{operation} command가 허용된 kodfc CLI 형식과 일치하지 않습니다.",
-                )
-            )
-            continue
-        missing_options = [
-            option
-            for option in _REQUIRED_COMMAND_OPTIONS[operation]
-            if _command_option(tokens, option) is None
-        ]
-        forbidden_options = sorted(_FORBIDDEN_CLEANROOM_OPTIONS.intersection(tokens))
-        if missing_options or forbidden_options:
+        parsed, parse_error = _parse_cleanroom_command(operation, raw)
+        if parsed is None:
             issues.append(
                 ValidationIssue(
                     location=f"{location}:commands.{index}.command",
                     message=(
-                        f"{operation} command의 필수 옵션이 누락되었거나 "
-                        "clean-room에서 금지된 공개·덮어쓰기 옵션이 있습니다."
+                        f"{operation} command가 허용된 kodfc CLI 문법과 일치하지 않습니다: "
+                        f"{parse_error or '명령을 해석할 수 없습니다.'}"
                     ),
                 )
             )
-        if operation in {"profile", "card_init", "catalog_link_card"}:
-            recorded_dataset = _command_option(tokens, "--dataset-id")
-            if recorded_dataset != dataset_id:
-                issues.append(
-                    ValidationIssue(
-                        location=f"{location}:commands.{index}.command",
-                        message=(
-                            f"{operation} command의 --dataset-id가 workflow.dataset_id와 다릅니다."
-                        ),
-                    )
-                )
+            continue
+        parsed_commands[operation] = parsed
+
+    if operations == _CLEANROOM_OPERATIONS and len(parsed_commands) == len(_CLEANROOM_OPERATIONS):
+        _validate_cleanroom_command_chain(
+            repository_root,
+            record,
+            parsed_commands,
+            location=location,
+            issues=issues,
+        )
+
+    output_payloads: dict[str, bytes] = {}
+    for name in ("catalog", "profile_report", "fitness_card"):
+        artifact = cast(Mapping[str, Any], outputs[name])
+        path_value = artifact.get("path")
+        if not isinstance(path_value, str) or _safe_relative_parts(path_value) is None:
+            continue
+        payload = _validate_committed_workflow_artifact(
+            repository_root,
+            artifact,
+            expected_path=path_value,
+            location=f"{location}:workflow.outputs.{name}",
+            issues=issues,
+        )
+        if payload is not None:
+            output_payloads[name] = payload
+    _validate_cleanroom_output_documents(
+        record,
+        output_payloads,
+        location=location,
+        issues=issues,
+    )
 
 
 def _validate_committed_workflow_artifact(
@@ -881,7 +959,7 @@ def _validate_committed_workflow_artifact(
     expected_path: str,
     location: str,
     issues: list[ValidationIssue],
-) -> None:
+) -> bytes | None:
     _, payload, read_issue = _read_repository_file(
         repository_root,
         expected_path,
@@ -894,7 +972,7 @@ def _validate_committed_workflow_artifact(
                 message="clean-room 고정 artifact를 저장소에서 안전하게 확인할 수 없습니다.",
             )
         )
-        return
+        return None
     if hashlib.sha256(payload).hexdigest() != artifact.get("sha256"):
         issues.append(
             ValidationIssue(
@@ -902,25 +980,398 @@ def _validate_committed_workflow_artifact(
                 message="기록한 SHA-256이 현재 저장소 artifact와 일치하지 않습니다.",
             )
         )
-
-
-def _safe_command_tokens(command: str) -> list[str] | None:
-    if _UNSAFE_COMMAND_TEXT.search(command) or "../" in command or command.startswith("../"):
         return None
+    return payload
+
+
+def _parse_cleanroom_command(
+    operation: str,
+    command: str,
+) -> tuple[_ParsedCleanroomCommand | None, str | None]:
+    if _UNSAFE_COMMAND_TEXT.search(command):
+        return None, "shell 연산자나 제어 문자를 사용할 수 없습니다."
     try:
         tokens = shlex.split(command, posix=True)
     except ValueError:
-        return None
-    if not tokens or any(token in {".", ".."} for token in tokens):
-        return None
-    return tokens
+        return None, "따옴표가 닫히지 않았습니다."
+    prefix = _COMMAND_PREFIXES.get(operation)
+    grammar = _COMMAND_GRAMMARS.get(operation)
+    if prefix is None or grammar is None or tuple(tokens[: len(prefix)]) != prefix:
+        return None, "operation에 고정된 kodfc 명령 접두사가 아닙니다."
+
+    positionals: list[str] = []
+    options: dict[str, str | bool] = {}
+    remainder = tokens[len(prefix) :]
+    index = 0
+    while index < len(remainder):
+        token = remainder[index]
+        if token in {"--help", "-h", "--"} or ("=" in token and token.startswith("-")):
+            return None, "help, 옵션 종결자 또는 --option=value 형식은 허용하지 않습니다."
+        if token.startswith("-"):
+            if token in options:
+                return None, f"옵션 {token}을 중복 지정할 수 없습니다."
+            if token in grammar.flag_options:
+                options[token] = True
+                index += 1
+                continue
+            if token not in grammar.value_options:
+                return None, f"알 수 없거나 금지된 옵션입니다: {token}"
+            if index + 1 >= len(remainder):
+                return None, f"옵션 {token}의 값이 없습니다."
+            value = remainder[index + 1]
+            if value.startswith("--"):
+                return None, f"옵션 {token}의 값이 없습니다."
+            options[token] = value
+            index += 2
+            continue
+        positionals.append(token)
+        index += 1
+
+    if len(positionals) != grammar.positional_count:
+        return None, f"위치 인수는 정확히 {grammar.positional_count}개여야 합니다."
+    missing = sorted(grammar.required_options - options.keys())
+    if missing:
+        return None, f"필수 옵션이 누락되었습니다: {', '.join(missing)}"
+    return (
+        _ParsedCleanroomCommand(
+            operation=operation,
+            positionals=tuple(positionals),
+            options=options,
+        ),
+        None,
+    )
 
 
-def _command_option(tokens: list[str], name: str) -> str | None:
-    matches = [index for index, token in enumerate(tokens) if token == name]
-    if len(matches) != 1 or matches[0] + 1 >= len(tokens):
-        return None
-    return tokens[matches[0] + 1]
+def _validate_cleanroom_command_chain(
+    repository_root: Path,
+    record: Mapping[str, Any],
+    commands: Mapping[str, _ParsedCleanroomCommand],
+    *,
+    location: str,
+    issues: list[ValidationIssue],
+) -> None:
+    workflow = cast(Mapping[str, Any], record["workflow"])
+    outputs = cast(Mapping[str, Mapping[str, Any]], workflow["outputs"])
+    dataset_id = cast(str, workflow["dataset_id"])
+    session_date = cast(str, record["session_date"])
+    participant = cast(Mapping[str, Any], record["participant"])
+    source_input = cast(str, cast(Mapping[str, Any], workflow["input"])["path"])
+    source_parts = _safe_relative_parts(source_input)
+    if source_parts is None:
+        return
+
+    cleanroom_input = f"input/{source_parts[-1]}"
+    profile_input = source_parts[-1]
+    catalog_output = cast(str, outputs["catalog"]["path"])
+    profile_output = cast(str, outputs["profile_report"]["path"])
+    card_output = cast(str, outputs["fitness_card"]["path"])
+    collect = commands["catalog_collect"]
+    validate = commands["catalog_validate"]
+    profile = commands["profile"]
+    link = commands["catalog_link_card"]
+    card_init = commands["card_init"]
+    card_validate = commands["card_validate"]
+    repository_status = commands["repository_status"]
+
+    intermediate = _text_option(collect, "--output")
+    intermediate_parts = _safe_relative_parts(intermediate)
+    if (
+        intermediate_parts is None
+        or intermediate_parts[:1] != ("catalog",)
+        or PurePosixPath(intermediate).suffix.casefold() != ".jsonl"
+        or intermediate == catalog_output
+    ):
+        _command_issue(
+            location,
+            "catalog_collect",
+            issues,
+            "collect 출력은 final catalog와 다른 catalog/ 아래 JSONL 상대경로여야 합니다.",
+        )
+
+    expected_values: tuple[tuple[str, str, str, str], ...] = (
+        ("catalog_collect", "input", collect.positionals[0], cleanroom_input),
+        (
+            "catalog_collect",
+            "--collected-at",
+            _text_option(collect, "--collected-at"),
+            session_date,
+        ),
+        ("catalog_validate", "input", validate.positionals[0], intermediate),
+        ("profile", "input", profile.positionals[0], profile_input),
+        ("profile", "--allowed-root", _text_option(profile, "--allowed-root"), "input"),
+        ("profile", "--dataset-id", _text_option(profile, "--dataset-id"), dataset_id),
+        ("profile", "--output", _text_option(profile, "--output"), profile_output),
+        ("catalog_link_card", "input", link.positionals[0], intermediate),
+        ("catalog_link_card", "--dataset-id", _text_option(link, "--dataset-id"), dataset_id),
+        ("catalog_link_card", "--card-path", _text_option(link, "--card-path"), card_output),
+        ("catalog_link_card", "--output", _text_option(link, "--output"), catalog_output),
+        ("card_init", "--repository-root", _text_option(card_init, "--repository-root"), "."),
+        ("card_init", "--dataset-id", _text_option(card_init, "--dataset-id"), dataset_id),
+        (
+            "card_init",
+            "--reviewer",
+            _text_option(card_init, "--reviewer"),
+            cast(str, participant["identity"]),
+        ),
+        ("card_init", "--reviewed-at", _text_option(card_init, "--reviewed-at"), session_date),
+        (
+            "card_init",
+            "--profile-report",
+            _text_option(card_init, "--profile-report"),
+            profile_output,
+        ),
+        ("card_validate", "input", card_validate.positionals[0], card_output),
+        (
+            "repository_status",
+            "--repository-root",
+            _text_option(repository_status, "--repository-root"),
+            ".",
+        ),
+    )
+    for operation, field, actual, expected in expected_values:
+        if actual != expected:
+            _command_issue(
+                location,
+                operation,
+                issues,
+                f"{field} 값이 workflow와 연결된 예상 값과 다릅니다.",
+            )
+
+    output_format = _text_option(profile, "--output-format")
+    expected_formats = {
+        ".json": "json",
+        ".yaml": "yaml",
+        ".yml": "yaml",
+    }
+    if output_format != expected_formats.get(PurePosixPath(profile_output).suffix.casefold()):
+        _command_issue(
+            location,
+            "profile",
+            issues,
+            "--output-format이 profile report 확장자와 일치하지 않습니다.",
+        )
+
+    encoding = collect.options.get("--encoding")
+    if encoding is not None and encoding not in {"utf-8-sig", "cp949"}:
+        _command_issue(
+            location,
+            "catalog_collect",
+            issues,
+            "--encoding은 utf-8-sig 또는 cp949여야 합니다.",
+        )
+    positive_options = (
+        "--sample-size",
+        "--max-label-values",
+        "--max-files",
+        "--max-total-bytes",
+        "--max-file-bytes",
+        "--max-records",
+        "--max-columns",
+        "--max-column-name-length",
+    )
+    for option in positive_options:
+        value = profile.options.get(option)
+        if value is not None and (
+            not isinstance(value, str) or not value.isdecimal() or int(value) <= 0
+        ):
+            _command_issue(
+                location,
+                "profile",
+                issues,
+                f"{option}은 양의 정수여야 합니다.",
+            )
+    seed = profile.options.get("--seed")
+    if seed is not None:
+        try:
+            int(cast(str, seed))
+        except ValueError:
+            _command_issue(location, "profile", issues, "--seed는 정수여야 합니다.")
+
+    if intermediate_parts is not None:
+        _, payload, read_issue = _read_repository_file(
+            repository_root,
+            intermediate,
+            max_bytes=MAX_ARTIFACT_BYTES,
+        )
+        if read_issue is not None or payload is None:
+            _command_issue(
+                location,
+                "catalog_collect",
+                issues,
+                "collect 출력 artifact를 안전한 일반 단일-link 파일로 확인할 수 없습니다.",
+            )
+        else:
+            try:
+                content = payload.decode("utf-8")
+            except UnicodeDecodeError:
+                content = ""
+            entries, validation_report = parse_and_validate_catalog_content(content)
+            if (
+                not content
+                or not validation_report.is_valid
+                or sum(entry.get("dataset_id") == dataset_id for entry in entries) != 1
+            ):
+                _command_issue(
+                    location,
+                    "catalog_collect",
+                    issues,
+                    "collect 출력이 workflow.dataset_id를 한 번 포함한 유효한 catalog가 아닙니다.",
+                )
+
+
+def _text_option(command: _ParsedCleanroomCommand, name: str) -> str:
+    value = command.options[name]
+    return value if isinstance(value, str) else ""
+
+
+def _command_issue(
+    location: str,
+    operation: str,
+    issues: list[ValidationIssue],
+    message: str,
+) -> None:
+    index = _CLEANROOM_OPERATIONS.index(operation)
+    issues.append(
+        ValidationIssue(
+            location=f"{location}:commands.{index}.command",
+            message=message,
+        )
+    )
+
+
+def _validate_cleanroom_output_documents(
+    record: Mapping[str, Any],
+    payloads: Mapping[str, bytes],
+    *,
+    location: str,
+    issues: list[ValidationIssue],
+) -> None:
+    workflow = cast(Mapping[str, Any], record["workflow"])
+    outputs = cast(Mapping[str, Mapping[str, Any]], workflow["outputs"])
+    dataset_id = cast(str, workflow["dataset_id"])
+    participant = cast(Mapping[str, Any], record["participant"])
+    session_date = cast(str, record["session_date"])
+
+    catalog_payload = payloads.get("catalog")
+    if catalog_payload is not None:
+        try:
+            catalog_content = catalog_payload.decode("utf-8")
+        except UnicodeDecodeError:
+            catalog_content = ""
+        entries, report = parse_and_validate_catalog_content(catalog_content)
+        matching = [entry for entry in entries if entry.get("dataset_id") == dataset_id]
+        if not catalog_content or not report.is_valid or len(matching) != 1:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:workflow.outputs.catalog",
+                    message=(
+                        "출력 catalog가 유효하지 않거나 workflow.dataset_id를 "
+                        "정확히 한 번 포함하지 않습니다."
+                    ),
+                )
+            )
+        elif matching[0].get("card_path") != outputs["fitness_card"].get("path"):
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:workflow.outputs.catalog",
+                    message="출력 catalog의 card_path가 workflow Fitness Card 경로와 다릅니다.",
+                )
+            )
+
+    profile_payload = payloads.get("profile_report")
+    profile_document: Mapping[str, Any] | None = None
+    if profile_payload is not None:
+        try:
+            profile_content = profile_payload.decode("utf-8")
+        except UnicodeDecodeError:
+            profile_content = ""
+        profile_path = cast(str, outputs["profile_report"]["path"])
+        document, report = parse_and_validate_profile_content(
+            profile_content,
+            suffix=PurePosixPath(profile_path).suffix,
+            error_location=f"{location}:workflow.outputs.profile_report",
+        )
+        if not profile_content or not report.is_valid or not isinstance(document, Mapping):
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:workflow.outputs.profile_report",
+                    message="출력 profile report가 스키마·의미 검증을 통과하지 못했습니다.",
+                )
+            )
+        else:
+            profile_document = cast(Mapping[str, Any], document)
+            source_path = cast(str, cast(Mapping[str, Any], workflow["input"])["path"])
+            if (
+                profile_document.get("dataset_id") != dataset_id
+                or profile_document.get("input_path") != PurePosixPath(source_path).name
+                or not isinstance(profile_document.get("execution_environment"), Mapping)
+                or profile_document.get("column_name_mode") != "sha256"
+                or profile_document.get("label_value_mode") != "sha256"
+            ):
+                issues.append(
+                    ValidationIssue(
+                        location=f"{location}:workflow.outputs.profile_report",
+                        message=(
+                            "profile report의 dataset/input/실행 환경/비공개 모드가 "
+                            "clean-room workflow와 일치하지 않습니다."
+                        ),
+                    )
+                )
+
+    card_payload = payloads.get("fitness_card")
+    if card_payload is not None:
+        try:
+            card_content = card_payload.decode("utf-8")
+        except UnicodeDecodeError:
+            card_content = ""
+        card_path = cast(str, outputs["fitness_card"]["path"])
+        document, report = parse_and_validate_card_content(
+            card_content,
+            suffix=PurePosixPath(card_path).suffix,
+            error_location=f"{location}:workflow.outputs.fitness_card",
+        )
+        if not card_content or not report.is_valid or not isinstance(document, Mapping):
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:workflow.outputs.fitness_card",
+                    message="출력 Fitness Card가 스키마·의미 검증을 통과하지 못했습니다.",
+                )
+            )
+            return
+        card = cast(Mapping[str, Any], document)
+        review = card.get("review")
+        review_mapping = cast(Mapping[str, Any], review) if isinstance(review, Mapping) else {}
+        evidence_value = review_mapping.get("evidence")
+        evidence = evidence_value if isinstance(evidence_value, list) else []
+        profile_evidence = [
+            item
+            for item in evidence
+            if isinstance(item, Mapping) and item.get("type") == "local_profile"
+        ]
+        expected_profile_path = outputs["profile_report"].get("path")
+        expected_profile_sha = outputs["profile_report"].get("sha256")
+        reviewers = review_mapping.get("reviewers")
+        if (
+            card.get("dataset_id") != dataset_id
+            or card.get("card_id") != dataset_id
+            or review_mapping.get("status") != "draft"
+            or review_mapping.get("level") != "local_profile"
+            or review_mapping.get("reviewed_at") != session_date
+            or not isinstance(reviewers, list)
+            or participant.get("identity") not in reviewers
+            or len(profile_evidence) != 1
+            or profile_evidence[0].get("uri") != expected_profile_path
+            or profile_evidence[0].get("sha256") != expected_profile_sha
+        ):
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:workflow.outputs.fitness_card",
+                    message=(
+                        "Fitness Card의 ID, draft 검토 정보 또는 profile 경로·SHA-256이 "
+                        "clean-room workflow와 일치하지 않습니다."
+                    ),
+                )
+            )
 
 
 def _validate_monthly_gate(
@@ -1139,6 +1590,7 @@ def _check_pull_request_url(
     *,
     location: str,
     issues: list[ValidationIssue],
+    subject: str = "adapter 승인",
 ) -> None:
     issue_count = len(issues)
     _check_public_url(value, location=location, issues=issues)
@@ -1149,7 +1601,7 @@ def _check_pull_request_url(
         issues.append(
             ValidationIssue(
                 location=location,
-                message="adapter 승인 근거는 pull request 또는 merge request URL이어야 합니다.",
+                message=f"{subject} 근거는 pull request 또는 merge request URL이어야 합니다.",
             )
         )
 
@@ -1261,6 +1713,8 @@ def _read_repository_file(
         before = os.fstat(file_descriptor)
         if not stat.S_ISREG(before.st_mode):
             raise OSError("고정 증거 경로는 일반 파일이어야 합니다.")
+        if before.st_nlink != 1:
+            raise OSError("고정 증거 경로는 hardlink가 아닌 단일-link 파일이어야 합니다.")
         if before.st_size > max_bytes:
             raise OSError(f"파일이 {max_bytes}바이트 한도를 초과합니다.")
 
@@ -1344,7 +1798,7 @@ def _safe_os_error_message(error: OSError) -> str:
     return str(error)
 
 
-def _identity(status_result: os.stat_result) -> tuple[int, int, int, int, int, int]:
+def _identity(status_result: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
     return (
         status_result.st_dev,
         status_result.st_ino,
@@ -1352,4 +1806,5 @@ def _identity(status_result: os.stat_result) -> tuple[int, int, int, int, int, i
         status_result.st_size,
         status_result.st_mtime_ns,
         status_result.st_ctime_ns,
+        status_result.st_nlink,
     )

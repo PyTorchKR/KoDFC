@@ -27,16 +27,18 @@ uv sync --all-groups --frozen
 임시 디렉터리에 두어 작업 트리와 원본 입력을 변경하지 않습니다.
 
 ```bash
+KODFC_SOURCE_ROOT="$PWD"
 KODFC_CLEANROOM_ROOT="$(mktemp -d)"
 mkdir -p \
   "$KODFC_CLEANROOM_ROOT/input" \
   "$KODFC_CLEANROOM_ROOT/catalog" \
   "$KODFC_CLEANROOM_ROOT/cards/aihub" \
   "$KODFC_CLEANROOM_ROOT/reports/profiles/aihub-999999930"
-cp catalog/sources.yaml "$KODFC_CLEANROOM_ROOT/catalog/sources.yaml"
-cp catalog/taxonomy.yaml "$KODFC_CLEANROOM_ROOT/catalog/taxonomy.yaml"
-cp examples/end-to-end/nia-aihub-catalog.synthetic.csv \
+cp "$KODFC_SOURCE_ROOT/catalog/sources.yaml" "$KODFC_CLEANROOM_ROOT/catalog/sources.yaml"
+cp "$KODFC_SOURCE_ROOT/catalog/taxonomy.yaml" "$KODFC_CLEANROOM_ROOT/catalog/taxonomy.yaml"
+cp "$KODFC_SOURCE_ROOT/examples/end-to-end/nia-aihub-catalog.synthetic.csv" \
   "$KODFC_CLEANROOM_ROOT/input/nia-aihub-catalog.synthetic.csv"
+cd "$KODFC_CLEANROOM_ROOT"
 ```
 
 `KODFC_CLEANROOM_ROOT`는 이 튜토리얼 전용 임시 디렉터리여야 합니다. 실제
@@ -49,9 +51,9 @@ NIA가 공개한 AIHub 목록의 여섯 열 **형식만** 재현한 합성 CSV�
 
 ```bash
 kodfc catalog collect-nia-aihub \
-  "$KODFC_CLEANROOM_ROOT/input/nia-aihub-catalog.synthetic.csv" \
+  input/nia-aihub-catalog.synthetic.csv \
   --collected-at 2026-08-01 \
-  --output "$KODFC_CLEANROOM_ROOT/catalog/collected.jsonl"
+  --output catalog/collected.jsonl
 ```
 
 출력은 항상 `draft`이고 확인하지 못한 접근·이용 조건은 `unknown` 또는
@@ -61,7 +63,7 @@ kodfc catalog collect-nia-aihub \
 ## 3. validate
 
 ```bash
-kodfc catalog validate "$KODFC_CLEANROOM_ROOT/catalog/collected.jsonl"
+kodfc catalog validate catalog/collected.jsonl
 ```
 
 성공하면 `✓ ...: 유효합니다` 메시지와 종료 코드 0을 반환합니다. 이 단계는
@@ -71,12 +73,12 @@ kodfc catalog validate "$KODFC_CLEANROOM_ROOT/catalog/collected.jsonl"
 
 ```bash
 kodfc profile nia-aihub-catalog.synthetic.csv \
-  --allowed-root "$KODFC_CLEANROOM_ROOT/input" \
+  --allowed-root input \
   --dataset-id aihub-999999930 \
   --sample-size 10 \
   --seed 0 \
   --output-format json \
-  --output "$KODFC_CLEANROOM_ROOT/reports/profiles/aihub-999999930/profile.json"
+  --output reports/profiles/aihub-999999930/profile.json
 ```
 
 `--allowed-root`는 입력에 접근할 수 있는 경계입니다. 출력은 입력 디렉터리
@@ -97,10 +99,10 @@ kodfc profile nia-aihub-catalog.synthetic.csv \
 않는 전용 명령으로 새 카탈로그를 만듭니다.
 
 ```bash
-kodfc catalog link-card "$KODFC_CLEANROOM_ROOT/catalog/collected.jsonl" \
+kodfc catalog link-card catalog/collected.jsonl \
   --dataset-id aihub-999999930 \
   --card-path cards/aihub/aihub-999999930.yaml \
-  --output "$KODFC_CLEANROOM_ROOT/catalog/datasets.jsonl"
+  --output catalog/datasets.jsonl
 ```
 
 `link-card`는 `card_path`만 추가합니다. 출처, 이용 조건, `draft` 상태, 사람
@@ -110,16 +112,16 @@ kodfc catalog link-card "$KODFC_CLEANROOM_ROOT/catalog/collected.jsonl" \
 
 ```bash
 kodfc card init \
-  --repository-root "$KODFC_CLEANROOM_ROOT" \
+  --repository-root . \
   --dataset-id aihub-999999930 \
   --reviewer external-cleanroom-user \
   --reviewed-at 2026-08-01 \
   --profile-report reports/profiles/aihub-999999930/profile.json
 
 kodfc card validate \
-  "$KODFC_CLEANROOM_ROOT/cards/aihub/aihub-999999930.yaml"
+  cards/aihub/aihub-999999930.yaml
 
-kodfc repository status --repository-root "$KODFC_CLEANROOM_ROOT"
+kodfc repository status --repository-root .
 ```
 
 `--profile-report`는 저장소의 `reports/profiles/<dataset-id>/` 아래에 있는
@@ -155,12 +157,15 @@ clean-room 수락 session에서는 이 옵션을 사용하지 않습니다.
 - 현재 튜토리얼과 합성 입력 fixture의 SHA-256
 - 새 checkout·Python·OS·아키텍처·설치 방법과 동일 commit SHA
 - `catalog_collect`, `catalog_validate`, `profile`, `catalog_link_card`, `card_init`,
-  `card_validate` 정확한 순서의 명령, 종료 코드 0과 요약
+  `card_validate`, `repository_status` 정확한 순서의 명령, 종료 코드 0과 요약
 - 생성된 catalog·profile report·Fitness Card의 안전한 상대경로와 SHA-256
 - maintainer가 아닌 participant, 사람 reviewer·owner, 공개 검토 URL
 - 발견 문제와 각 처리 결과; 문제가 없으면 빈 배열
 
-검증기는 명령어 접두사, 순서, `--dataset-id`, shell 연산자/경로 이탈,
-고정 문서·fixture SHA를 검사합니다. 실제 참여자와 URL의 외부 상태는 네트워크로
-추론하지 않으며 reviewer가 공개 PR에서 대조합니다. 증거 파일이 없으면
-외부 session 수량은 0입니다.
+검증기는 각 operation의 전체 허용 문법과 인수 연결, 순서, 상대경로,
+고정 문서·fixture·실제 출력 파일 SHA-256 및 catalog/profile/card 구조를 검사합니다.
+`--help`, 알 수 없는·중복·누락 옵션, 절대경로, 경로 이탈, shell 연산자와
+출력 간 불일치를 허용하지 않습니다. 출력은 저장소 고정 상대경로의 일반
+단일-link 파일이어야 하며 카드에는 연결한 profile report SHA-256이 함께
+기록됩니다. 실제 참여자와 공개 PR/MR의 외부 상태는 네트워크로 추론하지 않으며
+reviewer가 공개 검토에서 대조합니다. 증거 파일이 없으면 외부 session 수량은 0입니다.

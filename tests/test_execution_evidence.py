@@ -148,6 +148,7 @@ def _prepare_execution_repository(
             "type": "local_profile",
             "description": "동일 입력 재현성 검토의 첫 번째 집계 보고서",
             "uri": profile_relative,
+            "sha256": "a" * 64,
         }
     )
     card["review"]["evidence"].append(
@@ -156,6 +157,7 @@ def _prepare_execution_repository(
             "type": "local_profile",
             "description": "동일 입력 재현성 검토의 두 번째 집계 보고서",
             "uri": second_profile_relative,
+            "sha256": "b" * 64,
         }
     )
 
@@ -199,6 +201,12 @@ def _prepare_execution_repository(
     second_profile_path = profile_dir / "run-2.json"
     first_profile_relative, first_profile_digest = _write_json(first_profile_path, profile)
     second_profile_relative, second_profile_digest = _write_json(second_profile_path, profile)
+    card["review"]["evidence"][-2]["sha256"] = first_profile_digest.removeprefix("sha256:")
+    card["review"]["evidence"][-1]["sha256"] = second_profile_digest.removeprefix("sha256:")
+    card_path.write_text(
+        yaml.safe_dump(card, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
     aggregate_digest = _profile_aggregate_sha256(profile)
 
     pytorch_dir = repository_root / "reports" / "pytorch-runs" / DATASET_ID

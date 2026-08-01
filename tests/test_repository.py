@@ -384,6 +384,7 @@ def test_repository_api_rejects_card_with_unsafe_local_artifact_reference(
             "type": "local_profile",
             "description": "저장소 밖 경로를 가리키는 잘못된 근거",
             "uri": "/private/profile.json",
+            "sha256": "a" * 64,
         }
     )
     card_path.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")

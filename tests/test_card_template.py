@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 
 import pytest
 
+import kodfc.card_template as card_template_module
 from kodfc.card_template import (
     create_card_draft,
     default_card_path,
@@ -107,3 +109,66 @@ def test_default_card_path_rejects_missing_parent(repository_root: Path) -> None
 
     with pytest.raises(KODFCError, match="CARD_PATH_INVALID"):
         default_card_path(repository_root, entry)
+
+
+@pytest.mark.parametrize("unsafe_kind", ["fifo", "hardlink"])
+def test_profile_reader_rejects_non_regular_or_multi_link_leaf_without_blocking(
+    tmp_path: Path,
+    unsafe_kind: str,
+) -> None:
+    relative = ("reports", "profiles", "example-korean-text", "profile.json")
+    target = tmp_path.joinpath(*relative)
+    target.parent.mkdir(parents=True)
+    if unsafe_kind == "fifo":
+        os.mkfifo(target)
+    else:
+        source = tmp_path / "source.json"
+        source.write_text("{}", encoding="utf-8")
+        os.link(source, target)
+
+    with pytest.raises(KODFCError, match="CARD_PROFILE_INVALID"):
+        card_template_module._read_repository_text(tmp_path, relative, max_bytes=1024)
+
+
+@pytest.mark.parametrize("race_kind", ["leaf", "directory", "root"])
+def test_profile_reader_rejects_path_replacement_races(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    race_kind: str,
+) -> None:
+    repository_root = tmp_path / "repository"
+    relative = ("reports", "profiles", "example-korean-text", "profile.json")
+    target = repository_root.joinpath(*relative)
+    target.parent.mkdir(parents=True)
+    target.write_text('{"stable":true}', encoding="utf-8")
+    original_read = card_template_module.os.read
+    swapped = False
+
+    def replace_after_read(file_descriptor: int, count: int) -> bytes:
+        nonlocal swapped
+        payload = original_read(file_descriptor, count)
+        if swapped:
+            return payload
+        swapped = True
+        if race_kind == "leaf":
+            moved = target.with_name("old-profile.json")
+            target.rename(moved)
+            target.write_text('{"replacement":true}', encoding="utf-8")
+        elif race_kind == "directory":
+            directory = target.parent
+            moved = directory.with_name("old-example-korean-text")
+            directory.rename(moved)
+            directory.mkdir()
+            (directory / target.name).write_text('{"replacement":true}', encoding="utf-8")
+        else:
+            moved = repository_root.with_name("old-repository")
+            repository_root.rename(moved)
+            replacement = repository_root.joinpath(*relative)
+            replacement.parent.mkdir(parents=True)
+            replacement.write_text('{"replacement":true}', encoding="utf-8")
+        return payload
+
+    monkeypatch.setattr(card_template_module.os, "read", replace_after_read)
+
+    with pytest.raises(KODFCError, match="CARD_PROFILE_INVALID"):
+        card_template_module._read_repository_text(repository_root, relative, max_bytes=1024)

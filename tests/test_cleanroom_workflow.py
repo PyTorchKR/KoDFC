@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -130,7 +131,10 @@ def test_documented_cleanroom_flow_connects_profile_and_card(
     assert card_document["review"]["status"] == "draft"
     assert card_document["review"]["level"] == "local_profile"
     assert card_document["data_profile"]["scope"] == "local_sample"
-    assert any(item.get("uri") == PROFILE_PATH for item in card_document["review"]["evidence"])
+    linked_profile = next(
+        item for item in card_document["review"]["evidence"] if item.get("uri") == PROFILE_PATH
+    )
+    assert linked_profile["sha256"] == hashlib.sha256(profile.read_bytes()).hexdigest()
     assert report_document["column_name_mode"] == "sha256"
     assert report_document["label_value_mode"] == "sha256"
 

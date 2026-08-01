@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -121,6 +122,7 @@ class _ProfileEvidenceInspection:
     path_status: CheckStatus
     suffix_status: CheckStatus
     file_status: CheckStatus
+    digest_status: CheckStatus
     schema_status: CheckStatus
     dataset_status: CheckStatus
     environment_status: CheckStatus
@@ -347,6 +349,7 @@ def _inspect_profile_evidence(
             path_status="failed",
             suffix_status="not_verifiable",
             file_status="not_verifiable",
+            digest_status="not_verifiable",
             schema_status="not_verifiable",
             dataset_status="not_verifiable",
             environment_status="not_verifiable",
@@ -360,6 +363,7 @@ def _inspect_profile_evidence(
             path_status="passed",
             suffix_status="failed",
             file_status="not_verifiable",
+            digest_status="not_verifiable",
             schema_status="not_verifiable",
             dataset_status="not_verifiable",
             environment_status="not_verifiable",
@@ -375,6 +379,7 @@ def _inspect_profile_evidence(
             path_status="passed",
             suffix_status="passed",
             file_status="failed",
+            digest_status="not_verifiable",
             schema_status="not_verifiable",
             dataset_status="not_verifiable",
             environment_status="not_verifiable",
@@ -386,11 +391,19 @@ def _inspect_profile_evidence(
 
     suffix = PurePosixPath(path.parts[-1]).suffix.casefold()
     document, validation = parse_and_validate_profile_content(snapshot.content, suffix=suffix)
+    expected_digest = evidence.get("sha256")
+    digest_status: CheckStatus = (
+        "passed"
+        if isinstance(expected_digest, str)
+        and hashlib.sha256(snapshot.content.encode("utf-8")).hexdigest() == expected_digest
+        else "failed"
+    )
     if not validation.is_valid or not isinstance(document, Mapping):
         return _ProfileEvidenceInspection(
             path_status="passed",
             suffix_status="passed",
             file_status="passed",
+            digest_status=digest_status,
             schema_status="failed",
             dataset_status="not_verifiable",
             environment_status="not_verifiable",
@@ -404,6 +417,7 @@ def _inspect_profile_evidence(
         path_status="passed",
         suffix_status="passed",
         file_status="passed",
+        digest_status=digest_status,
         schema_status="passed",
         dataset_status="passed" if document.get("dataset_id") == dataset_id else "failed",
         environment_status=(
@@ -596,6 +610,12 @@ def _profile_decision(
             tuple(item.file_status for item in evidence),
             "모든 보고서를 일반 파일로 안전하게 읽었습니다.",
             "하나 이상의 보고서가 없거나 일반 파일이 아니거나 크기 제한을 초과합니다.",
+        ),
+        _aggregate_check(
+            "PROFILE_REPORT_SHA256",
+            tuple(item.digest_status for item in evidence),
+            "모든 보고서의 현재 SHA-256이 카드에 고정된 값과 일치합니다.",
+            "하나 이상의 보고서가 카드 생성 후 교체되었거나 SHA-256이 누락되었습니다.",
         ),
         _aggregate_check(
             "PROFILE_REPORT_SCHEMA",
