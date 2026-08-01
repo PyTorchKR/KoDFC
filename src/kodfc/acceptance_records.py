@@ -27,9 +27,14 @@ type AcceptanceRecordScope = Literal[
     "catalog",
     "fitness_card",
     "profile_execution",
+    "large_profile_execution",
     "pytorch_execution",
 ]
-type ExecutionRecordScope = Literal["profile_execution", "pytorch_execution"]
+type ExecutionRecordScope = Literal[
+    "profile_execution",
+    "large_profile_execution",
+    "pytorch_execution",
+]
 type RecordKey = tuple[str, AcceptanceRecordScope]
 
 

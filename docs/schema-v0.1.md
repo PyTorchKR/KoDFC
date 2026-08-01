@@ -114,14 +114,17 @@ KODFC 검토 범위를 나타냅니다.
 
 `schemas/acceptance-record.schema.json`은 로드맵 목표 수량에 사용할 사람 검토와 owner 승인
 선언 한 건을 검증합니다. 저장 위치는 `acceptance/records.jsonl`로 고정되며 한 JSONL 행이
-한 `dataset_id`의 `catalog`, `fitness_card`, `profile_execution` 또는
+한 `dataset_id`의 `catalog`, `fitness_card`, `profile_execution`,
+`large_profile_execution` 또는
 `pytorch_execution` scope를 나타냅니다.
 
 - `catalog` assertions는 승격 `status`, 공식 출처 URL, 확인일과 사람 reviewer를 요구합니다.
 - `fitness_card` assertions는 검토 `status`, 카드에 기록된 사람 reviewer와 검토일을
   요구합니다.
 - `profile_execution` assertions는 동일 입력으로 만든 두 profile run의 메타데이터와
-  보고서·집계 SHA-256을 요구합니다.
+  보고서·집계 SHA-256 및 실행 시간·peak memory·temporary disk 사용량을 요구합니다.
+- `large_profile_execution` assertions는 같은 run 형식에 실제 보고서 규모와 자원 상한을
+  추가 적용하며 일반 profile 목표와 별도로 집계합니다.
 - `pytorch_execution` assertions는 합성 fixture와 승인 데이터 CPU run 보고서의 상대경로,
   SHA-256, 공개 CI run URL과 40자 source commit SHA를 요구합니다.
 - 공통 `provenance`는 책임 owner, 승인 시각과 pull request reference를 요구합니다.
@@ -262,7 +265,8 @@ Profile artifact 통과는 사람 검토·owner 승인을 뜻하지 않으며 �
 ### 실행 증거 스키마와 acceptance 호환성
 
 2026-08-01부터 번들 schema 목록에 `pytorch-run-report`가 추가되고 기존
-`acceptance-record` v0.1 scope에 `profile_execution`, `pytorch_execution`이 추가됩니다.
+`acceptance-record` v0.1 scope에 `profile_execution`, `large_profile_execution`,
+`pytorch_execution`이 추가됩니다.
 기존 `catalog`와 `fitness_card` 레코드의 필드·판정 의미는 바뀌지 않으며 그대로 유효합니다.
 새 scope를 모르는 이전 스키마 사본은 실행 레코드를 거부할 수 있으므로 실행 증거를 검토하는
 소비자는 저장소의 최신 v0.1 스키마로 갱신해야 합니다.
@@ -280,3 +284,10 @@ label mapping 근거를 다시 확인해 새 필드를 작성해야 합니다. �
 profile report 문서에는 영향을 주지 않습니다. 실행 보고서나 acceptance 레코드가 없으면
 기존 저장소의 구조 검증과 `catalog`/`fitness_card` 판정은 유지되고 새 실행 및 최종 목표
 수량만 0입니다.
+
+2026-08-01부터 모든 `profile_execution` run에도 `resource_usage.duration_seconds`,
+`peak_memory_bytes`, `temporary_disk_bytes`가 필수이며, 별도 `large_profile_execution`
+scope가 추가됩니다. 이전 실험 레코드는 측정값을 추정해 채우지 말고 보존된 실행 계측
+근거에서 다시 작성해야 합니다. 대규모 판정은 각 실제 보고서가 1 GiB 이상이거나 100만
+레코드 이상이고, 각 run이 1시간·8 GiB peak memory·8 GiB temporary disk 이내일 때만
+통과합니다.

@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import PurePosixPath
-from typing import Any, Final, cast
+from typing import Any, Final, Literal, cast
 
 from kodfc.acceptance import (
     AcceptanceCategoryReport,
@@ -30,10 +30,16 @@ from kodfc.validation import (
 )
 
 type ArtifactTextReader = Callable[[tuple[str, ...], int], ArtifactTextSnapshot | None]
+type ProfileExecutionScope = Literal["profile_execution", "large_profile_execution"]
 SHA256_PATTERN: Final[re.Pattern[str]] = re.compile(r"^sha256:[a-f0-9]{64}$")
 ABSOLUTE_WINDOWS_PATH: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z]:[/\\]")
 PROFILE_TARGET_COUNT = 3
+LARGE_PROFILE_TARGET_COUNT = 1
 PYTORCH_TARGET_COUNT = 2
+LARGE_PROFILE_MIN_TOTAL_SIZE_BYTES = 1 * 1024 * 1024 * 1024
+LARGE_PROFILE_MIN_RECORD_COUNT = 1_000_000
+LARGE_PROFILE_MAX_DURATION_SECONDS = 60 * 60
+LARGE_PROFILE_MAX_RESOURCE_BYTES = 8 * 1024 * 1024 * 1024
 MAX_EXECUTION_ARTIFACT_BYTES = 4 * 1024 * 1024
 AUTHORIZED_RUN_SCOPES = frozenset({"authorized_local_sample", "authorized_full_dataset"})
 PROFILE_AGGREGATE_METADATA_FIELDS = frozenset(
@@ -85,8 +91,10 @@ class ExecutionEvidenceReport:
     """실행 증거 판정과 최종 목표 교집합."""
 
     profile_execution: AcceptanceCategoryReport
+    large_profile_execution: AcceptanceCategoryReport
     pytorch_execution: AcceptanceCategoryReport
     final_profile_cards: FinalGoalIntersection
+    final_large_profile_executions: FinalGoalIntersection
     final_pytorch_cpu_examples: FinalGoalIntersection
 
     def as_dict(self) -> dict[str, object]:
@@ -94,9 +102,11 @@ class ExecutionEvidenceReport:
 
         return {
             "profile_execution": self.profile_execution.as_dict(),
+            "large_profile_execution": self.large_profile_execution.as_dict(),
             "pytorch_execution": self.pytorch_execution.as_dict(),
             "final_goal_intersections": {
                 "profile_cards": self.final_profile_cards.as_dict(),
+                "large_profile_executions": self.final_large_profile_executions.as_dict(),
                 "pytorch_cpu_examples": self.final_pytorch_cpu_examples.as_dict(),
             },
         }
@@ -114,6 +124,9 @@ class _ProfileInspection:
     same_input: bool = False
     same_aggregate: bool = False
     card_linked: bool = False
+    resource_usage_recorded: bool = False
+    large_input: bool = False
+    resource_usage_within_limits: bool = False
 
 
 @dataclass(slots=True)
@@ -163,6 +176,18 @@ def audit_execution_evidence(
         )
         for dataset_id in records.dataset_ids_for_scope("profile_execution")
     )
+    large_profile_decisions = tuple(
+        _assess_profile_execution(
+            dataset_id,
+            card=card_index.get(dataset_id),
+            records=records,
+            static_accepted=dataset_id in profile_static_ids,
+            read_text=read_text,
+            record_scope="large_profile_execution",
+            require_large=True,
+        )
+        for dataset_id in records.dataset_ids_for_scope("large_profile_execution")
+    )
     pytorch_decisions = tuple(
         _assess_pytorch_execution(
             dataset_id,
@@ -174,6 +199,7 @@ def audit_execution_evidence(
         for dataset_id in records.dataset_ids_for_scope("pytorch_execution")
     )
     profile_report = AcceptanceCategoryReport.from_decisions(profile_decisions)
+    large_profile_report = AcceptanceCategoryReport.from_decisions(large_profile_decisions)
     pytorch_report = AcceptanceCategoryReport.from_decisions(pytorch_decisions)
     published_ids = tuple(
         sorted(
@@ -194,6 +220,7 @@ def audit_execution_evidence(
     )
     return ExecutionEvidenceReport(
         profile_execution=profile_report,
+        large_profile_execution=large_profile_report,
         pytorch_execution=pytorch_report,
         final_profile_cards=FinalGoalIntersection(
             target_count=PROFILE_TARGET_COUNT,
@@ -204,6 +231,18 @@ def audit_execution_evidence(
                 (
                     "reproducible_profile_execution",
                     tuple(decision.item_id for decision in profile_report.accepted),
+                ),
+            ),
+        ),
+        final_large_profile_executions=FinalGoalIntersection(
+            target_count=LARGE_PROFILE_TARGET_COUNT,
+            component_ids=(
+                ("fitness_card_acceptance", tuple(sorted(fitness_ids))),
+                ("published_cards", published_ids),
+                ("static_profile_artifacts", tuple(sorted(profile_static_ids))),
+                (
+                    "bounded_large_profile_execution",
+                    tuple(decision.item_id for decision in large_profile_report.accepted),
                 ),
             ),
         ),
@@ -229,6 +268,8 @@ def _assess_profile_execution(
     records: AcceptanceRecordRegistry,
     static_accepted: bool,
     read_text: ArtifactTextReader,
+    record_scope: ProfileExecutionScope = "profile_execution",
+    require_large: bool = False,
 ) -> AcceptanceDecision:
     inspection = _ProfileInspection()
 
@@ -238,14 +279,15 @@ def _assess_profile_execution(
             card=card,
             inspection=inspection,
             read_text=read_text,
+            require_large=require_large,
         )
 
     approval_verified = records.execution_verified(
         dataset_id,
-        "profile_execution",
+        record_scope,
         verify,
     )
-    checks = (
+    checks: tuple[AcceptanceCheck, ...] = (
         _manual_check(
             "PROFILE_EXECUTION_APPROVAL",
             approval_verified,
@@ -313,12 +355,33 @@ def _assess_profile_execution(
             "두 실행 보고서 모두가 현재 카드의 local_profile 근거에 연결되지 않았습니다.",
         ),
         _boolean_check(
+            "PROFILE_EXECUTION_RESOURCE_USAGE",
+            inspection.resource_usage_recorded,
+            "두 run의 duration·peak memory·temporary disk 사용량이 기록되어 있습니다.",
+            "하나 이상의 run에 구조화된 resource_usage가 없습니다.",
+        ),
+        _boolean_check(
             "PROFILE_EXECUTION_STATIC_ARTIFACT",
             static_accepted,
             "연결된 profile artifact의 정적 감사를 통과했습니다.",
             "연결된 profile artifact의 정적 감사를 통과하지 못했습니다.",
         ),
     )
+    if require_large:
+        checks += (
+            _boolean_check(
+                "LARGE_PROFILE_EXECUTION_INPUT_SCALE",
+                inspection.large_input,
+                "두 실제 보고서가 1 GiB 또는 100만 레코드 규모 기준을 충족합니다.",
+                "실제 보고서가 1 GiB 또는 100만 레코드 규모 기준을 충족하지 않습니다.",
+            ),
+            _boolean_check(
+                "LARGE_PROFILE_EXECUTION_RESOURCE_LIMITS",
+                inspection.resource_usage_within_limits,
+                "두 run이 각각 1시간·8 GiB memory·8 GiB temporary disk 한도 이내입니다.",
+                "하나 이상의 run이 시간·memory·temporary disk 한도를 초과했습니다.",
+            ),
+        )
     return AcceptanceDecision(item_id=dataset_id, checks=checks)
 
 
@@ -328,6 +391,7 @@ def _inspect_profile_record(
     card: AuditableCard | None,
     inspection: _ProfileInspection,
     read_text: ArtifactTextReader,
+    require_large: bool,
 ) -> tuple[str, ...]:
     dataset_id = cast(str, record["dataset_id"])
     assertions = cast(Mapping[str, Any], record["assertions"])
@@ -377,6 +441,31 @@ def _inspect_profile_record(
     inspection.schema_valid = len(documents) == 2
     if not inspection.schema_valid:
         return ("profile run report가 profile-report 스키마 또는 불변식과 일치하지 않습니다.",)
+
+    resource_usages = [run.get("resource_usage") for run in runs]
+    inspection.resource_usage_recorded = all(
+        isinstance(resource_usage, Mapping)
+        and all(
+            field in resource_usage
+            for field in ("duration_seconds", "peak_memory_bytes", "temporary_disk_bytes")
+        )
+        for resource_usage in resource_usages
+    )
+    inspection.resource_usage_within_limits = inspection.resource_usage_recorded and all(
+        _large_profile_resource_usage_within_limits(cast(Mapping[str, Any], resource_usage))
+        for resource_usage in resource_usages
+    )
+    inspection.large_input = all(
+        (
+            isinstance(document.get("total_size_bytes"), int)
+            and cast(int, document["total_size_bytes"]) >= LARGE_PROFILE_MIN_TOTAL_SIZE_BYTES
+        )
+        or (
+            isinstance(document.get("record_count"), int)
+            and cast(int, document["record_count"]) >= LARGE_PROFILE_MIN_RECORD_COUNT
+        )
+        for document in documents
+    )
 
     metadata_matches = True
     commands: list[str] = []
@@ -456,7 +545,30 @@ def _inspect_profile_record(
             "profile run report 두 건 모두가 현재 카드의 서로 다른 local_profile "
             "evidence에 연결되지 않았습니다."
         )
+    if not inspection.resource_usage_recorded:
+        issues.append("profile run 두 건 모두에 구조화된 resource_usage가 기록되지 않았습니다.")
+    if require_large and not inspection.large_input:
+        issues.append("실제 profile report가 1 GiB 또는 100만 레코드 기준을 충족하지 않습니다.")
+    if require_large and not inspection.resource_usage_within_limits:
+        issues.append("large profile run의 시간 또는 memory·temporary disk 한도를 초과했습니다.")
     return tuple(issues)
+
+
+def _large_profile_resource_usage_within_limits(resource_usage: Mapping[str, Any]) -> bool:
+    duration = resource_usage.get("duration_seconds")
+    peak_memory = resource_usage.get("peak_memory_bytes")
+    temporary_disk = resource_usage.get("temporary_disk_bytes")
+    return (
+        isinstance(duration, (int, float))
+        and not isinstance(duration, bool)
+        and duration <= LARGE_PROFILE_MAX_DURATION_SECONDS
+        and isinstance(peak_memory, int)
+        and not isinstance(peak_memory, bool)
+        and peak_memory <= LARGE_PROFILE_MAX_RESOURCE_BYTES
+        and isinstance(temporary_disk, int)
+        and not isinstance(temporary_disk, bool)
+        and temporary_disk <= LARGE_PROFILE_MAX_RESOURCE_BYTES
+    )
 
 
 def _assess_pytorch_execution(

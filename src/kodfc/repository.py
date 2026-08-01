@@ -36,7 +36,14 @@ from kodfc.catalog import CatalogEntry, search_catalog
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
 from kodfc.errors import KODFCError
-from kodfc.execution_evidence import ExecutionEvidenceReport, audit_execution_evidence
+from kodfc.execution_evidence import (
+    LARGE_PROFILE_MAX_DURATION_SECONDS,
+    LARGE_PROFILE_MAX_RESOURCE_BYTES,
+    LARGE_PROFILE_MIN_RECORD_COUNT,
+    LARGE_PROFILE_MIN_TOTAL_SIZE_BYTES,
+    ExecutionEvidenceReport,
+    audit_execution_evidence,
+)
 from kodfc.schema_store import available_schemas, load_schema
 from kodfc.validation import (
     MAX_CARD_BYTES,
@@ -153,6 +160,11 @@ class RepositoryAuditReport:
                 "profile_report_reference_limit_per_card": MAX_PROFILE_REPORT_REFERENCES,
                 "pytorch_artifact_reference_limit_per_card": MAX_PYTORCH_ARTIFACT_REFERENCES,
                 "profile_execution_requires_two_same_input_runs": True,
+                "profile_execution_requires_resource_usage": True,
+                "large_profile_min_total_size_bytes": LARGE_PROFILE_MIN_TOTAL_SIZE_BYTES,
+                "large_profile_min_record_count": LARGE_PROFILE_MIN_RECORD_COUNT,
+                "large_profile_max_duration_seconds": LARGE_PROFILE_MAX_DURATION_SECONDS,
+                "large_profile_max_resource_bytes": LARGE_PROFILE_MAX_RESOURCE_BYTES,
                 "pytorch_execution_requires_synthetic_and_authorized_runs": True,
             },
             "read_only": True,
@@ -165,10 +177,16 @@ class RepositoryAuditReport:
                 "profile_reports": self.artifacts.profile_reports.as_dict(),
                 "pytorch_artifacts": self.artifacts.pytorch_artifacts.as_dict(),
                 "profile_execution": self.execution_evidence.profile_execution.as_dict(),
+                "large_profile_execution": (
+                    self.execution_evidence.large_profile_execution.as_dict()
+                ),
                 "pytorch_execution": self.execution_evidence.pytorch_execution.as_dict(),
             },
             "final_goal_intersections": {
                 "profile_cards": self.execution_evidence.final_profile_cards.as_dict(),
+                "large_profile_executions": (
+                    self.execution_evidence.final_large_profile_executions.as_dict()
+                ),
                 "pytorch_cpu_examples": (
                     self.execution_evidence.final_pytorch_cpu_examples.as_dict()
                 ),

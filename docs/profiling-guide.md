@@ -161,6 +161,17 @@ Markdown과 재현 명령에 함께 기록됩니다.
 생성될 디렉터리 자체를 이동할 수 있으므로, 출력 위치까지 신뢰 경계를 넘어 보장해야 하는
 환경에서는 다른 사용자가 변경할 수 없는 전용 디렉터리에서 실행해야 합니다.
 
+## 실행 자원 증거
+
+저장소 acceptance에 profile 실행을 제출할 때 각 run은 외부 실행 계측으로 확인한
+`duration_seconds`, `peak_memory_bytes`, `temporary_disk_bytes`를 `resource_usage`에
+기록해야 합니다. 프로파일 보고서 자체가 이 값을 자동 생성하거나 추정하지 않습니다.
+
+10월 규모 목표는 같은 입력·설정의 보고서 두 건을 별도 `large_profile_execution` scope로
+검토합니다. 각 실제 보고서가 1 GiB 이상 또는 100만 레코드 이상이고, 각 run이 3600초,
+peak memory 8 GiB, temporary disk 8 GiB 이내여야 합니다. 일반 profile 카드 목표와 별도
+`final_goal_intersections.large_profile_executions`에서 목표 1건으로 집계합니다.
+
 ## 해석 시 주의사항
 
 - 열·길이·라벨 통계는 `sample_size`보다 모집단이 크면 표본 통계입니다.

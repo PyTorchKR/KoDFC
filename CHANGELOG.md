@@ -38,6 +38,8 @@
 - 동일 입력 profile 2회 실행의 명령·환경·fingerprint·보고서/집계 SHA-256 재현성 audit
 - profile 실행 명령의 단일 canonical 생성, 두 보고서의 서로 다른 inode·동일 실행 context와
   카드 evidence 2건 연결 검증
+- 모든 profile run의 구조화된 자원 사용량과 1 GiB/100만 레코드 규모·1시간/8 GiB 상한을
+  검증하는 별도 `large_profile_execution` 목표 1건 교집합
 - 원본·절대경로·hostname·환경 변수·stdout을 금지하는 `pytorch-run-report` 스키마와 validator
 - 합성 fixture와 승인 데이터 CPU 실행, 현재 카드·source digest, 사람 owner·PR·CI를 대조하는 실행 acceptance
 - 승인 authority·입력 fingerprint·실제 PR/CI URL·40자 commit SHA·카드 실행환경·label mapping을

@@ -26,13 +26,14 @@ uv run kodfc repository audit --repository-root .
 - `checked_items`, `record_count`: 읽은 비어 있지 않은 행과 스키마가 유효한 고유 레코드 수
 - `is_valid`, `issue_count`, `issues`: 파일·스키마·대조 검증 결과와 한국어 오류
 
-`acceptance` 아래에는 여섯 카테고리가 있습니다.
+`acceptance` 아래에는 일곱 카테고리가 있습니다.
 
 - `catalog`: 공개 카탈로그 목표 후보
 - `fitness_cards`: 사람 검토 Fitness Card 목표 후보
 - `profile_reports`: 카드가 실제 분석 범위 또는 `local_profile` evidence를 주장한 보고서
 - `pytorch_artifacts`: `loader_verified` 또는 `baseline_verified`를 주장한 카드의 예제
 - `profile_execution`: 같은 입력으로 만든 독립 실행 보고서 두 건의 재현성 증거
+- `large_profile_execution`: 같은 입력의 대규모 profile 두 건과 제한 내 자원 사용 증거
 - `pytorch_execution`: 합성 fixture와 승인된 실제 데이터 범위의 CPU 실행 증거
 
 최상위 `final_goal_intersections`는 정적 artifact 수량을 최종 목표로 오인하지 않도록 다음
@@ -40,6 +41,8 @@ uv run kodfc repository audit --repository-root .
 
 - `profile_cards`: Fitness Card acceptance ∩ `published` ∩ 정적 profile artifact ∩
   동일 입력 2회 재현성
+- `large_profile_executions`: Fitness Card acceptance ∩ `published` ∩ 정적 profile artifact ∩
+  제한 내 대규모 동일 입력 2회 실행
 - `pytorch_cpu_examples`: Fitness Card acceptance ∩ `loader_verified`/`baseline_verified` ∩
   정적 PyTorch artifact ∩ 합성+승인 범위 CPU 실행
 
@@ -67,8 +70,8 @@ card snapshot이 모두 유효하면 종료 코드 `0`, 셋 중 하나에 문제
 
 audit는 저장소 루트 아래의 `acceptance/records.jsonl`만 읽습니다. 다른 경로를 인자로
 받거나 검색하지 않습니다. 한 행은 한 `dataset_id`의 `catalog`, `fitness_card`,
-`profile_execution`, `pytorch_execution` scope 하나를 나타냅니다. 동일한 `dataset_id`와
-`scope` 조합은 중복될 수 없습니다.
+`profile_execution`, `large_profile_execution`, `pytorch_execution` scope 하나를
+나타냅니다. 동일한 `dataset_id`와 `scope` 조합은 중복될 수 없습니다.
 
 카탈로그 검토 예시는 다음과 같습니다.
 
@@ -85,9 +88,11 @@ Fitness Card 검토 예시는 다음과 같습니다.
 실행 scope의 전체 형식은 길이가 크므로 예시 레코드를 golden ledger에 넣지 않습니다.
 `profile_execution.assertions.runs`에는 정확히 두 run의 `report_path`, `report_sha256`,
 `executed_at`, 안전한 `kodfc profile` 명령, 실행환경, `input_fingerprint`, 집계 결과의
-`aggregate_sha256`을 기록합니다. `pytorch_execution.assertions.runs`에는 정확히 두
+`aggregate_sha256`과 `resource_usage`를 기록합니다. `large_profile_execution`도 같은 run
+형식을 사용하지만 일반 profile 목표와 별도 scope로 승인합니다.
+`pytorch_execution.assertions.runs`에는 정확히 두
 `pytorch-run-report`의 상대경로·SHA-256, 공개 CI run URL과 40자 lowercase source commit
-SHA를 기록합니다. 두 scope 모두 사람 `reviewer`, `reviewed_at`과 공통 owner·PR 승인
+SHA를 기록합니다. 모든 execution scope는 사람 `reviewer`, `reviewed_at`과 공통 owner·PR 승인
 provenance가 필수입니다. PR은 숫자 ID가 있는 실제 pull/merge request 형태의 HTTPS URL이어야
 하며 `example.com` 같은 예약 예시 host는 증거로 인정하지 않습니다.
 
@@ -148,11 +153,20 @@ Profile 실행 레코드는 두 JSON 보고서를 `reports/profiles/<dataset-id>
 - 두 보고서의 입력 fingerprint가 같고 실행 메타데이터를 제외한 모든 집계 결과가 같음
 - ledger의 `aggregate_sha256`이 실제 정규 JSON 집계 SHA-256과 같음
 - 공개 해시 모드이며 두 보고서 모두 현재 카드의 서로 다른 `local_profile` evidence에 연결됨
+- 각 run에 `duration_seconds`, `peak_memory_bytes`, `temporary_disk_bytes`가 구조화되어 기록됨
 
 `report_sha256`은 저장된 UTF-8 파일 바이트의 SHA-256입니다. `aggregate_sha256`은 보고서에서
 `schema_version`, `tool_version`, `dataset_id`, `execution_environment`, `input_fingerprint`,
 `input_path`, `reproduction_command`를 제외하고, 나머지 객체를 key 정렬·공백 없는 UTF-8
 JSON으로 직렬화한 바이트의 SHA-256입니다. 두 값 모두 `sha256:<64 lowercase hex>` 형식입니다.
+
+`large_profile_execution`은 위 조건을 모두 재사용하되 일반 `profile_execution` 수량과
+분리합니다. 두 실제 보고서가 각각 `total_size_bytes >= 1,073,741,824` 또는
+`record_count >= 1,000,000`을 만족해야 합니다. 각 run은 `duration_seconds <= 3600`,
+`peak_memory_bytes <= 8,589,934,592`, `temporary_disk_bytes <= 8,589,934,592`여야 합니다.
+규모는 ledger 선언이 아니라 다시 읽은 실제 profile report 값으로 판정합니다. 최종 목표
+1건은 `final_goal_intersections.large_profile_executions`에서만 계산하며 일반 profile 카드
+목표 3건의 달성 수치와 합치지 않습니다.
 
 PyTorch 실행 레코드는 `reports/pytorch-runs/<dataset-id>/` 아래 정확히 두 JSON 보고서를
 읽습니다. 한 건은 `synthetic_fixture`, 다른 한 건은 `authorized_local_sample` 또는
@@ -281,5 +295,6 @@ payload = report.as_dict()
 profile_ids = report.artifacts.profile_reports.as_dict()["accepted_ids"]
 pytorch_exclusions = report.artifacts.pytorch_artifacts.excluded
 final_profile_ids = report.execution_evidence.final_profile_cards.accepted_ids
+final_large_profile_ids = report.execution_evidence.final_large_profile_executions.accepted_ids
 final_cpu_ids = report.execution_evidence.final_pytorch_cpu_examples.accepted_ids
 ```

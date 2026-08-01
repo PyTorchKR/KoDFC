@@ -47,7 +47,11 @@ def _write_records(path: Path, records: list[dict[str, Any]]) -> None:
     )
 
 
-def _profile_document() -> dict[str, Any]:
+def _profile_document(
+    *,
+    large_input: bool = False,
+    large_record_count: bool = False,
+) -> dict[str, Any]:
     document = json.loads(
         (FIXTURES / "profile-report-v0.1-legacy.json").read_text(encoding="utf-8")
     )
@@ -60,8 +64,25 @@ def _profile_document() -> dict[str, Any]:
         "platform_release": "6.8.0",
         "platform_machine": "x86_64",
     }
+    if large_input:
+        document["total_size_bytes"] = 1024 * 1024 * 1024
+        document["files"][0]["size_bytes"] = document["total_size_bytes"]
+        document["limits"]["max_total_bytes"] = 2 * 1024 * 1024 * 1024
+        document["limits"]["max_file_bytes"] = 2 * 1024 * 1024 * 1024
+    if large_record_count:
+        document["record_count"] = 1_000_000
+        document["files"][0]["record_count"] = 1_000_000
+        document["duplicate_signal"]["unique_record_count"] = 999_999
+        document["duplicate_signal"]["duplicate_record_count"] = 1
+        document["duplicate_signal"]["duplicate_ratio"] = 0.000001
     command = shlex.split(document["reproduction_command"])
     command[-1] = document["input_path"]
+    if large_input:
+        for option, field in (
+            ("--max-total-bytes", "max_total_bytes"),
+            ("--max-file-bytes", "max_file_bytes"),
+        ):
+            command[command.index(option) + 1] = str(document["limits"][field])
     separator = command.index("--")
     command[separator:separator] = ["--dataset-id", DATASET_ID]
     document["reproduction_command"] = shlex.join(command)
@@ -109,6 +130,9 @@ def _prepare_execution_repository(
     repository_root: Path,
     *,
     authorized_scope: str = "authorized_local_sample",
+    include_large_profile: bool = False,
+    large_input: bool = False,
+    large_record_count: bool = False,
 ) -> dict[str, Path]:
     card_path = repository_root / "cards" / "community" / f"{DATASET_ID}.yaml"
     card = yaml.safe_load(card_path.read_text(encoding="utf-8"))
@@ -166,7 +190,10 @@ def _prepare_execution_repository(
         encoding="utf-8",
     )
 
-    profile = _profile_document()
+    profile = _profile_document(
+        large_input=large_input,
+        large_record_count=large_record_count,
+    )
     profile_dir = repository_root / "reports" / "profiles" / DATASET_ID
     first_profile_path = profile_dir / "run-1.json"
     second_profile_path = profile_dir / "run-2.json"
@@ -228,6 +255,11 @@ def _prepare_execution_repository(
                         "environment": environment,
                         "input_fingerprint": fingerprint,
                         "aggregate_sha256": aggregate_digest,
+                        "resource_usage": {
+                            "duration_seconds": 120.5,
+                            "peak_memory_bytes": 1024 * 1024 * 1024,
+                            "temporary_disk_bytes": 512 * 1024 * 1024,
+                        },
                     },
                     {
                         "report_path": second_profile_relative,
@@ -237,6 +269,11 @@ def _prepare_execution_repository(
                         "environment": environment,
                         "input_fingerprint": fingerprint,
                         "aggregate_sha256": aggregate_digest,
+                        "resource_usage": {
+                            "duration_seconds": 125.25,
+                            "peak_memory_bytes": 1024 * 1024 * 1024,
+                            "temporary_disk_bytes": 512 * 1024 * 1024,
+                        },
                     },
                 ],
             },
@@ -267,6 +304,20 @@ def _prepare_execution_repository(
             "provenance": _approval("pytorch-review-owner", "2026-08-03T10:00:00+09:00"),
         },
     ]
+    if include_large_profile:
+        large_record = json.loads(json.dumps(records[1]))
+        large_record["scope"] = "large_profile_execution"
+        large_record["assertions"]["reviewer"] = "human-large-profile-reviewer"
+        for run in large_record["assertions"]["runs"]:
+            run["resource_usage"] = {
+                "duration_seconds": 3600,
+                "peak_memory_bytes": 8 * 1024 * 1024 * 1024,
+                "temporary_disk_bytes": 8 * 1024 * 1024 * 1024,
+            }
+        large_record["provenance"] = _approval(
+            "large-profile-review-owner", "2026-08-03T11:00:00+09:00"
+        )
+        records.append(large_record)
     acceptance_dir = repository_root / "acceptance"
     acceptance_dir.mkdir()
     (acceptance_dir / "records.jsonl").write_text(
@@ -303,7 +354,113 @@ def test_repository_audit_accepts_reproducible_profile_and_authorized_cpu_eviden
         DATASET_ID
     ]
     assert payload["final_goal_intersections"]["profile_cards"]["target_count"] == 3
+    assert payload["acceptance"]["large_profile_execution"]["accepted_count"] == 0
+    assert payload["final_goal_intersections"]["large_profile_executions"]["target_count"] == 1
+    assert payload["final_goal_intersections"]["large_profile_executions"]["accepted_count"] == 0
     assert payload["final_goal_intersections"]["pytorch_cpu_examples"]["target_count"] == 2
+
+
+@pytest.mark.parametrize(
+    ("large_input", "large_record_count"),
+    [(True, False), (False, True)],
+)
+def test_repository_audit_accepts_bounded_large_profile_execution_separately(
+    repository_root: Path,
+    large_input: bool,
+    large_record_count: bool,
+) -> None:
+    _prepare_execution_repository(
+        repository_root,
+        include_large_profile=True,
+        large_input=large_input,
+        large_record_count=large_record_count,
+    )
+
+    report = _service(repository_root).audit_repository()
+    payload = report.as_dict()
+
+    assert report.is_valid
+    assert report.execution_evidence.large_profile_execution.as_dict()["accepted_ids"] == [
+        DATASET_ID
+    ]
+    assert payload["acceptance"]["profile_execution"]["accepted_count"] == 1
+    assert payload["acceptance"]["large_profile_execution"]["accepted_count"] == 1
+    assert payload["final_goal_intersections"]["profile_cards"]["target_count"] == 3
+    assert payload["final_goal_intersections"]["large_profile_executions"] == {
+        "target_count": 1,
+        "accepted_count": 1,
+        "remaining_count": 0,
+        "accepted_ids": [DATASET_ID],
+        "intersection": {
+            "fitness_card_acceptance": [DATASET_ID],
+            "published_cards": [DATASET_ID],
+            "static_profile_artifacts": [DATASET_ID],
+            "bounded_large_profile_execution": [DATASET_ID],
+        },
+    }
+
+
+def test_repository_audit_rejects_large_profile_claim_below_actual_scale(
+    repository_root: Path,
+) -> None:
+    _prepare_execution_repository(repository_root, include_large_profile=True)
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.large_profile_execution.excluded[0]
+
+    assert _statuses(decision)["LARGE_PROFILE_EXECUTION_INPUT_SCALE"] == "failed"
+    assert (
+        report.as_dict()["final_goal_intersections"]["large_profile_executions"]["accepted_count"]
+        == 0
+    )
+
+
+def test_repository_audit_requires_resource_usage_on_every_profile_run(
+    repository_root: Path,
+) -> None:
+    _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    profile_record = next(record for record in records if record["scope"] == "profile_execution")
+    del profile_record["assertions"]["runs"][0]["resource_usage"]
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+
+    assert not report.acceptance_records.is_valid
+    assert any(
+        "스키마와 일치하지 않습니다" in issue.message for issue in report.acceptance_records.issues
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("duration_seconds", 3600.001),
+        ("peak_memory_bytes", 8 * 1024 * 1024 * 1024 + 1),
+        ("temporary_disk_bytes", 8 * 1024 * 1024 * 1024 + 1),
+    ],
+)
+def test_repository_audit_rejects_large_profile_resource_limit_overrun(
+    repository_root: Path,
+    field: str,
+    value: int | float,
+) -> None:
+    _prepare_execution_repository(
+        repository_root,
+        include_large_profile=True,
+        large_input=True,
+    )
+    ledger_path, records = _load_records(repository_root)
+    large_record = next(
+        record for record in records if record["scope"] == "large_profile_execution"
+    )
+    large_record["assertions"]["runs"][0]["resource_usage"][field] = value
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.large_profile_execution.excluded[0]
+
+    assert _statuses(decision)["LARGE_PROFILE_EXECUTION_RESOURCE_LIMITS"] == "failed"
 
 
 def test_repository_audit_accepts_canonically_quoted_profile_input(
@@ -650,7 +807,10 @@ def test_empty_repository_ledger_keeps_execution_and_final_counts_zero(
 
     assert payload["acceptance"]["profile_execution"]["total_count"] == 0
     assert payload["acceptance"]["profile_execution"]["accepted_count"] == 0
+    assert payload["acceptance"]["large_profile_execution"]["total_count"] == 0
+    assert payload["acceptance"]["large_profile_execution"]["accepted_count"] == 0
     assert payload["acceptance"]["pytorch_execution"]["total_count"] == 0
     assert payload["acceptance"]["pytorch_execution"]["accepted_count"] == 0
     assert payload["final_goal_intersections"]["profile_cards"]["accepted_count"] == 0
+    assert payload["final_goal_intersections"]["large_profile_executions"]["accepted_count"] == 0
     assert payload["final_goal_intersections"]["pytorch_cpu_examples"]["accepted_count"] == 0

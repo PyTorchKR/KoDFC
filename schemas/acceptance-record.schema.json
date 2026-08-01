@@ -29,6 +29,7 @@
         "catalog",
         "fitness_card",
         "profile_execution",
+        "large_profile_execution",
         "pytorch_execution"
       ]
     },
@@ -55,6 +56,25 @@
         "properties": {
           "assertions": {
             "$ref": "#/$defs/catalog_assertions"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "large_profile_execution"
+          }
+        },
+        "required": [
+          "scope"
+        ]
+      },
+      "then": {
+        "properties": {
+          "assertions": {
+            "$ref": "#/$defs/profile_execution_assertions"
           }
         }
       }
@@ -234,7 +254,8 @@
         "command",
         "environment",
         "input_fingerprint",
-        "aggregate_sha256"
+        "aggregate_sha256",
+        "resource_usage"
       ],
       "properties": {
         "report_path": {
@@ -262,6 +283,35 @@
         },
         "aggregate_sha256": {
           "$ref": "#/$defs/sha256"
+        },
+        "resource_usage": {
+          "$ref": "#/$defs/resource_usage"
+        }
+      }
+    },
+    "resource_usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "duration_seconds",
+        "peak_memory_bytes",
+        "temporary_disk_bytes"
+      ],
+      "properties": {
+        "duration_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 604800
+        },
+        "peak_memory_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 281474976710656
+        },
+        "temporary_disk_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 281474976710656
         }
       }
     },
