@@ -9,6 +9,7 @@
 - Dataset Fitness Card JSON Schema v0.1
 - 로컬 프로파일 집계 보고서 JSON Schema v0.1
 - 카탈로그·카드 검증, 카탈로그 검색과 카드 초안 CLI
+- argparse 사용법 오류의 한국어 출력과 잘못 입력한 값·절대경로 비노출
 - JSON·CSV 메타데이터 수집·정규화 프레임워크와 CLI
 - 저장된 JSON·CSV만 처리하는 AIHub 고정 snapshot offline adapter와 전용 CLI
 - NIA 공공데이터포털의 공식 AIHub 데이터셋 정보 6열 CSV를 읽는 고정 형식 offline adapter

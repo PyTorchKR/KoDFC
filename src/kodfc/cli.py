@@ -19,6 +19,7 @@ from kodfc.card_template import (
 )
 from kodfc.catalog import load_catalog, search_catalog
 from kodfc.catalog_links import link_card_in_catalog
+from kodfc.cli_parser import KoreanArgumentParser
 from kodfc.collector_workflow import (
     CollectionWorkflowResult,
     collect_aihub_snapshot_from_file,
@@ -340,7 +341,7 @@ def _add_repository_root(parser: argparse.ArgumentParser) -> None:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = KoreanArgumentParser(
         prog="kodfc",
         description="한국 공공 AI 데이터셋 카탈로그와 Fitness Card를 관리합니다.",
     )

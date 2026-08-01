@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import pytest
+
+from kodfc.cli import main
+from kodfc.mcp_server import main as mcp_main
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected_message", "hidden_values"),
+    [
+        (
+            ("catalog", "validate"),
+            "필수 인수가 누락되었습니다: path",
+            (),
+        ),
+        (
+            ("profile", "/private/kodfc-secret/input.csv"),
+            "필수 인수가 누락되었습니다: --allowed-root",
+            ("/private/kodfc-secret/input.csv",),
+        ),
+        (
+            ("/private/kodfc-secret/비밀-subcommand",),
+            "인수 command: 허용되지 않은 값입니다.",
+            ("/private/kodfc-secret/비밀-subcommand",),
+        ),
+        (
+            (
+                "catalog",
+                "collect-aihub",
+                "/private/kodfc-secret/input.json",
+                "--format",
+                "/private/kodfc-secret/choice",
+                "--collected-at",
+                "2026-08-01",
+            ),
+            "인수 --format: 허용되지 않은 값입니다.",
+            (
+                "/private/kodfc-secret/input.json",
+                "/private/kodfc-secret/choice",
+            ),
+        ),
+        (
+            (
+                "repository",
+                "search",
+                "--repository-root",
+                ".",
+                "--limit",
+                "/private/kodfc-secret/integer",
+            ),
+            "인수 --limit: 정수가 필요합니다.",
+            ("/private/kodfc-secret/integer",),
+        ),
+        (
+            (
+                "repository",
+                "status",
+                "--repository-root",
+                ".",
+                "--unknown",
+                "/private/kodfc-secret/value",
+            ),
+            "인식할 수 없는 인수가 있습니다.",
+            ("--unknown", "/private/kodfc-secret/value"),
+        ),
+    ],
+)
+def test_kodfc_parser_errors_are_korean_and_do_not_repeat_input(
+    arguments: Sequence[str],
+    expected_message: str,
+    hidden_values: Sequence[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as captured:
+        main(arguments)
+
+    output = capsys.readouterr()
+    assert captured.value.code == 2
+    assert output.out == ""
+    assert output.err.startswith("사용법: kodfc ")
+    assert expected_message in output.err
+    assert " error: " not in output.err
+    assert "the following arguments are required" not in output.err
+    assert "invalid choice" not in output.err
+    assert "invalid int value" not in output.err
+    for hidden_value in hidden_values:
+        assert hidden_value not in output.err
+
+
+def test_mcp_parser_uses_same_safe_korean_integer_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    hidden_value = "/private/kodfc-secret/mcp-integer"
+
+    with pytest.raises(SystemExit) as captured:
+        mcp_main(["--repository-root", ".", "--max-results", hidden_value])
+
+    output = capsys.readouterr()
+    assert captured.value.code == 2
+    assert output.out == ""
+    assert output.err.startswith("사용법: kodfc-mcp ")
+    assert "인수 --max-results: 정수가 필요합니다." in output.err
+    assert hidden_value not in output.err

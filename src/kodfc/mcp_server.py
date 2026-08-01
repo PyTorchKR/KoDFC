@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 from collections.abc import Sequence
@@ -14,6 +13,7 @@ from mcp.server.mcpserver.exceptions import ResourceError, ResourceNotFoundError
 from mcp.types import ToolAnnotations
 
 from kodfc import __version__
+from kodfc.cli_parser import KoreanArgumentParser
 from kodfc.errors import KODFCError
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 
@@ -234,7 +234,7 @@ def _resource_error(error: KODFCError) -> ResourceError:
 def main(argv: Sequence[str] | None = None) -> int:
     """``kodfc-mcp`` 진입점."""
 
-    parser = argparse.ArgumentParser(
+    parser = KoreanArgumentParser(
         prog="kodfc-mcp",
         description="KODFC 읽기 전용 MCP 실험판을 stdio로 실행합니다.",
     )

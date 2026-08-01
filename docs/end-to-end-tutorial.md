@@ -143,6 +143,7 @@ JSON/YAML 일반 파일만 받습니다. symlink, 경로 이탈, 스키마·집�
 | card init/profile 연결 | `CARD_PROFILE_*`, `CARD_EXISTS` | 2 | report 내용·절대경로 미표시 |
 | card validate | `문제 N개` | 1 | 스키마/의미 위치만 표시 |
 | repository status | `is_valid: false` | 1 | 저장소 상대경로 위치만 표시 |
+| CLI 인수 해석 | 필수 인수 누락, 허용되지 않은 값, 정수 형식 오류 | 2 | 잘못 입력한 값·절대경로 미표시 |
 
 정상 완료는 종료 코드 0입니다. argparse 사용법 오류도 종료 코드 2를 사용합니다.
 `--allow-partial`을 명시한 collect는 제외된 행이 있어도 0을 반환할 수 있으므로,
