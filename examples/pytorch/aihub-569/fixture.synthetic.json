@@ -28,12 +28,10 @@
               "question_id": "question-06",
               "question": "교육 장소 후보 중 두 번째는 무엇인가?",
               "is_impossible": false,
-              "answers": [
-                {
-                  "text": "회의실",
-                  "options": ["강당", "회의실", "도서관"]
-                }
-              ]
+              "answers": {
+                "text": "회의실",
+                "options": ["강당", "회의실", "도서관"]
+              }
             }
           ]
         },
@@ -122,12 +120,10 @@
               "question_id": "question-02",
               "question": "신청 절차는 어떻게 되는가?",
               "is_impossible": false,
-              "answers": [
-                {
-                  "answer_start": 7,
-                  "text": "누리집 접수 후 확인 메일 수신"
-                }
-              ]
+              "answers": {
+                "answer_start": 7,
+                "text": "누리집 접수 후 확인 메일 수신"
+              }
             }
           ]
         }

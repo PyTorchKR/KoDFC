@@ -90,8 +90,13 @@ def _normalise_answer(qa: Mapping[str, object], field: str) -> tuple[str, int | 
         return _answer_from_mapping(answer, f"{field}.answers[0]")
 
     answers = _mapping(value, f"{field}.answers")
-    texts = _sequence(answers.get("text"), f"{field}.answers.text")
-    starts = _sequence(answers.get("answer_start"), f"{field}.answers.answer_start")
+    text_value = answers.get("text")
+    start_value = answers.get("answer_start")
+    if isinstance(text_value, str):
+        return _answer_from_mapping(answers, f"{field}.answers")
+
+    texts = _sequence(text_value, f"{field}.answers.text")
+    starts = _sequence(start_value, f"{field}.answers.answer_start")
     if len(texts) != 1 or len(starts) != 1:
         raise ValueError(f"{field}.answers의 text와 answer_start는 원소가 하나여야 합니다.")
     return (
