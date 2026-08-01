@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
@@ -12,8 +12,10 @@ import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 from yaml.nodes import MappingNode, Node, SequenceNode
 
+from kodfc.artifact_paths import PROFILE_SUFFIXES, PYTORCH_SUFFIXES, inspect_artifact_path
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
+from kodfc.profile_invariants import validate_profile_report_invariants
 from kodfc.schema_store import load_schema
 
 MAX_CATALOG_BYTES = 64 * 1024 * 1024
@@ -419,6 +421,71 @@ def _validate_card_public_urls(card: object) -> list[ValidationIssue]:
     return issues
 
 
+def _validate_card_artifact_paths(card: object) -> list[ValidationIssue]:
+    """카드의 로컬 artifact 참조를 파일 시스템 접근 없이 검증한다."""
+
+    if not isinstance(card, dict):
+        return []
+    dataset_id = card.get("dataset_id")
+    if not isinstance(dataset_id, str):
+        return []
+
+    issues: list[ValidationIssue] = []
+    review = card.get("review")
+    evidence = review.get("evidence") if isinstance(review, dict) else None
+    if isinstance(evidence, list):
+        expected_prefix = ("reports", "profiles", dataset_id)
+        for index, item in enumerate(evidence):
+            if not isinstance(item, dict) or item.get("type") != "local_profile":
+                continue
+            uri = item.get("uri")
+            if uri is None:
+                continue
+            inspection = inspect_artifact_path(
+                uri,
+                expected_prefix=expected_prefix,
+                supported_suffixes=PROFILE_SUFFIXES,
+            )
+            if not inspection.expected_root or not inspection.supported_suffix:
+                issues.append(
+                    ValidationIssue(
+                        location=f"review.evidence.{index}.uri",
+                        message=(
+                            "local_profile uri는 reports/profiles/<dataset_id>/ 아래의 "
+                            "안전한 JSON/YAML 저장소 상대경로여야 합니다."
+                        ),
+                    )
+                )
+
+    pytorch = card.get("pytorch")
+    artifacts = pytorch.get("artifacts") if isinstance(pytorch, dict) else None
+    if isinstance(artifacts, list):
+        expected_prefix = ("examples", "pytorch", dataset_id)
+        for index, item in enumerate(artifacts):
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("kind")
+            path = item.get("path")
+            if not isinstance(kind, str) or kind not in PYTORCH_SUFFIXES:
+                continue
+            inspection = inspect_artifact_path(
+                path,
+                expected_prefix=expected_prefix,
+                supported_suffixes=PYTORCH_SUFFIXES[kind],
+            )
+            if not inspection.expected_root or not inspection.supported_suffix:
+                issues.append(
+                    ValidationIssue(
+                        location=f"pytorch.artifacts.{index}.path",
+                        message=(
+                            "PyTorch artifact path는 examples/pytorch/<dataset_id>/ 아래의 "
+                            "안전한 kind별 저장소 상대경로여야 합니다."
+                        ),
+                    )
+                )
+    return issues
+
+
 def parse_and_validate_card_content(
     content: str,
     *,
@@ -463,6 +530,7 @@ def parse_and_validate_card_content(
     issues = _validate_instance(instance, schema_name="fitness-card")
     issues.extend(_validate_evidence_integrity(instance))
     issues.extend(_validate_card_public_urls(instance))
+    issues.extend(_validate_card_artifact_paths(instance))
     return instance, ValidationReport(checked_items=1, issues=tuple(issues))
 
 
@@ -537,6 +605,11 @@ def parse_and_validate_profile_content(
         )
 
     issues = _validate_instance(instance, schema_name="profile-report")
+    if not issues and isinstance(instance, Mapping):
+        issues.extend(
+            ValidationIssue(location=issue.location, message=issue.message)
+            for issue in validate_profile_report_invariants(instance)
+        )
     return instance, ValidationReport(checked_items=1, issues=tuple(issues))
 
 

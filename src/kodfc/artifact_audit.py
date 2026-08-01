@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -15,6 +14,11 @@ from kodfc.acceptance import (
     AcceptanceCheck,
     AcceptanceDecision,
 )
+from kodfc.artifact_paths import (
+    PROFILE_SUFFIXES,
+    PYTORCH_SUFFIXES,
+    inspect_artifact_path,
+)
 from kodfc.validation import MAX_PROFILE_REPORT_BYTES, parse_and_validate_profile_content
 
 type CheckStatus = Literal["passed", "failed", "not_verifiable"]
@@ -23,20 +27,9 @@ type ArtifactFileInspector = Callable[[tuple[str, ...]], ArtifactFileSnapshot | 
 
 PROFILE_REVIEW_LEVELS = frozenset({"local_profile", "baseline"})
 PYTORCH_VERIFIED_STATUSES = frozenset({"loader_verified", "baseline_verified"})
-PROFILE_SUFFIXES = frozenset({".json", ".yaml", ".yml"})
+PYTORCH_AUDIT_STATUSES = PYTORCH_VERIFIED_STATUSES | {"planned"}
 MAX_PROFILE_REPORT_REFERENCES = 16
 MAX_PYTORCH_ARTIFACT_REFERENCES = 32
-PYTORCH_SUFFIXES = {
-    "dataset": frozenset({".py"}),
-    "dataloader": frozenset({".py"}),
-    "notebook": frozenset({".ipynb"}),
-    "baseline": frozenset({".py", ".ipynb"}),
-    "report": frozenset({".json", ".yaml", ".yml", ".md"}),
-    "other": frozenset({".py", ".ipynb", ".json", ".yaml", ".yml", ".md", ".txt"}),
-}
-MAX_ARTIFACT_PATH_LENGTH = 4_096
-MAX_ARTIFACT_PATH_DEPTH = 16
-_PATH_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,14 +117,6 @@ class ArtifactAuditReport:
 
 
 @dataclass(frozen=True, slots=True)
-class _PathInspection:
-    expected_root: bool
-    supported_suffix: bool
-    canonical_path: str | None
-    parts: tuple[str, ...] | None
-
-
-@dataclass(frozen=True, slots=True)
 class _ProfileEvidenceInspection:
     path_status: CheckStatus
     suffix_status: CheckStatus
@@ -150,6 +135,7 @@ class _ProfileCandidate:
     card: AuditableCard
     review_status_eligible: bool
     review_level_eligible: bool
+    profile_scope_eligible: bool
     evidence_count: int
     reference_limit_passed: bool
     evidence: tuple[_ProfileEvidenceInspection, ...]
@@ -297,6 +283,14 @@ def _inspect_profile_candidate(
     review_mapping = cast(Mapping[str, Any], review) if isinstance(review, Mapping) else {}
     review_status_eligible = review_mapping.get("status") in ELIGIBLE_CARD_STATUSES
     review_level_eligible = review_mapping.get("level") in PROFILE_REVIEW_LEVELS
+    data_profile = card.get("data_profile")
+    data_profile_mapping = (
+        cast(Mapping[str, Any], data_profile) if isinstance(data_profile, Mapping) else {}
+    )
+    profile_scope_eligible = data_profile_mapping.get("scope") in {
+        "local_sample",
+        "full_dataset",
+    }
     evidence_value = review_mapping.get("evidence")
     evidence_items = evidence_value if isinstance(evidence_value, list) else []
     local_profile_evidence = tuple(
@@ -326,6 +320,7 @@ def _inspect_profile_candidate(
         card=card_snapshot,
         review_status_eligible=review_status_eligible,
         review_level_eligible=review_level_eligible,
+        profile_scope_eligible=profile_scope_eligible,
         evidence_count=len(local_profile_evidence),
         reference_limit_passed=reference_limit_passed,
         evidence=inspected,
@@ -339,7 +334,7 @@ def _inspect_profile_evidence(
     expected_prefix: tuple[str, ...],
     read_text: ArtifactTextReader,
 ) -> _ProfileEvidenceInspection:
-    path = _inspect_path(
+    path = inspect_artifact_path(
         evidence.get("uri"),
         expected_prefix=expected_prefix,
         supported_suffixes=PROFILE_SUFFIXES,
@@ -436,7 +431,7 @@ def _inspect_pytorch_candidate(
     pytorch_mapping = cast(Mapping[str, Any], pytorch) if isinstance(pytorch, Mapping) else {}
     status_value = pytorch_mapping.get("status")
     status = status_value if isinstance(status_value, str) else None
-    if status not in PYTORCH_VERIFIED_STATUSES:
+    if status not in PYTORCH_AUDIT_STATUSES:
         return None
 
     environments_value = pytorch_mapping.get("tested_environments")
@@ -481,7 +476,7 @@ def _inspect_pytorch_artifact(
     kind_value = artifact.get("kind")
     kind = kind_value if isinstance(kind_value, str) else None
     supported_suffixes = PYTORCH_SUFFIXES.get(kind or "", frozenset())
-    path = _inspect_path(
+    path = inspect_artifact_path(
         artifact.get("path"),
         expected_prefix=expected_prefix,
         supported_suffixes=supported_suffixes,
@@ -558,6 +553,12 @@ def _profile_decision(
             "review.level이 실제 로컬 분석 범위를 나타내지 않습니다.",
         ),
         _check(
+            "PROFILE_DATA_PROFILE_SCOPE",
+            "passed" if candidate.profile_scope_eligible else "failed",
+            "data_profile.scope가 local_sample 또는 full_dataset입니다.",
+            "data_profile.scope가 실제 로컬 분석 범위를 나타내지 않습니다.",
+        ),
+        _check(
             "PROFILE_EVIDENCE_PRESENT",
             "passed" if candidate.evidence_count else "failed",
             "local_profile evidence가 연결되어 있습니다.",
@@ -596,8 +597,8 @@ def _profile_decision(
         _aggregate_check(
             "PROFILE_REPORT_SCHEMA",
             tuple(item.schema_status for item in evidence),
-            "모든 보고서가 profile-report 스키마와 일치합니다.",
-            "하나 이상의 보고서가 profile-report 스키마와 일치하지 않습니다.",
+            "모든 보고서가 profile-report 스키마와 교차 필드 불변식에 일치합니다.",
+            "하나 이상의 보고서가 profile-report 스키마 또는 교차 필드 불변식에 일치하지 않습니다.",
         ),
         _aggregate_check(
             "PROFILE_DATASET_ID",
@@ -713,41 +714,6 @@ def _pytorch_decision(
         ),
     )
     return AcceptanceDecision(item_id=candidate.card.dataset_id, checks=checks)
-
-
-def _inspect_path(
-    value: object,
-    *,
-    expected_prefix: tuple[str, ...],
-    supported_suffixes: frozenset[str],
-) -> _PathInspection:
-    if not isinstance(value, str) or not value or len(value) > MAX_ARTIFACT_PATH_LENGTH:
-        return _PathInspection(False, False, None, None)
-    if "\\" in value or "?" in value or "#" in value or any(ord(char) < 32 for char in value):
-        return _PathInspection(False, False, None, None)
-
-    candidate = PurePosixPath(value)
-    parts = candidate.parts
-    generic_safe = (
-        not candidate.is_absolute()
-        and candidate.as_posix() == value
-        and 1 <= len(parts) <= MAX_ARTIFACT_PATH_DEPTH
-        and all(part not in {"", ".", ".."} and _PATH_COMPONENT.fullmatch(part) for part in parts)
-    )
-    if not generic_safe:
-        return _PathInspection(False, False, None, None)
-
-    canonical_path = candidate.as_posix()
-    expected_root = (
-        len(parts) > len(expected_prefix) and parts[: len(expected_prefix)] == expected_prefix
-    )
-    supported_suffix = candidate.suffix.casefold() in supported_suffixes
-    return _PathInspection(
-        expected_root=expected_root,
-        supported_suffix=supported_suffix,
-        canonical_path=canonical_path,
-        parts=tuple(parts) if expected_root else None,
-    )
 
 
 def _uniqueness_status(

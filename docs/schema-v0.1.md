@@ -159,6 +159,23 @@ v0.1 문서를 계속 읽을 수 있도록 스키마에서 선택 필드로 추�
 `execution_environment`와 카탈로그에 일치하는 `dataset_id`를 모두 포함해야 합니다.
 실행 환경에는 결정성을 해치는 실행 시각·호스트명·사용자명·절대경로를 넣지 않습니다.
 
+### 로컬 artifact 의미 검증 호환성
+
+2026-08-01부터 v0.1 JSON Schema를 통과하더라도 카드의 로컬 artifact 참조가 저장소 경로
+규칙을 위반하면 카드 검증, Repository API와 MCP 반환에서 거부합니다.
+`review.evidence[type=local_profile].uri`의 문자열 값은
+`reports/profiles/<dataset-id>/` 아래 JSON/YAML 상대경로여야 하고,
+`pytorch.artifacts[*].path`는 상태가 `planned`여도
+`examples/pytorch/<dataset-id>/` 아래 kind별 허용 suffix를 사용해야 합니다. 절대경로,
+`..`, 역슬래시와 다른 dataset prefix는 허용하지 않습니다. 이 검사는 파일을 열지 않으며,
+실제 존재·일반 파일 여부는 `repository audit`에서 별도로 확인합니다.
+
+따라서 이전 검증기가 허용한 외부 URL 형태의 `local_profile` URI나 저장소 밖 PyTorch 경로는
+같은 `schema_version: 0.1.0`이어도 더 이상 Repository API에서 반환되지 않습니다. 외부 문서
+URL은 `source_documentation` 등 목적에 맞는 evidence type 또는 `references`로 옮기고, 공개
+프로파일 보고서만 고정 저장소 경로에 연결해야 합니다. 또한 외부 profile report는 스키마뿐
+아니라 생성기와 같은 집계·샘플링·중복 교차 불변식을 통과해야 합니다.
+
 ## 의미 검증
 
 JSON Schema 검증 외에도 다음 저장소 단위 규칙을 적용합니다.
@@ -173,6 +190,8 @@ JSON Schema 검증 외에도 다음 저장소 단위 규칙을 적용합니다.
 - 카탈로그와 카드에는 각각 64MiB, 16MiB의 입력 크기 한도를 적용합니다.
 - 공개 URL은 HTTP(S)와 hostname을 요구하며 userinfo와 인증정보성 query key를
   거부합니다.
+- 카드의 로컬 profile·PyTorch 참조는 파일을 열기 전에 dataset별 저장소 상대경로와
+  kind별 suffix를 확인합니다.
 - 프로파일 보고서는 파일·레코드·샘플링·중복·열 통계의 교차 필드 합계를 확인합니다.
 
 전체 연결 상태는 다음 명령으로 확인합니다.
@@ -196,8 +215,10 @@ uv run kodfc repository audit --repository-root .
 `reports/profiles/<dataset-id>/` 아래에서만 no-follow 방식으로 읽습니다. 저장소 기여
 보고서는 schema-valid해야 하며 카드와 일치하는 `dataset_id`, `execution_environment`, 공개용
 열·라벨 해시 모드를 포함해야 합니다. 같은 경로·inode·`input_fingerprint`의 중복과 카드당
-16개를 넘는 보고서 evidence는 거부합니다. `loader_verified`·`baseline_verified` 카드의 PyTorch
-artifact는 `examples/pytorch/<dataset-id>/` 아래 일반 파일 여부만 확인하고 Python 코드를
-import하거나 실행하지 않으며 카드당 32개로 제한합니다. 실제 CPU 실행은 정적 검사로
-추론하지 않습니다.
+16개를 넘는 보고서 evidence는 거부합니다. 프로파일 인정에는 카드의
+`data_profile.scope`가 `local_sample` 또는 `full_dataset`이어야 합니다.
+`planned`·`loader_verified`·`baseline_verified` 카드의 PyTorch artifact는
+`examples/pytorch/<dataset-id>/` 아래 일반 파일 여부만 확인하고 Python 코드를 import하거나
+실행하지 않으며 카드당 32개로 제한합니다. `planned`는 경로와 존재 여부를 검사하되 목표
+수량에서는 제외합니다. 실제 CPU 실행은 정적 검사로 추론하지 않습니다.
 Profile artifact 통과는 사람 검토·owner 승인을 뜻하지 않으며 최종 카드 수량과 분리됩니다.

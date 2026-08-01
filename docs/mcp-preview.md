@@ -64,7 +64,9 @@ acceptance record는 tool로 조회할 수 있지만 별도 MCP resource URI는 
 - 카드는 카탈로그의 `card_path`와 `dataset_id`가 일치할 때만 반환합니다.
 - 절대경로, `..`, 역슬래시, 지원하지 않는 확장자와 `cards/` 밖으로 향하는 심볼릭
   링크를 거부합니다.
-- 카드에 기록된 artifact 파일이나 외부 URL은 자동으로 열거나 요청하지 않습니다.
+- 카드 반환 전에 `local_profile` URI와 PyTorch artifact가 해당 dataset의 고정 저장소
+  상대경로인지 파일을 열지 않고 검증합니다.
+- 카드에 기록된 artifact 파일이나 외부 URL은 MCP가 자동으로 열거나 요청하지 않습니다.
 - API 키, 승인 데이터, 원본 데이터, LLM API 또는 원격 네트워크가 필요하지 않습니다.
 - 찾을 수 없는 ID나 잘못된 입력의 오류에는 서버의 절대경로와 파일 내용을 포함하지
   않습니다.

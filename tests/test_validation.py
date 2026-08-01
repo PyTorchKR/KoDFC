@@ -292,6 +292,74 @@ def test_card_rejects_unknown_evidence_reference(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "/private/profile.json",
+        "reports/profiles/example-korean-text/../profile.json",
+        "reports/profiles/another-dataset/profile.json",
+    ],
+    ids=["absolute", "traversal", "wrong-prefix"],
+)
+def test_card_rejects_unsafe_local_profile_uri(tmp_path: Path, uri: str) -> None:
+    card = yaml.safe_load((FIXTURES / "card-valid.yaml").read_text(encoding="utf-8"))
+    card["review"]["evidence"].append(
+        {
+            "id": "local-profile",
+            "type": "local_profile",
+            "description": "로컬 집계 보고서",
+            "uri": uri,
+        }
+    )
+    path = tmp_path / "unsafe-local-profile.yaml"
+    path.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")
+
+    report = validate_card_file(path)
+
+    assert not report.is_valid
+    assert any(issue.location == "review.evidence.1.uri" for issue in report.issues)
+
+
+@pytest.mark.parametrize(
+    "artifact_path",
+    [
+        "/private/dataset.py",
+        "examples/pytorch/example-korean-text/../dataset.py",
+        "examples/pytorch/another-dataset/dataset.py",
+    ],
+    ids=["absolute", "traversal", "wrong-prefix"],
+)
+def test_card_rejects_unsafe_planned_pytorch_path(
+    tmp_path: Path,
+    artifact_path: str,
+) -> None:
+    card = yaml.safe_load((FIXTURES / "card-valid.yaml").read_text(encoding="utf-8"))
+    card["pytorch"]["status"] = "planned"
+    card["pytorch"]["artifacts"] = [{"kind": "dataset", "path": artifact_path}]
+    path = tmp_path / "unsafe-planned-artifact.yaml"
+    path.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")
+
+    report = validate_card_file(path)
+
+    assert not report.is_valid
+    assert any(issue.location == "pytorch.artifacts.0.path" for issue in report.issues)
+
+
+def test_card_path_validation_does_not_open_safe_artifacts(tmp_path: Path) -> None:
+    card = yaml.safe_load((FIXTURES / "card-valid.yaml").read_text(encoding="utf-8"))
+    card["pytorch"]["status"] = "planned"
+    card["pytorch"]["artifacts"] = [
+        {
+            "kind": "dataset",
+            "path": "examples/pytorch/example-korean-text/not-created.py",
+        }
+    ]
+    path = tmp_path / "safe-missing-planned-artifact.yaml"
+    path.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")
+
+    assert validate_card_file(path).is_valid
+
+
 def test_missing_card_returns_issue(tmp_path: Path) -> None:
     report = validate_card_file(tmp_path / "missing.yaml")
 

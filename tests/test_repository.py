@@ -371,3 +371,27 @@ def test_empty_catalog_reports_existing_card_as_orphan(repository_root: Path) ->
     assert status["dataset_count"] == 0
     assert not status["is_valid"]
     assert status["issue_count"] == 1
+
+
+def test_repository_api_rejects_card_with_unsafe_local_artifact_reference(
+    repository_root: Path,
+) -> None:
+    card_path = repository_root / "cards" / "community" / "example-korean-text.yaml"
+    card = yaml.safe_load(card_path.read_text(encoding="utf-8"))
+    card["review"]["evidence"].append(
+        {
+            "id": "local-profile",
+            "type": "local_profile",
+            "description": "저장소 밖 경로를 가리키는 잘못된 근거",
+            "uri": "/private/profile.json",
+        }
+    )
+    card_path.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")
+    service = _service(repository_root)
+
+    with pytest.raises(KODFCError, match="CARD_INVALID"):
+        service.get_fitness_card("example-korean-text")
+
+    status = service.get_catalog_status()
+    assert not status["is_valid"]
+    assert status["valid_card_count"] == 0

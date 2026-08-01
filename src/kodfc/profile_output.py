@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import html
 import json
-import math
 import os
 import secrets
 import shlex
@@ -17,6 +16,7 @@ import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 
 from kodfc.errors import KODFCError
+from kodfc.profile_invariants import validate_profile_report_invariants
 from kodfc.profilers import ProfileConfig, ProfileReport
 from kodfc.profilers.models import DATASET_ID_PATTERN
 from kodfc.schema_store import load_schema
@@ -550,102 +550,9 @@ def _validate_report_config(report: ProfileReport, config: ProfileConfig) -> Non
     if len(report.label_distribution) > config.max_label_values + 1:
         raise ProfileOutputError("보고서의 라벨 분포가 출력 설정 한도를 초과합니다.")
 
-    _validate_report_invariants(report)
-
-
-def _validate_report_invariants(report: ProfileReport) -> None:
-    """스키마로 표현하기 어려운 교차 필드 불변식을 검증한다."""
-
-    if report.file_count != len(report.files) or report.file_count < 1:
-        raise ProfileOutputError("보고서의 파일 수 집계가 파일 목록과 일치하지 않습니다.")
-    if report.total_size_bytes != sum(item.size_bytes for item in report.files):
-        raise ProfileOutputError("보고서의 전체 크기 집계가 파일별 집계와 일치하지 않습니다.")
-    if report.record_count != sum(item.record_count for item in report.files):
-        raise ProfileOutputError("보고서의 레코드 수 집계가 파일별 집계와 일치하지 않습니다.")
-    if report.empty_record_count != sum(item.empty_record_count for item in report.files):
-        raise ProfileOutputError("보고서의 빈 레코드 집계가 파일별 집계와 일치하지 않습니다.")
-    if report.invalid_record_count != sum(item.invalid_record_count for item in report.files):
-        raise ProfileOutputError("보고서의 오류 레코드 집계가 파일별 집계와 일치하지 않습니다.")
-    if any(
-        item.empty_record_count > item.record_count or item.invalid_record_count > item.record_count
-        for item in report.files
-    ):
-        raise ProfileOutputError("파일별 레코드 집계가 논리적으로 일치하지 않습니다.")
-    if report.empty_record_count > report.record_count:
-        raise ProfileOutputError("빈 레코드 수가 전체 레코드 수를 초과합니다.")
-    if report.invalid_record_count > report.record_count:
-        raise ProfileOutputError("오류 레코드 수가 전체 레코드 수를 초과합니다.")
-
-    file_formats = {item.format for item in report.files}
-    if set(report.formats) != file_formats or len(report.formats) != len(file_formats):
-        raise ProfileOutputError("보고서의 형식 목록이 파일별 형식과 일치하지 않습니다.")
-    has_tabular = any(value in {"csv", "tsv"} for value in report.formats)
-    has_text = any(value in {"jsonl", "txt"} for value in report.formats)
-    expected_profile_type = (
-        "mixed" if has_tabular and has_text else "tabular" if has_tabular else "text"
-    )
-    if report.profile_type != expected_profile_type:
-        raise ProfileOutputError("보고서의 프로필 유형이 파일 형식과 일치하지 않습니다.")
-
-    sampling = report.sampling
-    if sampling.population_size > report.record_count:
-        raise ProfileOutputError("샘플링 모집단이 전체 레코드 수를 초과합니다.")
-    expected_analyzed = min(sampling.requested_size, sampling.population_size)
-    if sampling.analyzed_size != expected_analyzed:
-        raise ProfileOutputError("샘플링 분석 크기가 요청 크기와 모집단에 맞지 않습니다.")
-    if report.record_length.count != sampling.analyzed_size:
-        raise ProfileOutputError("레코드 길이 통계가 분석 샘플 수와 일치하지 않습니다.")
-    _validate_numeric_summary(report.record_length, label="레코드 길이")
-
-    duplicate = report.duplicate_signal
-    if duplicate.unique_record_count + duplicate.duplicate_record_count != report.record_count:
-        raise ProfileOutputError("중복 집계가 전체 레코드 수와 일치하지 않습니다.")
-    expected_ratio = (
-        duplicate.duplicate_record_count / report.record_count if report.record_count else 0.0
-    )
-    if not math.isclose(duplicate.duplicate_ratio, expected_ratio, rel_tol=1e-12, abs_tol=1e-12):
-        raise ProfileOutputError("중복 비율이 중복 레코드 수와 일치하지 않습니다.")
-
-    for column in report.columns:
-        if column.analyzed_records > sampling.analyzed_size:
-            raise ProfileOutputError("열 분석 수가 전체 분석 샘플 수를 초과합니다.")
-        if column.present_count + column.missing_count != column.analyzed_records:
-            raise ProfileOutputError("열의 존재·누락 집계가 분석 수와 일치하지 않습니다.")
-        if column.empty_count + column.non_empty_count != column.present_count:
-            raise ProfileOutputError(
-                "열의 빈 값·비어 있지 않은 값 집계가 존재 수와 일치하지 않습니다."
-            )
-        if column.unique_non_empty_count > column.non_empty_count:
-            raise ProfileOutputError("열의 고유값 수가 비어 있지 않은 값 수를 초과합니다.")
-        if column.value_length.count != column.non_empty_count:
-            raise ProfileOutputError("열 값 길이 통계가 비어 있지 않은 값 수와 일치하지 않습니다.")
-        _validate_numeric_summary(column.value_length, label="열 값 길이")
-
-    if sum(report.label_distribution.values()) > sampling.analyzed_size:
-        raise ProfileOutputError("라벨 분포 합계가 분석 샘플 수를 초과합니다.")
-    if report.label_value_mode == "sha256":
-        if any(
-            key != "__other__" and not _is_hashed_identifier(key)
-            for key in report.label_distribution
-        ):
-            raise ProfileOutputError("보고서에 비공개 처리되지 않은 라벨 값이 포함되어 있습니다.")
-    elif report.label_value_mode == "plain":
-        if any(
-            key != "__other__" and (not key.startswith("value:") or _contains_unsafe_text(key))
-            for key in report.label_distribution
-        ):
-            raise ProfileOutputError("보고서에 안전하지 않은 평문 라벨 값이 포함되어 있습니다.")
-
-
-def _validate_numeric_summary(summary: Any, *, label: str) -> None:
-    if summary.count == 0:
-        if (summary.minimum, summary.maximum, summary.mean) != (None, None, None):
-            raise ProfileOutputError(f"{label} 빈 통계의 값이 null이 아닙니다.")
-        return
-    if summary.minimum is None or summary.maximum is None or summary.mean is None:
-        raise ProfileOutputError(f"{label} 통계에 필요한 값이 없습니다.")
-    if not summary.minimum <= summary.mean <= summary.maximum:
-        raise ProfileOutputError(f"{label} 통계의 최소·평균·최대가 일치하지 않습니다.")
+    invariant_issues = validate_profile_report_invariants(report.to_dict())
+    if invariant_issues:
+        raise ProfileOutputError(invariant_issues[0].message)
 
 
 def _is_hashed_identifier(value: str) -> bool:

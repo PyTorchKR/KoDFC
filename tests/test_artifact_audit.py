@@ -62,6 +62,7 @@ def _profile_document(dataset_id: str = "example-korean-text") -> dict[str, Any]
 def _link_profile(card: dict[str, Any], uri: object) -> None:
     card["review"]["status"] = "in_review"
     card["review"]["level"] = "local_profile"
+    card["data_profile"]["scope"] = "local_sample"
     card["review"]["evidence"].append(
         {
             "id": "local-profile-report",
@@ -158,6 +159,55 @@ def test_repository_audit_explains_invalid_profile_reports(
     decision = _service(repository_root).audit_repository().artifacts.profile_reports.excluded[0]
 
     assert _decision_statuses(decision)[failed_code] == "failed"
+
+
+@pytest.mark.parametrize(
+    ("mutation", "location"),
+    [
+        ("aggregate", "file_count"),
+        ("sampling", "sampling.analyzed_size"),
+        ("duplicate", "duplicate_signal.duplicate_ratio"),
+    ],
+)
+def test_repository_audit_rejects_profile_cross_field_inconsistency(
+    repository_root: Path,
+    mutation: str,
+    location: str,
+) -> None:
+    card = _load_card(repository_root)
+    _link_profile(card, "reports/profiles/example-korean-text/profile.json")
+    _write_card(repository_root, card)
+    document = _profile_document()
+    if mutation == "aggregate":
+        document["file_count"] += 1
+    elif mutation == "sampling":
+        document["sampling"]["analyzed_size"] -= 1
+    else:
+        document["duplicate_signal"]["duplicate_ratio"] = 0.5
+    report_path = _write_profile(repository_root, document)
+
+    validation = validate_profile_report_file(report_path)
+    decision = _service(repository_root).audit_repository().artifacts.profile_reports.excluded[0]
+
+    assert not validation.is_valid
+    assert any(issue.location == location for issue in validation.issues)
+    assert _decision_statuses(decision)["PROFILE_REPORT_SCHEMA"] == "failed"
+
+
+@pytest.mark.parametrize("scope", ["not_assessed", "metadata_only", "public_sample"])
+def test_repository_audit_requires_local_data_profile_scope(
+    repository_root: Path,
+    scope: str,
+) -> None:
+    card = _load_card(repository_root)
+    _link_profile(card, "reports/profiles/example-korean-text/profile.json")
+    card["data_profile"]["scope"] = scope
+    _write_card(repository_root, card)
+    _write_profile(repository_root, _profile_document())
+
+    decision = _service(repository_root).audit_repository().artifacts.profile_reports.excluded[0]
+
+    assert _decision_statuses(decision)["PROFILE_DATA_PROFILE_SCOPE"] == "failed"
 
 
 @pytest.mark.parametrize(
@@ -433,6 +483,38 @@ def test_repository_audit_rejects_unsafe_pytorch_artifacts_without_reading_raw_d
     assert statuses["PYTORCH_CPU_ENVIRONMENT_DECLARED"] == "failed"
     assert "RAW-DATA-MUST-NOT-READ" not in rendered
     assert "PYTHON-SECRET-MUST-NOT-READ" not in rendered
+
+
+def test_repository_audit_checks_planned_pytorch_artifact_existence_without_counting(
+    repository_root: Path,
+) -> None:
+    artifact_dir = repository_root / "examples" / "pytorch" / "example-korean-text"
+    artifact_dir.mkdir(parents=True)
+    (artifact_dir / "dataset.py").write_text(
+        "raise RuntimeError('do not execute')\n", encoding="utf-8"
+    )
+    card = _load_card(repository_root)
+    card["pytorch"]["status"] = "planned"
+    card["pytorch"]["artifacts"] = [
+        {
+            "kind": "dataset",
+            "path": "examples/pytorch/example-korean-text/dataset.py",
+        },
+        {
+            "kind": "dataloader",
+            "path": "examples/pytorch/example-korean-text/missing-dataloader.py",
+        },
+    ]
+    _write_card(repository_root, card)
+
+    pytorch = _service(repository_root).audit_repository().artifacts.pytorch_artifacts
+    decision = pytorch.excluded[0]
+    statuses = _decision_statuses(decision)
+
+    assert pytorch.as_dict()["accepted_ids"] == []
+    assert statuses["PYTORCH_VERIFIED_STATUS"] == "failed"
+    assert statuses["PYTORCH_ARTIFACT_PATH"] == "passed"
+    assert statuses["PYTORCH_ARTIFACT_FILE"] == "failed"
 
 
 def test_artifact_module_never_inspects_wrong_suffix() -> None:

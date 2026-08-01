@@ -114,6 +114,37 @@ def test_mcp_invalid_card_error_does_not_expose_repository_path(
     asyncio.run(scenario())
 
 
+def test_mcp_rejects_card_with_unsafe_planned_artifact_path(
+    repository_root: Path,
+) -> None:
+    card_path = repository_root / "cards" / "community" / "example-korean-text.yaml"
+    card = yaml.safe_load(card_path.read_text(encoding="utf-8"))
+    card["pytorch"]["status"] = "planned"
+    card["pytorch"]["artifacts"] = [
+        {
+            "kind": "dataset",
+            "path": "examples/pytorch/another-dataset/dataset.py",
+        }
+    ]
+    card_path.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")
+
+    async def scenario() -> None:
+        server = create_mcp_server(RepositoryConfig(repository_root=repository_root))
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "get_fitness_card",
+                {"dataset_id": "example-korean-text"},
+            )
+
+            assert result.is_error
+            rendered = _content_text(result.content)
+            assert "CARD_INVALID" in rendered
+            assert "another-dataset" not in rendered
+            assert str(repository_root) not in rendered
+
+    asyncio.run(scenario())
+
+
 def test_mcp_card_snapshot_is_not_reopened_after_symlink_swap(
     repository_root: Path,
     monkeypatch: pytest.MonkeyPatch,
