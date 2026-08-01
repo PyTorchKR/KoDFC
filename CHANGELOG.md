@@ -35,6 +35,10 @@
   독립 사람 승인을 한 record로 묶고 실제 로컬 Git·artifact 상태와 대조하는 release evidence
 - release ledger·matrix·artifact의 symlink·FIFO·hardlink·oversize·unsafe path·중복/대소문자
   키와 filename 충돌 방어, 실제 record가 없을 때 명시적인 0건·미준비 보고
+- 정확한 Linux/macOS x Python 3.12/3.13 원격 CI job·동일 commit·사람 승인을 검증하는
+  고정 matrix schema와 validator
+- monthly manifest의 선택적 audit 지문·인정 ID snapshot을 실제 repository/execution/program
+  증거와 대조하는 누적 최소치·선행 gate·최종 release readiness
 - profile 보고서의 안전 경로·크기·schema·dataset·실행환경·fingerprint 중복과 공개 해시 모드 audit
 - 카드 반환 전 local profile·PyTorch 저장소 상대경로 의미 검증과 계획 artifact 존재 검사
 - 외부 profile report에 생성기와 동일한 집계·샘플링·중복 교차 불변식 적용

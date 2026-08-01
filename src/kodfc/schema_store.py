@@ -19,6 +19,7 @@ SCHEMA_FILES: Final[dict[str, str]] = {
     "external-user-session": "external-user-session.schema.json",
     "monthly-gate-manifest": "monthly-gate-manifest.schema.json",
     "release-publication-record": "release-publication-record.schema.json",
+    "remote-ci-matrix-record": "remote-ci-matrix-record.schema.json",
 }
 
 

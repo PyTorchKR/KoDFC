@@ -58,6 +58,7 @@ _COUNT_FIELDS: Final = (
     "pytorch_examples",
     "official_provider_adapters",
     "external_user_sessions",
+    "large_profiles",
 )
 
 
@@ -104,6 +105,32 @@ class EvidenceFileReport:
 
 
 @dataclass(frozen=True, slots=True)
+class GateEvidenceSnapshot:
+    """readiness 교차 검증에 필요한 월별 manifest의 비민감 snapshot."""
+
+    month: str
+    commit_sha: str
+    repository_audit_sha256: str | None
+    accepted_counts: Mapping[str, int]
+    accepted_ids: Mapping[str, tuple[str, ...]] | None
+
+    def as_dict(self) -> dict[str, object]:
+        """결정적인 JSON 직렬화 형태를 반환한다."""
+
+        return {
+            "month": self.month,
+            "commit_sha": self.commit_sha,
+            "repository_audit_sha256": self.repository_audit_sha256,
+            "accepted_counts": dict(sorted(self.accepted_counts.items())),
+            "accepted_ids": (
+                {name: list(ids) for name, ids in sorted(self.accepted_ids.items())}
+                if self.accepted_ids is not None
+                else None
+            ),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ProgramEvidenceReport:
     """지원 프로그램 실행 증거 파일과 파일 사이 불변식의 통합 결과."""
 
@@ -114,6 +141,12 @@ class ProgramEvidenceReport:
     latest_gate_month: str | None
     latest_gate_accepted_counts: Mapping[str, int] | None
     cross_file_issues: tuple[ValidationIssue, ...]
+    accepted_adapter_ids: tuple[str, ...] = ()
+    accepted_session_ids: tuple[str, ...] = ()
+    gate_snapshots: tuple[GateEvidenceSnapshot, ...] = ()
+    latest_gate_commit_sha: str | None = None
+    latest_gate_repository_audit_sha256: str | None = None
+    latest_gate_accepted_ids: Mapping[str, tuple[str, ...]] | None = None
 
     @property
     def is_valid(self) -> bool:
@@ -149,12 +182,24 @@ class ProgramEvidenceReport:
                 "published_releases": self.release_publications.accepted_count,
             },
             "release_ready": self.release_publications.is_ready,
+            "accepted_ids": {
+                "official_provider_adapters": list(self.accepted_adapter_ids),
+                "external_user_sessions": list(self.accepted_session_ids),
+            },
             "latest_gate_month": self.latest_gate_month,
+            "latest_gate_commit_sha": self.latest_gate_commit_sha,
+            "latest_gate_repository_audit_sha256": (self.latest_gate_repository_audit_sha256),
             "latest_gate_accepted_counts": (
                 dict(sorted(self.latest_gate_accepted_counts.items()))
                 if self.latest_gate_accepted_counts is not None
                 else None
             ),
+            "latest_gate_accepted_ids": (
+                {name: list(ids) for name, ids in sorted(self.latest_gate_accepted_ids.items())}
+                if self.latest_gate_accepted_ids is not None
+                else None
+            ),
+            "gate_snapshots": [snapshot.as_dict() for snapshot in self.gate_snapshots],
             "files": {
                 "adapter_approvals": self.adapter_approvals.as_dict(),
                 "external_user_sessions": self.external_user_sessions.as_dict(),
@@ -220,25 +265,77 @@ def validate_program_evidence(repository_root: Path) -> ProgramEvidenceReport:
         if gates.report.is_valid and gates.records
         else None
     )
+    accepted_adapter_ids = tuple(
+        sorted(cast(str, record["adapter_id"]) for record in adapters.records)
+    )
+    accepted_session_ids = tuple(
+        sorted(cast(str, record["session_id"]) for record in sessions.records)
+    )
     cross_file_issues = _validate_cross_file_counts(
         latest_gate,
         adapter_count=adapters.report.accepted_count,
         session_count=sessions.report.accepted_count,
+        adapter_ids=accepted_adapter_ids,
+        session_ids=accepted_session_ids,
         source_files_valid=(adapters.report.is_valid and sessions.report.is_valid),
     )
+    gate_snapshots = (
+        tuple(
+            _gate_snapshot(record)
+            for record in sorted(gates.records, key=lambda item: item["month"])
+        )
+        if gates.report.is_valid
+        else ()
+    )
+    latest_ids = _accepted_id_snapshot(latest_gate)
     return ProgramEvidenceReport(
         adapter_approvals=adapters.report,
         external_user_sessions=sessions.report,
         monthly_gates=gates.report,
         release_publications=releases,
+        accepted_adapter_ids=accepted_adapter_ids if adapters.report.is_valid else (),
+        accepted_session_ids=accepted_session_ids if sessions.report.is_valid else (),
+        gate_snapshots=gate_snapshots,
         latest_gate_month=(cast(str, latest_gate["month"]) if latest_gate is not None else None),
+        latest_gate_commit_sha=(
+            cast(str, latest_gate["commit_sha"]) if latest_gate is not None else None
+        ),
+        latest_gate_repository_audit_sha256=(
+            cast(str, latest_gate["repository_audit_sha256"])
+            if latest_gate is not None and "repository_audit_sha256" in latest_gate
+            else None
+        ),
         latest_gate_accepted_counts=(
             cast(Mapping[str, int], latest_gate["accepted_counts"])
             if latest_gate is not None
             else None
         ),
+        latest_gate_accepted_ids=latest_ids,
         cross_file_issues=tuple(cross_file_issues),
     )
+
+
+def _gate_snapshot(record: Mapping[str, Any]) -> GateEvidenceSnapshot:
+    return GateEvidenceSnapshot(
+        month=cast(str, record["month"]),
+        commit_sha=cast(str, record["commit_sha"]),
+        repository_audit_sha256=(
+            cast(str, record["repository_audit_sha256"])
+            if "repository_audit_sha256" in record
+            else None
+        ),
+        accepted_counts=dict(cast(Mapping[str, int], record["accepted_counts"])),
+        accepted_ids=_accepted_id_snapshot(record),
+    )
+
+
+def _accepted_id_snapshot(
+    record: Mapping[str, Any] | None,
+) -> Mapping[str, tuple[str, ...]] | None:
+    if record is None or "accepted_ids" not in record:
+        return None
+    accepted_ids = cast(Mapping[str, list[str]], record["accepted_ids"])
+    return {name: tuple(sorted(values)) for name, values in sorted(accepted_ids.items())}
 
 
 def _load_jsonl_records(
@@ -874,6 +971,21 @@ def _validate_monthly_gate(
                 ),
             )
         )
+    accepted_ids_object = record.get("accepted_ids")
+    if isinstance(accepted_ids_object, Mapping):
+        counts = cast(Mapping[str, int], record["accepted_counts"])
+        accepted_ids = cast(Mapping[str, list[str]], accepted_ids_object)
+        for field, ids in accepted_ids.items():
+            if counts.get(field, 0) != len(ids):
+                issues.append(
+                    ValidationIssue(
+                        location=f"{location}:accepted_ids.{field}",
+                        message=(
+                            f"accepted_ids {len(ids)}건과 accepted_counts "
+                            f"{counts.get(field, 0)}건이 일치해야 합니다."
+                        ),
+                    )
+                )
     return issues
 
 
@@ -884,13 +996,15 @@ def _validate_gate_sequence(records: tuple[dict[str, Any], ...]) -> list[Validat
         previous_counts = cast(Mapping[str, int], previous["accepted_counts"])
         current_counts = cast(Mapping[str, int], current["accepted_counts"])
         for field in _COUNT_FIELDS:
-            if current_counts[field] < previous_counts[field]:
+            previous_count = previous_counts.get(field, 0)
+            current_count = current_counts.get(field, 0)
+            if current_count < previous_count:
                 issues.append(
                     ValidationIssue(
                         location=f"{MONTHLY_GATE_PATH}:{current['month']}.accepted_counts.{field}",
                         message=(
                             f"누적 인정 수량은 이전 manifest {previous['month']}의 "
-                            f"{previous_counts[field]}보다 감소할 수 없습니다."
+                            f"{previous_count}보다 감소할 수 없습니다."
                         ),
                     )
                 )
@@ -902,6 +1016,8 @@ def _validate_cross_file_counts(
     *,
     adapter_count: int,
     session_count: int,
+    adapter_ids: tuple[str, ...],
+    session_ids: tuple[str, ...],
     source_files_valid: bool,
 ) -> list[ValidationIssue]:
     if latest_gate is None or not source_files_valid:
@@ -923,6 +1039,27 @@ def _validate_cross_file_counts(
                     ),
                 )
             )
+    declared_ids_object = latest_gate.get("accepted_ids")
+    if isinstance(declared_ids_object, Mapping):
+        declared_ids = cast(Mapping[str, list[str]], declared_ids_object)
+        for field, available_ids in (
+            ("official_provider_adapters", set(adapter_ids)),
+            ("external_user_sessions", set(session_ids)),
+        ):
+            unknown_ids = sorted(set(declared_ids[field]) - available_ids)
+            if unknown_ids:
+                preview = ", ".join(unknown_ids[:5])
+                if len(unknown_ids) > 5:
+                    preview = f"{preview}, 그 외 {len(unknown_ids) - 5}건"
+                issues.append(
+                    ValidationIssue(
+                        location=f"{MONTHLY_GATE_PATH}:{latest_gate['month']}.accepted_ids.{field}",
+                        message=(
+                            "최신 gate의 인정 ID를 현재 검증된 고정 증거에서 확인할 수 "
+                            f"없습니다: {preview}"
+                        ),
+                    )
+                )
     return issues
 
 

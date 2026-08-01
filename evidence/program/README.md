@@ -2,8 +2,9 @@
 
 이 디렉터리는 로드맵 수량을 사람이 확인할 수 있게 만드는 **승인 결과**만 보관합니다.
 현재 저장소에는 실제 adapter 승인, 외부 사용자 검증 session, 월별 gate manifest와 게시
-릴리스가 없으므로 네 JSONL 파일을 만들지 않았고 인정 수량은 모두 0입니다. 계획, 합성 테스트
-결과나 자동 생성 식별자를 실제 승인으로 기록하지 않습니다.
+릴리스, 원격 CI matrix가 없으므로 evidence 파일을 만들지 않았고 인정 수량은 모두 0입니다.
+계획, 합성 테스트 결과나 자동 생성
+식별자를 실제 승인으로 기록하지 않습니다.
 
 고정 파일명은 다음과 같습니다.
 
@@ -13,12 +14,18 @@
 | `external-user-sessions.jsonl` | `external-user-session` | maintainer와 구별되는 사용자의 clean-room 검증 |
 | `monthly-gates.jsonl` | `monthly-gate-manifest` | 월별 owner·명령 결과·누적 인정 수량 |
 | `release-publications.jsonl` | `release-publication-record` | 같은 commit의 tag·matrix·배포 파일·독립 승인 |
+| `remote-ci-matrix.json` | `remote-ci-matrix-record` | 동일 commit의 정확한 4-cell 원격 CI와 사람 승인 |
+| `release-publications.jsonl` | `release-publication-record` | 같은 commit의 tag·matrix·배포 파일·독립 승인 |
 
-실제 근거가 생긴 뒤 해당 파일을 만들고 한 줄에 JSON 객체 하나를 기록합니다. 파일 경로나
-대체 ledger를 CLI 인자로 지정할 수 없습니다. 작성 후 다음 명령으로 네 파일을 함께 검사합니다.
+실제 근거가 생긴 뒤 JSONL은 한 줄에 JSON 객체 하나를, 원격 matrix는 단일 JSON 객체를
+기록합니다. 파일 경로나
+대체 ledger를 CLI 인자로 지정할 수 없습니다. 작성 후 다음 명령으로 JSONL과 원격 matrix를
+각각 검사하고 전체 readiness를 교차 검증합니다.
 
 ```bash
 uv run kodfc evidence status --repository-root .
+uv run kodfc evidence remote-ci --repository-root .
+uv run kodfc evidence readiness --repository-root .
 ```
 
 검증기는 외부 URL을 요청하지 않습니다. URL은 공개 HTTP(S) 형식과 인증정보성 query key만
@@ -40,6 +47,11 @@ artifact SHA를 모두 요구합니다.
 별도 사람 reviewer가 모두 준비된 뒤에만 작성합니다. URL 또는 파일 metadata 선언만으로는
 게시 릴리스 수량에 포함되지 않습니다. 자세한 규칙은
 [게시 릴리스 증거 문서](../../docs/release-evidence.md)를 참고하세요.
+
+`monthly-gates.jsonl`의 수량만으로 gate를 수락하지 않습니다. readiness에는 대응 인정 ID,
+현재 repository audit 지문, 같은 commit의 유효한 원격 matrix가 필요하며 11월에는 release
+publication record도 필요합니다. 자세한 규칙은
+[로드맵 gate readiness 문서](../../docs/roadmap-readiness.md)를 참고하세요.
 
 자세한 필드, 사람 검토 조건, 월별 누적 수량 규칙과 안전 경계는
 [지원 프로그램 증거 문서](../../docs/program-evidence.md)를 참고하세요.

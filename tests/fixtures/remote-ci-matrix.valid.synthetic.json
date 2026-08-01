@@ -1,0 +1,75 @@
+{
+  "$schema": "../../schemas/remote-ci-matrix-record.schema.json",
+  "schema_version": "0.1.0",
+  "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "generated_at": "2026-08-01T10:30:00Z",
+  "repository_url": "https://github.com/pytorchkr/KoDFC",
+  "cells": [
+    {
+      "os": "linux",
+      "python": "3.12",
+      "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "passed",
+      "completed_at": "2026-08-01T10:01:00Z",
+      "ci_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1001",
+      "checks": [
+        {"check_id": "ruff_check", "command": "uv run ruff check .", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1001"},
+        {"check_id": "ruff_format", "command": "uv run ruff format --check .", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1001"},
+        {"check_id": "mypy", "command": "uv run mypy", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1001"},
+        {"check_id": "pytest", "command": "uv run pytest --cov=kodfc --cov-branch --cov-report=term-missing --cov-fail-under=80", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1001"},
+        {"check_id": "uv_lock", "command": "uv lock --check", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1001"}
+      ]
+    },
+    {
+      "os": "linux",
+      "python": "3.13",
+      "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "passed",
+      "completed_at": "2026-08-01T10:02:00Z",
+      "ci_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1002",
+      "checks": [
+        {"check_id": "ruff_check", "command": "uv run ruff check .", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1002"},
+        {"check_id": "ruff_format", "command": "uv run ruff format --check .", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1002"},
+        {"check_id": "mypy", "command": "uv run mypy", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1002"},
+        {"check_id": "pytest", "command": "uv run pytest --cov=kodfc --cov-branch --cov-report=term-missing --cov-fail-under=80", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1002"},
+        {"check_id": "uv_lock", "command": "uv lock --check", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1002"}
+      ]
+    },
+    {
+      "os": "macos",
+      "python": "3.12",
+      "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "passed",
+      "completed_at": "2026-08-01T10:03:00Z",
+      "ci_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1003",
+      "checks": [
+        {"check_id": "ruff_check", "command": "uv run ruff check .", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1003"},
+        {"check_id": "ruff_format", "command": "uv run ruff format --check .", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1003"},
+        {"check_id": "mypy", "command": "uv run mypy", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1003"},
+        {"check_id": "pytest", "command": "uv run pytest --cov=kodfc --cov-branch --cov-report=term-missing --cov-fail-under=80", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1003"},
+        {"check_id": "uv_lock", "command": "uv lock --check", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1003"}
+      ]
+    },
+    {
+      "os": "macos",
+      "python": "3.13",
+      "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "passed",
+      "completed_at": "2026-08-01T10:04:00Z",
+      "ci_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1004",
+      "checks": [
+        {"check_id": "ruff_check", "command": "uv run ruff check .", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1004"},
+        {"check_id": "ruff_format", "command": "uv run ruff format --check .", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1004"},
+        {"check_id": "mypy", "command": "uv run mypy", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1004"},
+        {"check_id": "pytest", "command": "uv run pytest --cov=kodfc --cov-branch --cov-report=term-missing --cov-fail-under=80", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1004"},
+        {"check_id": "uv_lock", "command": "uv lock --check", "status": "passed", "exit_code": 0, "evidence_url": "https://github.com/pytorchkr/KoDFC/actions/runs/101/job/1004"}
+      ]
+    }
+  ],
+  "review": {
+    "reviewer": "matrix-reviewer-alice",
+    "owner": "release-owner-bob",
+    "reviewed_at": "2026-08-01T11:00:00Z",
+    "pull_request_url": "https://github.com/pytorchkr/KoDFC/pull/123"
+  }
+}

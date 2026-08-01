@@ -35,6 +35,9 @@
     "repository_state": {
       "const": "clean"
     },
+    "repository_audit_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
     "owners": {
       "type": "object",
       "additionalProperties": false,
@@ -128,8 +131,14 @@
         },
         "external_user_sessions": {
           "$ref": "#/$defs/count"
+        },
+        "large_profiles": {
+          "$ref": "#/$defs/count"
         }
       }
+    },
+    "accepted_ids": {
+      "$ref": "#/$defs/accepted_ids"
     },
     "omissions": {
       "type": "array",
@@ -175,6 +184,58 @@
     "commit_sha": {
       "type": "string",
       "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "accepted_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+    },
+    "accepted_id_list": {
+      "type": "array",
+      "maxItems": 10000,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/accepted_id"
+      }
+    },
+    "accepted_ids": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "catalogs",
+        "fitness_cards",
+        "local_profiles",
+        "pytorch_examples",
+        "official_provider_adapters",
+        "external_user_sessions",
+        "large_profiles"
+      ],
+      "properties": {
+        "catalogs": {
+          "$ref": "#/$defs/accepted_id_list"
+        },
+        "fitness_cards": {
+          "$ref": "#/$defs/accepted_id_list"
+        },
+        "local_profiles": {
+          "$ref": "#/$defs/accepted_id_list"
+        },
+        "pytorch_examples": {
+          "$ref": "#/$defs/accepted_id_list"
+        },
+        "official_provider_adapters": {
+          "$ref": "#/$defs/accepted_id_list"
+        },
+        "external_user_sessions": {
+          "$ref": "#/$defs/accepted_id_list"
+        },
+        "large_profiles": {
+          "$ref": "#/$defs/accepted_id_list"
+        }
+      }
     },
     "count": {
       "type": "integer",

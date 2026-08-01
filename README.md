@@ -34,6 +34,8 @@ KODFC는 데이터셋에 단일 점수나 순위를 부여하지 않습니다. �
   고정 JSONL 승인 레코드를 실제 값과 대조하는 acceptance audit
 - 공식 adapter 승인·외부 사용자 session·월별 누적 gate·게시 릴리스를 고정 JSONL에서 검증하는
   읽기 전용 program evidence status
+- Linux/macOS × Python 3.12/3.13 원격 CI record와 repository 실제 acceptance를 교차하는
+  월별 roadmap readiness
 - 데이터셋 검색·조회, 카드·상태·스키마·분류체계 조회용 MCP 실험판
 - 이슈와 Pull Request를 통한 커뮤니티 데이터셋 등록·검토 절차
 
@@ -56,6 +58,8 @@ uv run kodfc card validate tests/fixtures/card-valid.yaml
 uv run kodfc repository status --repository-root .
 uv run kodfc repository audit --repository-root .
 uv run kodfc evidence status --repository-root .
+uv run kodfc evidence remote-ci --repository-root .
+uv run kodfc evidence readiness --repository-root .
 uv run kodfc profile sample.csv --allowed-root examples/profiling --output-format markdown
 ```
 
@@ -77,6 +81,7 @@ kodfc schema show adapter-approval-record
 kodfc schema show external-user-session
 kodfc schema show monthly-gate-manifest
 kodfc schema show release-publication-record
+kodfc schema show remote-ci-matrix-record
 kodfc schema show catalog
 kodfc schema show fitness-card
 kodfc schema show profile-report
@@ -96,6 +101,8 @@ kodfc repository search --repository-root <path> [filters]
 kodfc repository get --repository-root <path> <dataset-id>
 kodfc repository card --repository-root <path> <dataset-id>
 kodfc evidence status --repository-root <path>
+kodfc evidence remote-ci --repository-root <path>
+kodfc evidence readiness --repository-root <path>
 kodfc mcp serve --repository-root <path>
 ```
 
@@ -107,7 +114,7 @@ CLI의 출력과 오류 메시지는 한글을 기본으로 하며, 명령어·�
 ```text
 .
 ├── acceptance/              # 사람 검토·owner 승인 JSONL 레코드
-├── evidence/program/        # adapter·외부 session·월별 gate·게시 릴리스 증거
+├── evidence/program/        # adapter·외부 session·월별 gate·원격 CI·게시 릴리스 증거
 ├── catalog/                 # 데이터셋 목록, 출처, 분류체계
 ├── cards/                   # 출처별 Fitness Card
 ├── reports/                 # 공개 검토 전에는 비어 있는 집계 보고서 구조
@@ -250,6 +257,8 @@ uv run kodfc-mcp --repository-root /absolute/path/to/KoDFC
 연동은 `v0.2` 이후 마일스톤입니다.
 세부 일정은 [개발 로드맵](docs/roadmap.md)에, 최신 근거 기반 진행 상태는
 [로드맵 구현 상태](docs/roadmap-status.md)에 정리되어 있습니다.
+기계 판독 가능한 gate 교차 검증 규칙은
+[로드맵 gate readiness](docs/roadmap-readiness.md)에 정리되어 있습니다.
 
 ## 라이선스
 

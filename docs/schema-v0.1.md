@@ -148,13 +148,17 @@ acceptance와 별도 스키마를 사용합니다.
 | `external-user-session` | `evidence/program/external-user-sessions.jsonl` | 독립 participant의 clean-room 검증 |
 | `monthly-gate-manifest` | `evidence/program/monthly-gates.jsonl` | clean commit의 owner·명령 결과·누적 수량 |
 | `release-publication-record` | `evidence/program/release-publications.jsonl` | 게시 tag·artifact·matrix·독립 승인 |
+| `remote-ci-matrix-record` | `evidence/program/remote-ci-matrix.json` | 동일 commit의 4-cell 원격 CI와 사람 승인 |
 
-네 파일은 선택적이며, 없으면 0건입니다. `kodfc evidence status --repository-root .`는 고정
+네 JSONL과 원격 matrix는 선택적이며, 없으면 0건입니다.
+`kodfc evidence status --repository-root .`는 고정
 경로만 no-follow 방식으로 읽고 schema, 사람 identity, URL, artifact SHA와 월별 비감소를 함께
 검사합니다. 공식 adapter와 외부 session은 실제 record가 없으면 코드나 계획이 존재해도 목표
 수량에 포함되지 않습니다. ID만 바꾼 adapter·session 의미 증거 복제는 ledger 전체를
 무효화하고, monthly gate 한 행이라도 무효면 최신 gate 월·수량은 제공하지 않습니다. 자세한
 규칙은 [지원 프로그램 증거 문서](program-evidence.md)를 참고하세요.
+원격 matrix와 현재 repository acceptance를 합친 월별 판정은
+[로드맵 gate readiness](roadmap-readiness.md)를 참고하세요.
 
 `external-user-session`은 단일 임의 command를 성공 세션으로 세지 않습니다.
 저장소에 고정된 튜토리얼·합성 input SHA와
@@ -249,6 +253,25 @@ catalog·card·profile·acceptance 문서 형식은 바뀌지 않습니다. 파�
 증거를 추가하지 않습니다. 실제 외부 사용자가
 [clean-room 튜토리얼](end-to-end-tutorial.md)을 새 환경에서 완료한 뒤 실제
 명령·산출물 SHA·사람 검토를 기록해야 합니다.
+
+### Roadmap readiness 필드 호환성
+
+2026-08-01부터 `remote-ci-matrix-record` 스키마와 `kodfc evidence remote-ci`,
+`kodfc evidence readiness`가 추가되었습니다. release evidence까지 포함한 현재
+`kodfc schema list`와 MCP `get_schema`의 이름은 여덟 개에서 아홉 개로 늘었습니다. 목록 길이를
+고정한 소비자는 새 이름을 허용해야 합니다.
+
+같은 날짜부터 `monthly-gate-manifest`는 선택적인 `repository_audit_sha256`, `accepted_ids`와
+`accepted_counts.large_profiles`를 허용합니다. 세 필드가 없는 기존 v0.1 manifest는 계속
+schema-valid하고 `kodfc evidence status`로 읽을 수 있습니다. 그러나 자체 선언 수량만으로
+로드맵을 수락하지 않기 위해 `evidence readiness`는 audit 지문과 일치하는 ID snapshot이 없는
+manifest를 준비되지 않은 것으로 판정합니다. 새 선택 필드를 모르는 이전 스키마 사본은
+`additionalProperties: false` 때문에 새 manifest를 거부할 수 있으므로 최신 v0.1 스키마로
+갱신해야 합니다.
+
+원격 matrix 파일이 없어도 validator 오류가 아니며 수량은 0입니다. 네 OS/Python 조합,
+canonical 품질 명령, 동일 commit, 개별 HTTPS CI job과 사람 PR 승인이 모두 확인될 때만 1건입니다.
+테스트 fixture나 로컬 로그는 원격 matrix 수량에 포함하지 않습니다.
 
 ## 의미 검증
 

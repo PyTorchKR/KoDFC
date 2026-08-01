@@ -83,14 +83,17 @@ reviewer와 owner에 bot·automation·Codex 같은 자동화 식별자를 사용
   `external_validation`, `release`의 정확한 7개 owner 역할
 - 실행 command별 `passed`, `failed`, `not_run`, exit code, 요약과 선택적 근거 URL
 - CI·release·review URL; 아직 없는 URL은 `null`로 두고 omission과 follow-up에 이유를 기록
-- catalog, card, local profile, PyTorch example, 공식 adapter, 외부 session의 누적 인정 수량
+- catalog, card, local profile, PyTorch example, 공식 adapter, 외부 session과 선택적 대용량
+  profile의 누적 인정 수량
+- readiness용 선택 필드인 대응 인정 ID와 canonical repository audit SHA-256
 - omissions와 owner 역할·기한이 있는 follow-ups
 
-manifest 행 순서와 관계없이 월을 정렬한 뒤 이전 월과 비교합니다. 여섯 누적 수량 중 하나라도
+manifest 행 순서와 관계없이 월을 정렬한 뒤 이전 월과 비교합니다. 기록된 누적 수량 중 하나라도
 감소하면 파일 전체가 무효입니다. 최신 manifest가 주장한 공식 adapter 또는 외부 session 수량이
 현재 고정 승인 파일의 유효 수량보다 크면 교차 검증도 실패합니다. catalog·card·profile·PyTorch
-수량은 이 명령이 다시 추론하지 않으므로 같은 commit의 `kodfc repository audit` 결과와 CI URL을
-reviewer가 대조해야 합니다.
+`evidence status`는 catalog·card·profile·PyTorch 수량을 다시 추론하지 않습니다. 자동 gate
+판정에는 선택 ID snapshot과 audit 지문을 기록한 뒤 `kodfc evidence readiness`를 사용합니다.
+이 명령이 현재 repository audit와 실행 교집합을 다시 계산해 수량·ID·지문을 정확히 대조합니다.
 manifest 중 한 행이라도 스키마·의미·누적 검사를 통과하지 못하면 부분적으로 유효한 행에서
 최신 상태를 추정하지 않습니다. 이 경우 `latest_gate_month`와
 `latest_gate_accepted_counts`는 모두 `null`이고, 그 행들을 adapter·session 교차 수량 검사의
@@ -120,3 +123,6 @@ remote CI matrix 지문, wheel·sdist·`SHA256SUMS`의 filename·SHA-256·크기
 
 이 validator는 GitHub 신원, PR 승인, CI run 또는 release 존재를 네트워크로 인증하지 않습니다.
 그 사실은 실제 reviewer가 URL을 열어 검토하는 책임 범위입니다.
+
+정확한 4-cell 원격 CI와 월별 선행 gate 판정은 [로드맵 gate readiness](roadmap-readiness.md)를
+참고하세요.

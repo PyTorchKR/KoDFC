@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.1/remote-ci-matrix-record.schema.json",
+  "title": "KODFC Remote CI Matrix Evidence Record v0.1",
+  "description": "동일 commit에서 실행한 Linux/macOS와 CPython 3.12/3.13 원격 CI 증거를 기록합니다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "commit_sha",
+    "generated_at",
+    "repository_url",
+    "cells",
+    "review"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri-reference"
+    },
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "commit_sha": {
+      "$ref": "#/$defs/commit_sha"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "repository_url": {
+      "$ref": "#/$defs/public_url"
+    },
+    "cells": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "$ref": "#/$defs/cell"
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reviewer",
+        "owner",
+        "reviewed_at",
+        "pull_request_url"
+      ],
+      "properties": {
+        "reviewer": {
+          "$ref": "#/$defs/identity"
+        },
+        "owner": {
+          "$ref": "#/$defs/identity"
+        },
+        "reviewed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "pull_request_url": {
+          "$ref": "#/$defs/public_url"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "identity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "public_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 4096
+    },
+    "commit_sha": {
+      "type": "string",
+      "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+    },
+    "quality_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check_id",
+        "command",
+        "status",
+        "exit_code",
+        "evidence_url"
+      ],
+      "properties": {
+        "check_id": {
+          "enum": [
+            "ruff_check",
+            "ruff_format",
+            "mypy",
+            "pytest",
+            "uv_lock"
+          ]
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "status": {
+          "const": "passed"
+        },
+        "exit_code": {
+          "const": 0
+        },
+        "evidence_url": {
+          "$ref": "#/$defs/public_url"
+        }
+      }
+    },
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "os",
+        "python",
+        "commit_sha",
+        "status",
+        "completed_at",
+        "ci_url",
+        "checks"
+      ],
+      "properties": {
+        "os": {
+          "enum": [
+            "linux",
+            "macos"
+          ]
+        },
+        "python": {
+          "enum": [
+            "3.12",
+            "3.13"
+          ]
+        },
+        "commit_sha": {
+          "$ref": "#/$defs/commit_sha"
+        },
+        "status": {
+          "const": "passed"
+        },
+        "completed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ci_url": {
+          "$ref": "#/$defs/public_url"
+        },
+        "checks": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/$defs/quality_check"
+          }
+        }
+      }
+    }
+  }
+}

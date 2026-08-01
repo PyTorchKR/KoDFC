@@ -35,7 +35,9 @@ from kodfc.profile_output import (
 )
 from kodfc.profilers import ProfileConfig, profile_path
 from kodfc.program_evidence import validate_program_evidence
+from kodfc.remote_ci import validate_remote_ci_matrix
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
+from kodfc.roadmap_readiness import evaluate_roadmap_readiness
 from kodfc.schema_store import available_schemas, schema_text
 from kodfc.validation import ValidationReport, validate_card_file, validate_catalog_file
 
@@ -295,6 +297,18 @@ def _evidence_status(args: argparse.Namespace) -> int:
     report = validate_program_evidence(Path(cast(str, args.repository_root)))
     print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
     return 0 if report.is_valid else 1
+
+
+def _remote_ci_status(args: argparse.Namespace) -> int:
+    report = validate_remote_ci_matrix(Path(cast(str, args.repository_root)))
+    print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
+    return 0 if report.is_valid else 1
+
+
+def _roadmap_readiness(args: argparse.Namespace) -> int:
+    report = evaluate_roadmap_readiness(Path(cast(str, args.repository_root)))
+    print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
+    return 0 if report.is_ready else 1
 
 
 def _mcp_serve(args: argparse.Namespace) -> int:
@@ -604,6 +618,20 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_repository_root(evidence_status)
     evidence_status.set_defaults(handler=_evidence_status)
+
+    evidence_remote_ci = evidence_commands.add_parser(
+        "remote-ci",
+        help="고정 Linux/macOS x Python 3.12/3.13 원격 CI 증거 확인",
+    )
+    _add_repository_root(evidence_remote_ci)
+    evidence_remote_ci.set_defaults(handler=_remote_ci_status)
+
+    evidence_readiness = evidence_commands.add_parser(
+        "readiness",
+        help="월별 최소치·선행 gate·최종 공개 readiness 교차 검증",
+    )
+    _add_repository_root(evidence_readiness)
+    evidence_readiness.set_defaults(handler=_roadmap_readiness)
 
     mcp = commands.add_parser("mcp", help="읽기 전용 MCP 실험판")
     mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)

@@ -343,6 +343,7 @@ def test_distinct_adapter_and_session_evidence_records_are_accepted(tmp_path: Pa
         "pytorch_examples",
         "official_provider_adapters",
         "external_user_sessions",
+        "large_profiles",
     ],
 )
 def test_monthly_gate_cumulative_counts_cannot_decrease(tmp_path: Path, field: str) -> None:
@@ -369,6 +370,65 @@ def test_latest_gate_cannot_claim_missing_adapter_or_session_records(tmp_path: P
     assert len(report.cross_file_issues) == 2
     assert report.adapter_approvals.accepted_count == 0
     assert report.external_user_sessions.accepted_count == 0
+
+
+def test_monthly_gate_exposes_audit_digest_and_accepted_id_snapshot(tmp_path: Path) -> None:
+    gate = _gate_record()
+    gate["repository_audit_sha256"] = f"sha256:{'c' * 64}"
+    gate["accepted_counts"] = {
+        **gate["accepted_counts"],
+        "catalogs": 0,
+        "fitness_cards": 0,
+        "official_provider_adapters": 0,
+        "external_user_sessions": 0,
+        "large_profiles": 0,
+    }
+    gate["accepted_ids"] = {
+        "catalogs": [],
+        "fitness_cards": [],
+        "local_profiles": [],
+        "pytorch_examples": [],
+        "official_provider_adapters": [],
+        "external_user_sessions": [],
+        "large_profiles": [],
+    }
+    _write_jsonl(tmp_path, MONTHLY_GATE_PATH, [gate])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert report.is_valid
+    assert report.latest_gate_commit_sha == "b" * 40
+    assert report.latest_gate_repository_audit_sha256 == f"sha256:{'c' * 64}"
+    assert report.latest_gate_accepted_ids == {
+        "catalogs": (),
+        "external_user_sessions": (),
+        "fitness_cards": (),
+        "large_profiles": (),
+        "local_profiles": (),
+        "official_provider_adapters": (),
+        "pytorch_examples": (),
+    }
+
+
+def test_monthly_gate_rejects_count_and_accepted_id_mismatch(tmp_path: Path) -> None:
+    gate = _gate_record()
+    gate["accepted_counts"]["official_provider_adapters"] = 0
+    gate["accepted_counts"]["external_user_sessions"] = 0
+    gate["accepted_ids"] = {
+        "catalogs": ["not-supported-catalog"],
+        "fitness_cards": [],
+        "local_profiles": [],
+        "pytorch_examples": [],
+        "official_provider_adapters": [],
+        "external_user_sessions": [],
+        "large_profiles": [],
+    }
+    _write_jsonl(tmp_path, MONTHLY_GATE_PATH, [gate])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert any("accepted_ids 1건" in issue.message for issue in report.monthly_gates.issues)
 
 
 def test_any_invalid_gate_hides_latest_gate_and_skips_cross_file_claims(tmp_path: Path) -> None:

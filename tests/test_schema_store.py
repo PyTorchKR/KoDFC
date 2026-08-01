@@ -16,6 +16,7 @@ def test_available_schemas_are_stable() -> None:
         "external-user-session",
         "monthly-gate-manifest",
         "release-publication-record",
+        "remote-ci-matrix-record",
     )
 
 

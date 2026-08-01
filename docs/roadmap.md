@@ -63,6 +63,13 @@ Fitness Card 목표 수량에는 다음 조건을 모두 충족한 카드만 포
 자동 집계 결과는 담당 owner가 공식 근거와 실제 사람 reviewer 기록을 대조해 승인하며,
 명령 출력과 승인 기록을 함께 보존합니다.
 
+월별 gate와 최종 공개 판정은 `kodfc evidence readiness --repository-root .`로 다시
+교차 검증합니다. monthly manifest의 수량만 신뢰하지 않고 인정 ID snapshot과 현재
+`repository audit` SHA-256, 실행 증거 교집합, adapter·외부 session ledger, 같은 commit의
+Linux/macOS x Python 3.12/3.13 원격 CI matrix를 대조합니다. 선행 월 하나가 준비되지 않으면
+후속 gate도 수락하지 않으며 11월에는 같은 commit의 release publication record를 추가로
+요구합니다. 고정 evidence가 없으면 0건이고 로컬 로그나 합성 fixture로 대신하지 않습니다.
+
 ## 책임 역할
 
 한 사람이 여러 역할을 맡을 수 있습니다. 실제 담당자의 GitHub ID 또는 이름은 작업을
