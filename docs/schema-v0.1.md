@@ -388,6 +388,19 @@ instant는 재현 실행 두 건으로 인정하지 않습니다. 승인 데이�
 또는 `sha256`이어야 합니다. 합성 run은 `redaction.label_values: synthetic`으로 합성 값임을
 명시할 수 있지만, acceptance의 두 run은 여전히 같은 label mapping을 사용해야 합니다.
 
+2026-08-01 실행 계약 강화 이후 `pytorch-run-report.environment`는 CPython 3.12.x만
+허용합니다. 패키지 전체 원격 matrix의 CPython 3.13 성공은 별도 호환성 증거이며 승인 CPU
+실행 수량을 대신하지 않습니다. `execution.observed_batch_size`가 새 필수 필드이고 모든
+tensor의 첫 차원은 이 값과 같아야 합니다. 각 label의 새 필수 `tensor_name`은 실제
+`execution.tensors` 항목을 참조해야 합니다. 참조된 output tensor에는 서로 함께 나타나는
+`value_kind`·`observed_values`가 필요하며 dtype, 공개 값 표현, task별 관측값 전체를 교차
+검증합니다. 승인 run의 tensor 관측값에도 기존 label 값과 같은 redaction 규칙을 적용합니다.
+
+이 필드가 없는 이전 실험 보고서와 CPython 3.11·3.13 또는 PyPy 보고서는 최신 v0.1
+validator에서 유효하지 않습니다. 실행환경이나 output tensor 연결을 추정해 보정하지 말고
+보존된 CPython 3.12 실행에서 실제 batch metadata와 공개 가능한 값 식별자를 다시 기록해야
+합니다. catalog·Fitness Card·profile report 스키마에는 영향이 없습니다.
+
 이 필드들은 2026-08-01 이전의 실험적인 실행 증거 형식에는 없었던 필수 필드입니다. 이전
 `pytorch-run-report`와 `pytorch_execution` 레코드는 자동 보정하지 않으며, 실제 승인·commit·
 label mapping 근거를 다시 확인해 새 필드를 작성해야 합니다. 기존 `catalog`, `fitness_card`,

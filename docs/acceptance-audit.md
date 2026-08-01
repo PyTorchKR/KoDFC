@@ -176,9 +176,18 @@ PyTorch 실행 레코드는 `reports/pytorch-runs/<dataset-id>/` 아래 정확�
 승인된 실제 데이터 실행을 대신하지 않습니다. 두 보고서는 `pytorch-run-report` 스키마와
 교차 불변식을 통과하고, 현재 카드가 `loader_verified` 또는 `baseline_verified`이며,
 Dataset/DataLoader 상대경로와 SHA-256이 현재 카드·source 파일과 모두 일치해야 합니다.
-두 run의 Python·PyTorch·CPU 값은 각각 카드의 같은 `tested_environments` 항목과 일치해야
-합니다. task별 label 이름, 기대값과 실제 관측값을 담은 label mapping은 두 run에서 같고
-카드의 `supported_tasks` 전체와 정확히 대응해야 합니다.
+두 run은 CPython 3.12.x에서 실행되어야 하며 PyTorch·CPU 값은 각각 카드의 같은
+`tested_environments` 항목과 일치해야 합니다. PyPy, CPython 3.11·3.13 실행 보고서는
+일반 패키지 tested matrix와 별개로 CPU 실행 acceptance에 포함하지 않습니다. task별 label
+이름, 기대값과 실제 관측값을 담은 label mapping은 두 run에서 같고 카드의
+`supported_tasks` 전체와 정확히 대응해야 합니다.
+
+`execution.observed_batch_size`는 보고서에 보존한 실제 batch 크기이며 모든 tensor의 첫
+차원과 같아야 합니다. 각 label은 `tensor_name`으로 `execution.tensors`의 실제 output을
+참조합니다. 참조된 tensor에는 `value_kind`와 공개 가능한 `observed_values`가 필요하고,
+dtype은 boolean·integer·floating 종류와 일치해야 합니다. 한 task가 한 output tensor에
+연결한 label 관측값의 합집합은 그 tensor의 관측값 전체와 같아야 하므로, 존재하지 않는
+tensor·잘못된 batch 차원·dtype·누락된 값으로 label mapping을 통과시킬 수 없습니다.
 
 승인 run의 구조화된 `authorization`은 `confirmed: true`, acceptance owner와 같은 authority,
 같은 실제 PR URL, 실제 입력과 같은 fingerprint를 요구합니다. ledger와 두 보고서의 40자
@@ -190,8 +199,10 @@ commit object 또는 `.git` metadata가 없으면 구조 상태는 별도로 보
 0건입니다. URL의 외부 진위와 사람 신원 확인은 여전히 Git review 책임입니다.
 
 두 PyTorch run과 profile 재현 run은 RFC 3339 문자열이 아니라 UTC instant 기준으로 달라야
-합니다. 승인 run의 label 이름과 값은 full SHA-256 또는 `opaque:label-<positive integer>`
-형태만 허용하며 raw string·number·boolean·null은 허용하지 않습니다. 합성 run은
+합니다. 승인 run의 label 이름과 mapping·output tensor 관측값은 full SHA-256 또는
+`opaque:label-<positive integer>` 형태만 허용하며 raw string·number·boolean·null은 허용하지
+않습니다. 보호 식별자는 실제 값을 공개하지 않으므로 `value_kind`와 tensor dtype의 일치,
+mapping과 tensor 양쪽에 기록된 보호 식별자의 일치만 검증합니다. 합성 run은
 `redaction.label_values: synthetic`으로 합성 값임을 명시할 수 있습니다. 모든 증거 JSON에서
 NaN·Infinity 및 유한 범위를 넘는 수치는 거부합니다.
 
@@ -258,11 +269,13 @@ callback도 실행하지 않은 채 제외합니다.
 별도 `pytorch_execution` 판정만 현재 Dataset/DataLoader source를 실행하지 않고 읽어 digest를
 대조하며, 합성+승인 범위 CPU 보고서와 사람 승인까지 확인한 ID만 최종 교집합에 넣습니다.
 
-`pytorch-run-report`는 정확한 Python/PyTorch/platform/release/architecture, `device: cpu`,
+`pytorch-run-report`는 CPython 3.12.x와 정확한 PyTorch/platform/release/architecture,
+`device: cpu`,
 입력 fingerprint와 파일·레코드 수, Dataset/DataLoader 경로·SHA-256, 배치 수·크기·표본 수,
-tensor shape/dtype/device, label mapping, authorization, commit SHA와 필수 성공 check를
-기록합니다. redaction 선언은 원본 레코드, 절대경로, hostname, 환경 변수와 stdout이 모두
-포함되지 않았음을 명시해야 합니다.
+실제 관측 batch 크기, tensor shape/dtype/device/value contract, output tensor에 직접 연결된
+label mapping, authorization, commit SHA와 필수 성공 check를 기록합니다. redaction 선언은
+원본 레코드, 절대경로, hostname, 환경 변수와 stdout이 모두 포함되지 않았음을 명시해야
+합니다.
 
 ## 안전 경계
 

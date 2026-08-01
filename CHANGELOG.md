@@ -61,6 +61,8 @@
 - 합성 fixture와 승인 데이터 CPU 실행, 현재 카드·source digest, 사람 owner·PR·CI를 대조하는 실행 acceptance
 - 승인 authority·입력 fingerprint·실제 PR/CI URL·40자 commit SHA·카드 실행환경·label mapping을
   끝까지 연결하는 PyTorch 실행 증거 검증
+- PyTorch CPU 실행 증거를 CPython 3.12.x로 제한하고 실제 관측 batch 차원과 label별 output
+  tensor 참조·dtype·공개 관측값 계약을 교차 검증
 - 공개 profile 3건과 CPU PyTorch 예제 2건 목표의 증거 교집합을 직접 출력하는 repository audit
 - MCP Python SDK v2 기반 로컬 stdio 읽기 전용 실험판
 - MCP 인메모리 프로토콜 및 실제 stdio 프로세스 테스트
@@ -69,6 +71,7 @@
 - 코어 설치와 분리된 PyTorch 2.x 선택 의존성 및 Ubuntu·Python 3.12 CPU 예제 CI
 - AIHub 569·71565 공개 구조를 축약한 합성 fixture, 분리된 CPU `Dataset`·`DataLoader`,
   실제 데이터 검증과 구분되는 Fitness Card `planned` artifact 연결
+- AIHub 71565 계획 loader에 구현되지 않은 retrieval output을 지원 task 계약에서 제외
 - AIHub 공식 메타데이터 3건과 문서 기반 Fitness Card 초안 2건
 - `reports/`의 비데이터 placeholder 구조와 sdist 포함 정책
 - wheel·sdist를 모두 포함하는 결정적 `SHA256SUMS` 생성과 엄격 검증 스크립트

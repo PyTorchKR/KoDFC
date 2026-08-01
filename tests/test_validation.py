@@ -200,6 +200,115 @@ def test_valid_pytorch_run_report_fixture() -> None:
 
 
 @pytest.mark.parametrize(
+    ("field", "value", "expected_location"),
+    [
+        ("python_implementation", "PyPy", "environment.python_implementation"),
+        ("python_version", "3.11.9", "environment.python_version"),
+        ("python_version", "3.13.0", "environment.python_version"),
+    ],
+)
+def test_pytorch_run_report_requires_cpython_312(
+    tmp_path: Path,
+    field: str,
+    value: str,
+    expected_location: str,
+) -> None:
+    document = json.loads((FIXTURES / "pytorch-run-report-valid.json").read_text(encoding="utf-8"))
+    document["environment"][field] = value
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    report = validate_pytorch_run_report_file(path)
+
+    assert not report.is_valid
+    assert any(issue.location == expected_location for issue in report.issues)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_location"),
+    [
+        ("missing_tensor", "label_mapping.tasks.0.labels.0.tensor_name"),
+        ("missing_output_contract", "label_mapping.tasks.0.labels.0.tensor_name"),
+        ("dtype_mismatch", "execution.tensors.1.dtype"),
+        ("value_kind_mismatch", "execution.tensors.1.observed_values"),
+        ("batch_mismatch", "execution.tensors.1.shape.0"),
+        ("observed_batch_overflow", "execution.observed_batch_size"),
+        ("unobserved_tensor_value", "label_mapping.tasks.0.labels"),
+        ("mapping_value_not_in_tensor", "label_mapping.tasks.0.labels.0.observed_values"),
+    ],
+)
+def test_pytorch_run_report_binds_label_mapping_to_observed_output_tensor(
+    tmp_path: Path,
+    mutation: str,
+    expected_location: str,
+) -> None:
+    document = json.loads((FIXTURES / "pytorch-run-report-valid.json").read_text(encoding="utf-8"))
+    label_tensor = document["execution"]["tensors"][1]
+    first_label = document["label_mapping"]["tasks"][0]["labels"][0]
+    if mutation == "missing_tensor":
+        first_label["tensor_name"] = "missing_label"
+    elif mutation == "missing_output_contract":
+        del label_tensor["value_kind"]
+        del label_tensor["observed_values"]
+    elif mutation == "dtype_mismatch":
+        label_tensor["dtype"] = "torch.float32"
+    elif mutation == "value_kind_mismatch":
+        label_tensor["observed_values"] = [True]
+    elif mutation == "batch_mismatch":
+        label_tensor["shape"][0] = 1
+    elif mutation == "observed_batch_overflow":
+        document["execution"]["observed_batch_size"] = 3
+        for tensor in document["execution"]["tensors"]:
+            tensor["shape"][0] = 3
+    elif mutation == "unobserved_tensor_value":
+        label_tensor["observed_values"].append("opaque:label-3")
+    else:
+        first_label["observed_values"].append("opaque:label-3")
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    report = validate_pytorch_run_report_file(path)
+
+    assert not report.is_valid
+    assert any(issue.location == expected_location for issue in report.issues)
+
+
+def test_synthetic_pytorch_report_accepts_integer_output_tensor_values(tmp_path: Path) -> None:
+    document = json.loads((FIXTURES / "pytorch-run-report-valid.json").read_text(encoding="utf-8"))
+    labels = document["label_mapping"]["tasks"][0]["labels"]
+    for index, label in enumerate(labels):
+        label["expected_value"] = index
+        label["observed_values"] = [0, 1]
+    document["execution"]["tensors"][1]["observed_values"] = [0, 1]
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    report = validate_pytorch_run_report_file(path)
+
+    assert report.is_valid
+
+
+def test_authorized_pytorch_report_redacts_output_tensor_values(tmp_path: Path) -> None:
+    document = json.loads((FIXTURES / "pytorch-run-report-valid.json").read_text(encoding="utf-8"))
+    document["run_scope"] = "authorized_local_sample"
+    document["redaction"]["label_values"] = "redacted"
+    document["authorization"] = {
+        "confirmed": True,
+        "approving_authority": "human-data-owner",
+        "approval_reference": "https://github.com/pytorchkr/KoDFC/pull/321",
+        "input_fingerprint": document["input"]["fingerprint"],
+    }
+    document["execution"]["tensors"][1]["observed_values"] = [7]
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    report = validate_pytorch_run_report_file(path)
+
+    assert not report.is_valid
+    assert any(issue.location == "execution.tensors.1.observed_values" for issue in report.issues)
+
+
+@pytest.mark.parametrize(
     ("mutation", "expected_location"),
     [
         ("absolute_path", "artifacts.dataset.path"),

@@ -430,6 +430,37 @@ def test_repository_audit_accepts_reproducible_profile_and_authorized_cpu_eviden
 
 
 @pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("python_implementation", "PyPy"),
+        ("python_version", "3.11.9"),
+        ("python_version", "3.13.0"),
+    ],
+)
+def test_repository_audit_does_not_accept_non_cpython_312_pytorch_runs(
+    repository_root: Path,
+    field: str,
+    value: str,
+) -> None:
+    paths = _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    pytorch_record = next(record for record in records if record["scope"] == "pytorch_execution")
+    for index, key in enumerate(("synthetic_report", "authorized_report")):
+        document = json.loads(paths[key].read_text(encoding="utf-8"))
+        document["environment"][field] = value
+        content = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        paths[key].write_text(content, encoding="utf-8")
+        pytorch_record["assertions"]["runs"][index]["report_sha256"] = _sha256(content)
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.pytorch_execution.excluded[0]
+
+    assert _statuses(decision)["PYTORCH_EXECUTION_REPORT_SCHEMA"] == "failed"
+    assert report.execution_evidence.pytorch_execution.as_dict()["accepted_count"] == 0
+
+
+@pytest.mark.parametrize(
     ("large_input", "large_record_count"),
     [(True, False), (False, True)],
 )

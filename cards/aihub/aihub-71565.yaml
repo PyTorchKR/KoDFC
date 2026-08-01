@@ -5,7 +5,7 @@ dataset_id: aihub-71565
 title:
   ko: 표 정보 질의응답 데이터 활용성 평가 카드
 summary:
-  ko: AIHub 공식 상세 페이지를 바탕으로 표가 포함된 문서의 질의응답 및 검색 실험 후보로 정리한 자동화 보조 초안입니다.
+  ko: AIHub 공식 상세 페이지를 바탕으로 표가 포함된 문서의 질의응답 실험 후보로 정리한 자동화 보조 초안입니다.
 review:
   status: draft
   level: documentation
@@ -73,7 +73,6 @@ pytorch:
   status: planned
   supported_tasks:
     - question_answering
-    - retrieval
   tested_environments: []
   artifacts:
     - kind: dataset
@@ -88,7 +87,7 @@ pytorch:
 use_cases:
   recommended:
     - 표가 포함된 한국어 문서의 질의응답 연구 후보
-    - 표 기반 정보 검색 및 정답 추출 실험 후보
+    - 표 기반 질의응답 및 정답 추출 실험 후보
   not_recommended:
     - 원본 검토 없이 운영 환경의 품질 기준이나 공식 벤치마크로 사용하는 경우
     - 이용 조건 확인 없이 원본 또는 파생 데이터를 재배포하는 경우

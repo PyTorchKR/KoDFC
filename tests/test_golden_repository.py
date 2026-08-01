@@ -96,6 +96,14 @@ def test_documentation_cards_remain_honest_automated_drafts() -> None:
         )
 
 
+def test_aihub_71565_planned_loader_does_not_claim_retrieval_output() -> None:
+    service = DatasetCatalogService(RepositoryConfig(repository_root=PROJECT_ROOT))
+
+    card = service.get_fitness_card("aihub-71565")
+
+    assert card["pytorch"]["supported_tasks"] == ["question_answering"]
+
+
 def test_mcp_queries_actual_golden_repository() -> None:
     async def scenario() -> None:
         server = create_mcp_server(RepositoryConfig(repository_root=PROJECT_ROOT))
