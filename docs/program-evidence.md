@@ -39,6 +39,9 @@ uv run kodfc evidence status --repository-root .
 validator는 fixture와 구현을 no-follow 방식으로 다시 읽어 현재 SHA-256을 비교합니다. 합성
 fixture를 통과한 구현은 **승인 후보**일 뿐이며 실제 사람 record가 없으면 공식 adapter 목표
 수량은 계속 0입니다. 원 제공처 데이터, 제한된 sample이나 API key를 fixture로 커밋하면 안 됩니다.
+`adapter_id`가 달라도 provider ID, 정규화한 공식 URL, snapshot 이름·날짜와 fixture·구현
+경로·SHA가 모두 같으면 같은 승인 증거를 복제한 것으로 거부합니다. 의미 중복이 한 건이라도
+있으면 해당 ledger 전체의 `accepted_count`는 0입니다.
 
 ## 외부 사용자 validation session
 
@@ -56,6 +59,9 @@ fixture를 통과한 구현은 **승인 후보**일 뿐이며 실제 사람 reco
 reviewer와 owner에 bot·automation·Codex 같은 자동화 식별자를 사용할 수 없습니다. 스키마의
 `relationship` 선언만으로 독립성을 인증하지 않으므로 evidence URL과 실제 session 기록을 PR에서
 확인해야 합니다.
+`session_id`만 바꾸거나 participant identity의 대소문자만 바꾼 복제를 세지 않습니다. session
+날짜, 정규화한 participant identity, commit SHA와 정규화한 review evidence URL이 모두 같으면
+의미 중복으로 거부하며 ledger 전체의 `accepted_count`를 0으로 둡니다.
 
 ## 월별 gate manifest
 
@@ -74,6 +80,10 @@ manifest 행 순서와 관계없이 월을 정렬한 뒤 이전 월과 비교합
 현재 고정 승인 파일의 유효 수량보다 크면 교차 검증도 실패합니다. catalog·card·profile·PyTorch
 수량은 이 명령이 다시 추론하지 않으므로 같은 commit의 `kodfc repository audit` 결과와 CI URL을
 reviewer가 대조해야 합니다.
+manifest 중 한 행이라도 스키마·의미·누적 검사를 통과하지 못하면 부분적으로 유효한 행에서
+최신 상태를 추정하지 않습니다. 이 경우 `latest_gate_month`와
+`latest_gate_accepted_counts`는 모두 `null`이고, 그 행들을 adapter·session 교차 수량 검사의
+입력으로도 사용하지 않습니다.
 
 ## 안전 경계
 
@@ -82,7 +92,7 @@ reviewer가 대조해야 합니다.
 - symlink, FIFO와 다른 비일반 파일, 8 MiB를 넘는 ledger, 16 MiB를 넘는 artifact를 거부합니다.
 - 파일과 상위 디렉터리를 다시 열어 inode·크기·수정 시각을 대조하므로 읽는 중 rename 교체를
   인정하지 않습니다.
-- JSON 중복 키와 32단계를 넘는 중첩, 중복 ID·month를 거부합니다.
+- JSON 중복 키와 32단계를 넘는 중첩, 중복 ID·month, ID만 바꾼 의미 증거 복제를 거부합니다.
 - 외부 URL은 fetch하지 않으며 userinfo와 token·key·signature 등 인증정보성 query key를
   거부합니다.
 - 출력에는 저장소 절대경로, URL query 값이나 파일 내용이 포함되지 않습니다.

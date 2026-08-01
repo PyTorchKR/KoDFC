@@ -143,8 +143,9 @@ KODFC 검토 범위를 나타냅니다.
 세 파일은 선택적이며, 없으면 0건입니다. `kodfc evidence status --repository-root .`는 고정
 경로만 no-follow 방식으로 읽고 schema, 사람 identity, URL, artifact SHA와 월별 비감소를 함께
 검사합니다. 공식 adapter와 외부 session은 실제 record가 없으면 코드나 계획이 존재해도 목표
-수량에 포함되지 않습니다. 자세한 규칙은 [지원 프로그램 증거 문서](program-evidence.md)를
-참고하세요.
+수량에 포함되지 않습니다. ID만 바꾼 adapter·session 의미 증거 복제는 ledger 전체를
+무효화하고, monthly gate 한 행이라도 무효면 최신 gate 월·수량은 제공하지 않습니다. 자세한
+규칙은 [지원 프로그램 증거 문서](program-evidence.md)를 참고하세요.
 
 ## 버전 관리
 

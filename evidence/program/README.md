@@ -25,6 +25,10 @@ uv run kodfc evidence status --repository-root .
 adapter fixture는 `tests/fixtures/` 아래에서 파일명에 `.synthetic.`을 포함해야 하고 구현은
 `src/kodfc/collectors/` 아래 Python 파일이어야 합니다. 두 파일의 현재 SHA-256이 승인 레코드와
 정확히 일치해야 합니다.
+ID만 바꾼 같은 승인이나 session은 별도 수량이 아닙니다. adapter의 제공처·공식 URL·snapshot·
+artifact 지문과 session의 날짜·정규화 participant·commit·review URL을 의미 중복 키로
+검사합니다. monthly gate 파일에 무효 행이 하나라도 있으면 최신 gate 월·수량은 `null`로
+보고하며 부분적으로 유효한 행을 교차 수량 근거로 사용하지 않습니다.
 
 자세한 필드, 사람 검토 조건, 월별 누적 수량 규칙과 안전 경계는
 [지원 프로그램 증거 문서](../../docs/program-evidence.md)를 참고하세요.

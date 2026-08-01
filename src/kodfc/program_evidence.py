@@ -19,7 +19,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from kodfc.acceptance import looks_automated_reviewer
 from kodfc.collectors.models import NormalizationError
-from kodfc.collectors.urls import validate_public_url
+from kodfc.collectors.urls import canonical_public_url, validate_public_url
 from kodfc.schema_store import load_schema
 from kodfc.validation import ValidationIssue
 
@@ -180,6 +180,8 @@ def validate_program_evidence(repository_root: Path) -> ProgramEvidenceReport:
             record,
             location,
         ),
+        semantic_key_factory=_adapter_semantic_key,
+        semantic_key_label="adapter 공식 snapshot·artifact 증거",
     )
     sessions = _load_jsonl_records(
         repository_root,
@@ -187,6 +189,8 @@ def validate_program_evidence(repository_root: Path) -> ProgramEvidenceReport:
         schema_name="external-user-session",
         identity_field="session_id",
         semantic_validator=_validate_external_session,
+        semantic_key_factory=_external_session_semantic_key,
+        semantic_key_label="외부 사용자 session 핵심 증거",
     )
     gates = _load_jsonl_records(
         repository_root,
@@ -198,7 +202,9 @@ def validate_program_evidence(repository_root: Path) -> ProgramEvidenceReport:
     )
 
     latest_gate = (
-        max(gates.records, key=lambda record: cast(str, record["month"])) if gates.records else None
+        max(gates.records, key=lambda record: cast(str, record["month"]))
+        if gates.report.is_valid and gates.records
+        else None
     )
     cross_file_issues = _validate_cross_file_counts(
         latest_gate,
@@ -227,6 +233,8 @@ def _load_jsonl_records(
     schema_name: str,
     identity_field: str,
     semantic_validator: Callable[[Mapping[str, Any], str], list[ValidationIssue]],
+    semantic_key_factory: Callable[[Mapping[str, Any]], tuple[str, ...]] | None = None,
+    semantic_key_label: str | None = None,
     sequence_validator: Callable[[tuple[dict[str, Any], ...]], list[ValidationIssue]] | None = None,
 ) -> _ParsedFile:
     present, payload, read_issue = _read_repository_file(
@@ -267,6 +275,7 @@ def _load_jsonl_records(
     issues: list[ValidationIssue] = []
     records: list[dict[str, Any]] = []
     seen: dict[str, int] = {}
+    seen_semantic_keys: dict[tuple[str, ...], int] = {}
     checked_items = 0
     for line_number, line in enumerate(content.splitlines(), start=1):
         if not line.strip():
@@ -315,6 +324,22 @@ def _load_jsonl_records(
             )
             continue
         seen[identity] = line_number
+        if semantic_key_factory is not None:
+            semantic_key = semantic_key_factory(record)
+            first_semantic_line = seen_semantic_keys.get(semantic_key)
+            if first_semantic_line is not None:
+                issues.append(
+                    ValidationIssue(
+                        location=f"{location}:{identity_field}",
+                        message=(
+                            f"{semantic_key_label or 'record 의미 증거'}가 line "
+                            f"{first_semantic_line}과 중복됩니다. "
+                            "ID 변경만으로 별도 증거가 되지 않습니다."
+                        ),
+                    )
+                )
+                continue
+            seen_semantic_keys[semantic_key] = line_number
         semantic_issues = semantic_validator(record, location)
         issues.extend(semantic_issues)
         if not semantic_issues:
@@ -333,6 +358,41 @@ def _load_jsonl_records(
         ),
         records=record_tuple,
     )
+
+
+def _adapter_semantic_key(record: Mapping[str, Any]) -> tuple[str, ...]:
+    provider = cast(Mapping[str, Any], record["provider"])
+    snapshot = cast(Mapping[str, Any], record["snapshot"])
+    fixture = cast(Mapping[str, Any], record["fixture"])
+    implementation = cast(Mapping[str, Any], record["implementation"])
+    return (
+        cast(str, provider["id"]),
+        _canonical_url_key(cast(str, record["official_source_url"])),
+        cast(str, snapshot["name"]),
+        cast(str, snapshot["date"]),
+        cast(str, fixture["path"]),
+        cast(str, fixture["sha256"]),
+        cast(str, implementation["path"]),
+        cast(str, implementation["sha256"]),
+    )
+
+
+def _external_session_semantic_key(record: Mapping[str, Any]) -> tuple[str, ...]:
+    participant = cast(Mapping[str, Any], record["participant"])
+    review = cast(Mapping[str, Any], record["review"])
+    return (
+        cast(str, record["session_date"]),
+        cast(str, _normalized_identity(participant["identity"])),
+        cast(str, record["commit_sha"]),
+        _canonical_url_key(cast(str, review["evidence_url"])),
+    )
+
+
+def _canonical_url_key(value: str) -> str:
+    try:
+        return canonical_public_url(value, field="semantic_evidence_url")
+    except NormalizationError:
+        return value.strip()
 
 
 def _validate_adapter_record(

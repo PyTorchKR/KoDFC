@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from collections.abc import Iterator
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -207,6 +208,48 @@ def test_complete_records_validate_artifact_hashes_and_counts(
     assert report.latest_gate_accepted_counts["catalogs"] == 30
 
 
+def test_adapter_and_session_id_changes_do_not_duplicate_semantic_evidence(
+    tmp_path: Path,
+) -> None:
+    adapter = _adapter_record(tmp_path)
+    adapter_clone = deepcopy(adapter)
+    adapter_clone["adapter_id"] = "nia-provider-catalog-copy"
+    session = _session_record()
+    session_clone = deepcopy(session)
+    session_clone["session_id"] = "external-session-002"
+    session_clone["participant"]["identity"] = "EXTERNAL-CAROL"
+    _write_jsonl(tmp_path, ADAPTER_APPROVAL_PATH, [adapter, adapter_clone])
+    _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session, session_clone])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert report.adapter_approvals.accepted_count == 0
+    assert report.external_user_sessions.accepted_count == 0
+    assert any("ID 변경" in issue.message for issue in report.adapter_approvals.issues)
+    assert any("ID 변경" in issue.message for issue in report.external_user_sessions.issues)
+
+
+def test_distinct_adapter_and_session_evidence_records_are_accepted(tmp_path: Path) -> None:
+    adapter = _adapter_record(tmp_path)
+    distinct_adapter = deepcopy(adapter)
+    distinct_adapter["adapter_id"] = "second-provider-catalog"
+    distinct_adapter["provider"] = {"id": "kdata", "name": "두 번째 합성 제공처"}
+    distinct_adapter["official_source_url"] = "https://data.example.org/second-catalog"
+    session = _session_record()
+    distinct_session = deepcopy(session)
+    distinct_session["session_id"] = "external-session-002"
+    distinct_session["participant"]["identity"] = "external-david"
+    _write_jsonl(tmp_path, ADAPTER_APPROVAL_PATH, [adapter, distinct_adapter])
+    _write_jsonl(tmp_path, EXTERNAL_SESSION_PATH, [session, distinct_session])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert report.is_valid
+    assert report.adapter_approvals.accepted_count == 2
+    assert report.external_user_sessions.accepted_count == 2
+
+
 @pytest.mark.parametrize(
     "field",
     [
@@ -242,6 +285,22 @@ def test_latest_gate_cannot_claim_missing_adapter_or_session_records(tmp_path: P
     assert len(report.cross_file_issues) == 2
     assert report.adapter_approvals.accepted_count == 0
     assert report.external_user_sessions.accepted_count == 0
+
+
+def test_any_invalid_gate_hides_latest_gate_and_skips_cross_file_claims(tmp_path: Path) -> None:
+    valid_gate = _gate_record("2026-08")
+    invalid_gate = _gate_record("2026-09")
+    invalid_gate["commands"][0]["exit_code"] = 7
+    _write_jsonl(tmp_path, MONTHLY_GATE_PATH, [valid_gate, invalid_gate])
+
+    report = validate_program_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert report.monthly_gates.record_count == 1
+    assert report.monthly_gates.accepted_count == 0
+    assert report.latest_gate_month is None
+    assert report.latest_gate_accepted_counts is None
+    assert report.cross_file_issues == ()
 
 
 def test_adapter_hash_mismatch_and_authenticated_urls_are_rejected(tmp_path: Path) -> None:
