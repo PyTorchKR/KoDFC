@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 from pathlib import Path
 from typing import Any, cast
 
@@ -33,11 +34,25 @@ def _write_json(path: Path, document: dict[str, Any]) -> tuple[str, str]:
     return path.relative_to(path.parents[3]).as_posix(), _sha256(content)
 
 
+def _load_records(repository_root: Path) -> tuple[Path, list[dict[str, Any]]]:
+    path = repository_root / "acceptance" / "records.jsonl"
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    return path, cast(list[dict[str, Any]], records)
+
+
+def _write_records(path: Path, records: list[dict[str, Any]]) -> None:
+    path.write_text(
+        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+
 def _profile_document() -> dict[str, Any]:
     document = json.loads(
         (FIXTURES / "profile-report-v0.1-legacy.json").read_text(encoding="utf-8")
     )
     document["dataset_id"] = DATASET_ID
+    document["input_path"] = "sample data; literal$(name).csv"
     document["execution_environment"] = {
         "python_implementation": "CPython",
         "python_version": "3.12.11",
@@ -45,6 +60,11 @@ def _profile_document() -> dict[str, Any]:
         "platform_release": "6.8.0",
         "platform_machine": "x86_64",
     }
+    command = shlex.split(document["reproduction_command"])
+    command[-1] = document["input_path"]
+    separator = command.index("--")
+    command[separator:separator] = ["--dataset-id", DATASET_ID]
+    document["reproduction_command"] = shlex.join(command)
     return cast(dict[str, Any], document)
 
 
@@ -62,8 +82,14 @@ def _pytorch_document(
     document["artifacts"]["dataset"]["sha256"] = dataset_sha256
     document["artifacts"]["dataloader"]["sha256"] = dataloader_sha256
     document["ci_reference"] = ci_reference
-    if run_scope != "synthetic_fixture":
+    if run_scope in {"authorized_local_sample", "authorized_full_dataset"}:
         document["input"]["fingerprint"] = "sha256:" + "4" * 64
+        document["authorization"] = {
+            "confirmed": True,
+            "approving_authority": "pytorch-review-owner",
+            "approval_reference": "https://github.com/pytorchkr/KoDFC/pull/321",
+            "input_fingerprint": document["input"]["fingerprint"],
+        }
     return cast(dict[str, Any], document)
 
 
@@ -73,7 +99,7 @@ def _approval(owner: str, approved_at: str) -> dict[str, Any]:
         "approved_at": approved_at,
         "evidence": {
             "kind": "pull_request",
-            "reference": "https://github.com/example/project/pull/321",
+            "reference": "https://github.com/pytorchkr/KoDFC/pull/321",
             "description": "공개 가능한 실행 증거와 현재 artifact 대조 승인",
         },
     }
@@ -91,12 +117,21 @@ def _prepare_execution_repository(
     card["review"]["reviewers"] = ["human-card-reviewer"]
     card["data_profile"]["scope"] = "local_sample"
     profile_relative = f"reports/profiles/{DATASET_ID}/run-1.json"
+    second_profile_relative = f"reports/profiles/{DATASET_ID}/run-2.json"
     card["review"]["evidence"].append(
         {
             "id": "local-profile-run-1",
             "type": "local_profile",
             "description": "동일 입력 재현성 검토의 첫 번째 집계 보고서",
             "uri": profile_relative,
+        }
+    )
+    card["review"]["evidence"].append(
+        {
+            "id": "local-profile-run-2",
+            "type": "local_profile",
+            "description": "동일 입력 재현성 검토의 두 번째 집계 보고서",
+            "uri": second_profile_relative,
         }
     )
 
@@ -140,8 +175,9 @@ def _prepare_execution_repository(
     aggregate_digest = _profile_aggregate_sha256(profile)
 
     pytorch_dir = repository_root / "reports" / "pytorch-runs" / DATASET_ID
-    synthetic_ci = "https://github.com/example/project/actions/runs/1001"
-    authorized_ci = "https://github.com/example/project/actions/runs/1002"
+    synthetic_ci = "https://github.com/pytorchkr/KoDFC/actions/runs/1001"
+    authorized_ci = "https://github.com/pytorchkr/KoDFC/actions/runs/1002"
+    commit_sha = "a" * 40
     synthetic = _pytorch_document(
         run_scope="synthetic_fixture",
         executed_at="2026-08-01T09:00:00+09:00",
@@ -218,11 +254,13 @@ def _prepare_execution_repository(
                         "report_path": synthetic_relative,
                         "report_sha256": synthetic_digest,
                         "ci_reference": synthetic_ci,
+                        "commit_sha": commit_sha,
                     },
                     {
                         "report_path": authorized_relative,
                         "report_sha256": authorized_digest,
                         "ci_reference": authorized_ci,
+                        "commit_sha": commit_sha,
                     },
                 ],
             },
@@ -240,6 +278,8 @@ def _prepare_execution_repository(
         "authorized_report": authorized_path,
         "dataset": dataset_path,
         "dataloader": dataloader_path,
+        "profile_run_1": first_profile_path,
+        "profile_run_2": second_profile_path,
     }
 
 
@@ -266,6 +306,109 @@ def test_repository_audit_accepts_reproducible_profile_and_authorized_cpu_eviden
     assert payload["final_goal_intersections"]["pytorch_cpu_examples"]["target_count"] == 2
 
 
+def test_repository_audit_accepts_canonically_quoted_profile_input(
+    repository_root: Path,
+) -> None:
+    paths = _prepare_execution_repository(repository_root)
+    document = json.loads(paths["profile_run_1"].read_text(encoding="utf-8"))
+
+    assert document["input_path"] == "sample data; literal$(name).csv"
+    assert shlex.split(document["reproduction_command"])[-1] == document["input_path"]
+    assert _service(repository_root).audit_repository().is_valid
+
+
+def test_repository_audit_rejects_hardlinked_profile_run_reports(
+    repository_root: Path,
+) -> None:
+    paths = _prepare_execution_repository(repository_root)
+    paths["profile_run_2"].unlink()
+    os.link(paths["profile_run_1"], paths["profile_run_2"])
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.profile_execution.excluded[0]
+
+    assert _statuses(decision)["PROFILE_EXECUTION_DISTINCT_FILES"] == "failed"
+    assert not report.acceptance_records.is_valid
+
+
+def test_repository_audit_requires_both_profile_reports_in_card_evidence(
+    repository_root: Path,
+) -> None:
+    _prepare_execution_repository(repository_root)
+    card_path = repository_root / "cards" / "community" / f"{DATASET_ID}.yaml"
+    card = yaml.safe_load(card_path.read_text(encoding="utf-8"))
+    second_uri = f"reports/profiles/{DATASET_ID}/run-2.json"
+    card["review"]["evidence"] = [
+        evidence for evidence in card["review"]["evidence"] if evidence.get("uri") != second_uri
+    ]
+    card_path.write_text(
+        yaml.safe_dump(card, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.profile_execution.excluded[0]
+
+    assert _statuses(decision)["PROFILE_EXECUTION_CARD_LINK"] == "failed"
+
+
+@pytest.mark.parametrize("mismatch", ["command", "environment"])
+def test_repository_audit_requires_identical_profile_execution_context(
+    repository_root: Path,
+    mismatch: str,
+) -> None:
+    paths = _prepare_execution_repository(repository_root)
+    document = json.loads(paths["profile_run_1"].read_text(encoding="utf-8"))
+    ledger_path, records = _load_records(repository_root)
+    execution_record = next(record for record in records if record["scope"] == "profile_execution")
+    first_run = execution_record["assertions"]["runs"][0]
+    if mismatch == "command":
+        document["input_path"] = "other-data.csv"
+        tokens = shlex.split(document["reproduction_command"])
+        tokens[-1] = document["input_path"]
+        document["reproduction_command"] = shlex.join(tokens)
+        first_run["command"] = document["reproduction_command"]
+    else:
+        document["execution_environment"]["platform_release"] = "6.9.0"
+        first_run["environment"] = document["execution_environment"]
+    content = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    paths["profile_run_1"].write_text(content, encoding="utf-8")
+    first_run["report_sha256"] = _sha256(content)
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.profile_execution.excluded[0]
+    statuses = _statuses(decision)
+
+    assert statuses["PROFILE_EXECUTION_METADATA_MATCH"] == "passed"
+    assert statuses["PROFILE_EXECUTION_CONSISTENT_CONTEXT"] == "failed"
+
+
+def test_repository_audit_accepts_lowercase_rfc3339_execution_times(
+    repository_root: Path,
+) -> None:
+    paths = _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    profile_record = next(record for record in records if record["scope"] == "profile_execution")
+    profile_record["assertions"]["runs"][0]["executed_at"] = "2026-08-01t00:00:00z"
+    profile_record["assertions"]["runs"][1]["executed_at"] = "2026-08-01t01:00:00z"
+    pytorch_record = next(record for record in records if record["scope"] == "pytorch_execution")
+    for index, (key, executed_at) in enumerate(
+        (
+            ("synthetic_report", "2026-08-01t00:00:00z"),
+            ("authorized_report", "2026-08-01t01:00:00z"),
+        )
+    ):
+        document = json.loads(paths[key].read_text(encoding="utf-8"))
+        document["executed_at"] = executed_at
+        content = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        paths[key].write_text(content, encoding="utf-8")
+        pytorch_record["assertions"]["runs"][index]["report_sha256"] = _sha256(content)
+    _write_records(ledger_path, records)
+
+    assert _service(repository_root).audit_repository().is_valid
+
+
 def test_repository_audit_does_not_count_two_fixture_only_pytorch_runs(
     repository_root: Path,
 ) -> None:
@@ -281,12 +424,101 @@ def test_repository_audit_does_not_count_two_fixture_only_pytorch_runs(
 
 
 @pytest.mark.parametrize(
+    ("mutation", "failed_check"),
+    [
+        ("authority", "PYTORCH_EXECUTION_AUTHORIZATION"),
+        ("approval_reference", "PYTORCH_EXECUTION_AUTHORIZATION"),
+        ("report_commit", "PYTORCH_EXECUTION_COMMIT_LINK"),
+        ("ledger_commit", "PYTORCH_EXECUTION_COMMIT_LINK"),
+        ("duplicate_ci", "PYTORCH_EXECUTION_CI"),
+        ("label_mapping", "PYTORCH_EXECUTION_LABEL_MAPPING"),
+    ],
+)
+def test_repository_audit_rejects_broken_pytorch_evidence_links(
+    repository_root: Path,
+    mutation: str,
+    failed_check: str,
+) -> None:
+    paths = _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    execution_record = next(record for record in records if record["scope"] == "pytorch_execution")
+    authorized = json.loads(paths["authorized_report"].read_text(encoding="utf-8"))
+    if mutation == "authority":
+        authorized["authorization"]["approving_authority"] = "different-human-owner"
+    elif mutation == "approval_reference":
+        authorized["authorization"]["approval_reference"] = (
+            "https://github.com/pytorchkr/KoDFC/pull/999"
+        )
+    elif mutation == "report_commit":
+        authorized["commit_sha"] = "b" * 40
+    elif mutation == "ledger_commit":
+        execution_record["assertions"]["runs"][1]["commit_sha"] = "b" * 40
+    elif mutation == "duplicate_ci":
+        ci_reference = execution_record["assertions"]["runs"][0]["ci_reference"]
+        authorized["ci_reference"] = ci_reference
+        execution_record["assertions"]["runs"][1]["ci_reference"] = ci_reference
+    else:
+        authorized["label_mapping"]["tasks"][0]["labels"][0]["name"] = "renamed-negative"
+
+    content = json.dumps(authorized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    paths["authorized_report"].write_text(content, encoding="utf-8")
+    execution_record["assertions"]["runs"][1]["report_sha256"] = _sha256(content)
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.pytorch_execution.excluded[0]
+
+    assert _statuses(decision)[failed_check] == "failed"
+    assert not report.acceptance_records.is_valid
+
+
+@pytest.mark.parametrize("mutation", ["environment", "supported_tasks"])
+def test_repository_audit_links_pytorch_report_contract_to_card(
+    repository_root: Path,
+    mutation: str,
+) -> None:
+    _prepare_execution_repository(repository_root)
+    card_path = repository_root / "cards" / "community" / f"{DATASET_ID}.yaml"
+    card = yaml.safe_load(card_path.read_text(encoding="utf-8"))
+    if mutation == "environment":
+        card["pytorch"]["tested_environments"][0]["pytorch"] = "2.8.0"
+        failed_check = "PYTORCH_EXECUTION_CARD_ENVIRONMENT"
+    else:
+        card["pytorch"]["supported_tasks"] = ["sequence_labeling"]
+        failed_check = "PYTORCH_EXECUTION_LABEL_MAPPING"
+    card_path.write_text(
+        yaml.safe_dump(card, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.pytorch_execution.excluded[0]
+
+    assert _statuses(decision)[failed_check] == "failed"
+
+
+@pytest.mark.parametrize(
     ("field", "value", "failed_check"),
     [
         ("aggregate_sha256", "sha256:" + "8" * 64, "PROFILE_EXECUTION_SAME_AGGREGATE"),
         (
             "command",
             "kodfc profile --allowed-root /private/restricted -- sample.csv",
+            "PROFILE_EXECUTION_METADATA_MATCH",
+        ),
+        (
+            "command",
+            "kodfc profile --allowed-root . --unknown-option value -- sample.csv",
+            "PROFILE_EXECUTION_METADATA_MATCH",
+        ),
+        (
+            "command",
+            "kodfc profile --allowed-root . -- ../restricted/sample.csv",
+            "PROFILE_EXECUTION_METADATA_MATCH",
+        ),
+        (
+            "command",
+            "kodfc profile --allowed-root . -- sample.csv; touch injected",
             "PROFILE_EXECUTION_METADATA_MATCH",
         ),
     ],

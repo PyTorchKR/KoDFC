@@ -73,21 +73,23 @@ audit는 저장소 루트 아래의 `acceptance/records.jsonl`만 읽습니다. 
 카탈로그 검토 예시는 다음과 같습니다.
 
 ```json
-{"schema_version":"0.1.0","dataset_id":"example-korean-text","scope":"catalog","assertions":{"status":"indexed","official_source_url":"https://example.com/datasets/korean-text","verified_at":"2026-08-05","reviewer":"human-reviewer"},"provenance":{"owner":"catalog-owner","approved_at":"2026-08-06T09:00:00+09:00","evidence":{"kind":"pull_request","reference":"https://github.com/example/project/pull/123","description":"공식 출처 대조와 상태 승격 검토"}}}
+{"schema_version":"0.1.0","dataset_id":"example-korean-text","scope":"catalog","assertions":{"status":"indexed","official_source_url":"https://example.com/datasets/korean-text","verified_at":"2026-08-05","reviewer":"human-reviewer"},"provenance":{"owner":"catalog-owner","approved_at":"2026-08-06T09:00:00+09:00","evidence":{"kind":"pull_request","reference":"https://github.com/pytorchkr/KoDFC/pull/123","description":"공식 출처 대조와 상태 승격 검토"}}}
 ```
 
 Fitness Card 검토 예시는 다음과 같습니다.
 
 ```json
-{"schema_version":"0.1.0","dataset_id":"example-korean-text","scope":"fitness_card","assertions":{"status":"in_review","reviewer":"human-card-reviewer","reviewed_at":"2026-08-05"},"provenance":{"owner":"card-review-owner","approved_at":"2026-08-06T10:00:00+09:00","evidence":{"kind":"pull_request","reference":"https://github.com/example/project/pull/123","description":"카드 근거와 한계 검토 승인"}}}
+{"schema_version":"0.1.0","dataset_id":"example-korean-text","scope":"fitness_card","assertions":{"status":"in_review","reviewer":"human-card-reviewer","reviewed_at":"2026-08-05"},"provenance":{"owner":"card-review-owner","approved_at":"2026-08-06T10:00:00+09:00","evidence":{"kind":"pull_request","reference":"https://github.com/pytorchkr/KoDFC/pull/123","description":"카드 근거와 한계 검토 승인"}}}
 ```
 
 실행 scope의 전체 형식은 길이가 크므로 예시 레코드를 golden ledger에 넣지 않습니다.
 `profile_execution.assertions.runs`에는 정확히 두 run의 `report_path`, `report_sha256`,
 `executed_at`, 안전한 `kodfc profile` 명령, 실행환경, `input_fingerprint`, 집계 결과의
 `aggregate_sha256`을 기록합니다. `pytorch_execution.assertions.runs`에는 정확히 두
-`pytorch-run-report`의 상대경로·SHA-256과 공개 CI URL을 기록합니다. 두 scope 모두 사람
-`reviewer`, `reviewed_at`과 공통 owner·PR 승인 provenance가 필수입니다.
+`pytorch-run-report`의 상대경로·SHA-256, 공개 CI run URL과 40자 lowercase source commit
+SHA를 기록합니다. 두 scope 모두 사람 `reviewer`, `reviewed_at`과 공통 owner·PR 승인
+provenance가 필수입니다. PR은 숫자 ID가 있는 실제 pull/merge request 형태의 HTTPS URL이어야
+하며 `example.com` 같은 예약 예시 host는 증거로 인정하지 않습니다.
 
 정식 형식은 `schemas/acceptance-record.schema.json` 또는 다음 명령으로 확인합니다.
 
@@ -112,7 +114,8 @@ review에서 책임지고 승인했다고 저장소에 선언했는지 기록합
   `provenance.source_urls`에도 포함됩니다.
 - `verified_at`이 현재 `provenance.last_verified_at`과 같습니다.
 - reviewer와 owner가 비어 있지 않은 사람 식별자이며 승인 날짜가 확인일보다 빠르지 않습니다.
-- 공식 URL과 PR reference가 인증정보 없는 공개 HTTP(S) URL입니다.
+- 공식 URL은 인증정보 없는 공개 HTTP(S) URL이고 PR reference는 실제 review 형태의 공개
+  HTTPS URL입니다.
 
 Fitness Card 레코드는 다음 조건을 모두 만족해야 합니다.
 
@@ -120,7 +123,7 @@ Fitness Card 레코드는 다음 조건을 모두 만족해야 합니다.
 - `assertions.reviewed_at`이 현재 `review.reviewed_at`과 같습니다.
 - `assertions.reviewer`가 현재 `review.reviewers`에 정확히 포함됩니다.
 - reviewer와 owner가 비어 있지 않은 사람 식별자이며 승인 날짜가 검토일보다 빠르지 않습니다.
-- PR reference가 인증정보 없는 공개 HTTP(S) URL입니다.
+- PR reference가 실제 review 형태의 공개 HTTPS URL입니다.
 
 `codex`, `bot`, `automation`, `automated` 또는 `ai-assisted`처럼 자동화를 나타내는 토큰만
 기록한 reviewer나 owner는 사람 검토 증거가 될 수 없습니다. status 문자열만 변경하거나
@@ -135,13 +138,16 @@ Fitness Card 레코드는 다음 조건을 모두 만족해야 합니다.
 Profile 실행 레코드는 두 JSON 보고서를 `reports/profiles/<dataset-id>/` 아래에서 다시 읽어
 다음을 모두 대조합니다.
 
-- 서로 다른 보고서 경로와 `executed_at`, 현재 보고서 바이트의 SHA-256
+- 서로 다른 보고서 경로·시각·파일 inode와 현재 보고서 바이트의 SHA-256
 - 보고서의 `reproduction_command`, `execution_environment`, `input_fingerprint`,
   `dataset_id`가 ledger 선언과 정확히 일치
-- 명령 인자에 절대경로, 홈 경로, Windows 절대경로와 역슬래시가 없음
+- 두 run의 명령과 실행환경이 정확히 같고, 보고서의 입력·샘플링·제한·공개 모드로 다시 만든
+  canonical 명령과 일치
+- canonical 명령은 알려진 옵션만 정해진 순서로 사용하고 `--allowed-root .` 및 입력 앞의
+  종단 `--`를 강제합니다. 상대 파일명의 셸 메타문자는 `shlex.join` 인용으로 보존합니다.
 - 두 보고서의 입력 fingerprint가 같고 실행 메타데이터를 제외한 모든 집계 결과가 같음
 - ledger의 `aggregate_sha256`이 실제 정규 JSON 집계 SHA-256과 같음
-- 공개 해시 모드이며 최소 한 보고서가 현재 카드의 `local_profile` evidence에 연결됨
+- 공개 해시 모드이며 두 보고서 모두 현재 카드의 서로 다른 `local_profile` evidence에 연결됨
 
 `report_sha256`은 저장된 UTF-8 파일 바이트의 SHA-256입니다. `aggregate_sha256`은 보고서에서
 `schema_version`, `tool_version`, `dataset_id`, `execution_environment`, `input_fingerprint`,
@@ -154,8 +160,16 @@ PyTorch 실행 레코드는 `reports/pytorch-runs/<dataset-id>/` 아래 정확�
 승인된 실제 데이터 실행을 대신하지 않습니다. 두 보고서는 `pytorch-run-report` 스키마와
 교차 불변식을 통과하고, 현재 카드가 `loader_verified` 또는 `baseline_verified`이며,
 Dataset/DataLoader 상대경로와 SHA-256이 현재 카드·source 파일과 모두 일치해야 합니다.
-사람 reviewer·owner·PR와 공개 CI URL도 ledger와 보고서에서 대조합니다.
-source SHA-256도 저장된 UTF-8 Python 파일 바이트를 그대로 사용합니다.
+두 run의 Python·PyTorch·CPU 값은 각각 카드의 같은 `tested_environments` 항목과 일치해야
+합니다. task별 label 이름, 기대값과 실제 관측값을 담은 label mapping은 두 run에서 같고
+카드의 `supported_tasks` 전체와 정확히 대응해야 합니다.
+
+승인 run의 구조화된 `authorization`은 `confirmed: true`, acceptance owner와 같은 authority,
+같은 실제 PR URL, 실제 입력과 같은 fingerprint를 요구합니다. ledger와 두 보고서의 40자
+commit SHA가 모두 같아야 하며, 두 보고서의 CI URL은 ledger와 일치하는 서로 다른 실제 CI
+run HTTPS URL이어야 합니다. source SHA-256은 저장된 UTF-8 Python 파일 바이트를 그대로
+사용합니다. URL과 commit은 네트워크로 조회하지 않으므로 최종 외부 진위 확인은 Git review
+책임입니다.
 
 ## v0.1 판정 기준
 
@@ -220,8 +234,9 @@ callback도 실행하지 않은 채 제외합니다.
 
 `pytorch-run-report`는 정확한 Python/PyTorch/platform/release/architecture, `device: cpu`,
 입력 fingerprint와 파일·레코드 수, Dataset/DataLoader 경로·SHA-256, 배치 수·크기·표본 수,
-tensor shape/dtype/device와 필수 성공 check를 기록합니다. redaction 선언은 원본 레코드,
-절대경로, hostname, 환경 변수와 stdout이 모두 포함되지 않았음을 명시해야 합니다.
+tensor shape/dtype/device, label mapping, authorization, commit SHA와 필수 성공 check를
+기록합니다. redaction 선언은 원본 레코드, 절대경로, hostname, 환경 변수와 stdout이 모두
+포함되지 않았음을 명시해야 합니다.
 
 ## 안전 경계
 

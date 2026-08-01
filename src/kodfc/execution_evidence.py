@@ -8,7 +8,8 @@ import re
 import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
+from pathlib import PurePosixPath
 from typing import Any, Final, cast
 
 from kodfc.acceptance import (
@@ -19,8 +20,8 @@ from kodfc.acceptance import (
 from kodfc.acceptance_records import AcceptanceRecordRegistry
 from kodfc.artifact_audit import ArtifactAuditReport, ArtifactTextSnapshot, AuditableCard
 from kodfc.artifact_paths import inspect_artifact_path
-from kodfc.collectors.models import NormalizationError
-from kodfc.collectors.urls import validate_public_url
+from kodfc.evidence_references import is_ci_run_reference, is_pull_request_reference
+from kodfc.timestamps import parse_rfc3339
 from kodfc.validation import (
     MAX_PROFILE_REPORT_BYTES,
     MAX_PYTORCH_RUN_REPORT_BYTES,
@@ -106,8 +107,10 @@ class _ProfileInspection:
     two_runs: bool = False
     safe_reports: bool = False
     stable_files: bool = False
+    distinct_files: bool = False
     schema_valid: bool = False
     metadata_matches: bool = False
+    consistent_context: bool = False
     same_input: bool = False
     same_aggregate: bool = False
     card_linked: bool = False
@@ -121,10 +124,14 @@ class _PytorchInspection:
     schema_valid: bool = False
     metadata_matches: bool = False
     scopes_valid: bool = False
+    authorization_valid: bool = False
     ci_matches: bool = False
+    commit_linked: bool = False
     card_status_valid: bool = False
+    card_environment_matches: bool = False
     card_artifacts_match: bool = False
     artifact_digests_match: bool = False
+    label_mapping_valid: bool = False
 
 
 def audit_execution_evidence(
@@ -264,6 +271,12 @@ def _assess_profile_execution(
             "보고서가 없거나 링크·특수 파일·과대 파일이거나 검사 중 변경되었습니다.",
         ),
         _boolean_check(
+            "PROFILE_EXECUTION_DISTINCT_FILES",
+            inspection.distinct_files,
+            "두 보고서가 서로 다른 일반 파일 snapshot입니다.",
+            "두 보고서 경로가 같은 inode 또는 파일 snapshot을 공유합니다.",
+        ),
+        _boolean_check(
             "PROFILE_EXECUTION_REPORT_SCHEMA",
             inspection.schema_valid,
             "두 보고서가 profile-report 스키마와 불변식을 통과했습니다.",
@@ -274,6 +287,12 @@ def _assess_profile_execution(
             inspection.metadata_matches,
             "명령, 환경, 실행일과 보고서 SHA-256이 실제 보고서와 일치합니다.",
             "실행 선언과 실제 보고서 메타데이터가 일치하지 않습니다.",
+        ),
+        _boolean_check(
+            "PROFILE_EXECUTION_CONSISTENT_CONTEXT",
+            inspection.consistent_context,
+            "두 실행의 canonical 명령과 execution_environment가 정확히 같습니다.",
+            "두 실행의 명령 또는 execution_environment가 다르거나 canonical하지 않습니다.",
         ),
         _boolean_check(
             "PROFILE_EXECUTION_SAME_INPUT",
@@ -290,8 +309,8 @@ def _assess_profile_execution(
         _boolean_check(
             "PROFILE_EXECUTION_CARD_LINK",
             inspection.card_linked,
-            "실행 보고서 중 하나가 현재 카드의 local_profile 근거에 연결되어 있습니다.",
-            "실행 보고서가 현재 카드 근거와 연결되지 않았습니다.",
+            "두 실행 보고서가 모두 현재 카드의 서로 다른 local_profile 근거에 연결되어 있습니다.",
+            "두 실행 보고서 모두가 현재 카드의 local_profile 근거에 연결되지 않았습니다.",
         ),
         _boolean_check(
             "PROFILE_EXECUTION_STATIC_ARTIFACT",
@@ -346,10 +365,11 @@ def _inspect_profile_record(
     inspection.stable_files = all(snapshot is not None for snapshot in snapshots)
     if not inspection.stable_files:
         return ("profile run report를 안정된 일반 파일 스냅샷으로 읽을 수 없습니다.",)
+    stable_snapshots = [cast(ArtifactTextSnapshot, snapshot) for snapshot in snapshots]
+    inspection.distinct_files = len({snapshot.identity for snapshot in stable_snapshots}) == 2
 
     documents: list[Mapping[str, Any]] = []
-    for snapshot in snapshots:
-        assert snapshot is not None
+    for snapshot in stable_snapshots:
         document, validation = parse_and_validate_profile_content(snapshot.content, suffix=".json")
         if not validation.is_valid or not isinstance(document, Mapping):
             break
@@ -359,23 +379,47 @@ def _inspect_profile_record(
         return ("profile run report가 profile-report 스키마 또는 불변식과 일치하지 않습니다.",)
 
     metadata_matches = True
-    for run, snapshot, document in zip(runs, snapshots, documents, strict=True):
-        assert snapshot is not None
-        executed_at = datetime.fromisoformat(cast(str, run["executed_at"]).replace("Z", "+00:00"))
+    commands: list[str] = []
+    environments: list[str] = []
+    for run, snapshot, document in zip(runs, stable_snapshots, documents, strict=True):
+        executed_at = parse_rfc3339(run["executed_at"])
+        canonical_command = _canonical_profile_command(document)
+        command = cast(str, run["command"])
+        environment = run["environment"]
+        commands.append(command)
+        environments.append(
+            json.dumps(environment, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        )
         metadata_matches = metadata_matches and all(
             (
                 cast(str, run["report_sha256"]) == _sha256(snapshot.content),
-                run["command"] == document.get("reproduction_command"),
-                run["environment"] == document.get("execution_environment"),
+                canonical_command is not None,
+                command == canonical_command,
+                document.get("reproduction_command") == canonical_command,
+                environment == document.get("execution_environment"),
                 run["input_fingerprint"] == document.get("input_fingerprint"),
                 document.get("dataset_id") == dataset_id,
                 document.get("column_name_mode") == "sha256",
                 document.get("label_value_mode") == "sha256",
-                executed_at.date() <= reviewed_at,
-                _safe_reproduction_command(cast(str, run["command"])),
+                executed_at is not None and executed_at.date() <= reviewed_at,
             )
         )
     inspection.metadata_matches = metadata_matches
+    document_environments = [
+        json.dumps(
+            document.get("execution_environment"),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        for document in documents
+    ]
+    inspection.consistent_context = (
+        len(set(commands)) == 1
+        and len(set(environments)) == 1
+        and len(set(document_environments)) == 1
+        and environments == document_environments
+    )
 
     fingerprints = [document.get("input_fingerprint") for document in documents]
     inspection.same_input = (
@@ -389,12 +433,19 @@ def _inspect_profile_record(
         len(set(aggregate_hashes)) == 1 and aggregate_hashes == declared_aggregate_hashes
     )
     card_uris = _profile_card_uris(card)
-    inspection.card_linked = any(cast(str, run["report_path"]) in card_uris for run in runs)
+    run_paths = {cast(str, run["report_path"]) for run in runs}
+    inspection.card_linked = len(run_paths) == 2 and run_paths.issubset(card_uris)
 
     issues: list[str] = []
+    if not inspection.distinct_files:
+        issues.append("profile run report 두 경로가 서로 다른 파일 inode를 가리키지 않습니다.")
     if not inspection.metadata_matches:
         issues.append(
             "profile run 선언의 명령·환경·날짜·fingerprint·보고서 해시가 실제 보고서와 다릅니다."
+        )
+    if not inspection.consistent_context:
+        issues.append(
+            "profile run 두 건의 canonical 명령과 execution_environment가 정확히 같지 않습니다."
         )
     if not inspection.same_input:
         issues.append("profile run 두 건의 input_fingerprint가 같지 않습니다.")
@@ -402,7 +453,8 @@ def _inspect_profile_record(
         issues.append("profile run 두 건의 집계 결과 또는 aggregate_sha256이 같지 않습니다.")
     if not inspection.card_linked:
         issues.append(
-            "profile run report가 현재 카드의 local_profile evidence에 연결되지 않았습니다."
+            "profile run report 두 건 모두가 현재 카드의 서로 다른 local_profile "
+            "evidence에 연결되지 않았습니다."
         )
     return tuple(issues)
 
@@ -474,16 +526,34 @@ def _assess_pytorch_execution(
             "합성 실행과 승인 데이터 실행이 모두 존재하지 않습니다.",
         ),
         _boolean_check(
+            "PYTORCH_EXECUTION_AUTHORIZATION",
+            inspection.authorization_valid,
+            "승인 run의 authority, PR 근거와 입력 fingerprint를 대조했습니다.",
+            "승인 run의 구조화된 승인 근거가 owner·PR·입력 fingerprint와 일치하지 않습니다.",
+        ),
+        _boolean_check(
             "PYTORCH_EXECUTION_CI",
             inspection.ci_matches,
             "공개 CI 근거와 실행 보고서를 대조했습니다.",
             "CI URL 선언이 보고서와 일치하지 않거나 안전한 공개 URL이 아닙니다.",
         ),
         _boolean_check(
+            "PYTORCH_EXECUTION_COMMIT_LINK",
+            inspection.commit_linked,
+            "두 run의 ledger·report가 같은 40자 source commit SHA를 가리킵니다.",
+            "두 run의 ledger·report commit SHA가 서로 일치하지 않습니다.",
+        ),
+        _boolean_check(
             "PYTORCH_EXECUTION_CARD_STATUS",
             inspection.card_status_valid,
             "현재 카드가 loader_verified 또는 baseline_verified 상태입니다.",
             "현재 카드가 검증된 loader 상태가 아닙니다.",
+        ),
+        _boolean_check(
+            "PYTORCH_EXECUTION_CARD_ENVIRONMENT",
+            inspection.card_environment_matches,
+            "두 run의 Python·PyTorch·CPU 환경이 현재 카드 tested_environments와 일치합니다.",
+            "하나 이상의 run 환경이 현재 카드 tested_environments와 정확히 일치하지 않습니다.",
         ),
         _boolean_check(
             "PYTORCH_EXECUTION_CARD_ARTIFACTS",
@@ -496,6 +566,12 @@ def _assess_pytorch_execution(
             inspection.artifact_digests_match,
             "실행 보고서의 source SHA-256이 현재 파일과 일치합니다.",
             "source artifact SHA-256이 보고서 선언과 일치하지 않습니다.",
+        ),
+        _boolean_check(
+            "PYTORCH_EXECUTION_LABEL_MAPPING",
+            inspection.label_mapping_valid,
+            "두 run의 label mapping이 서로 같고 카드의 모든 supported task를 검증했습니다.",
+            "label mapping이 run 사이 또는 카드 supported task 계약과 일치하지 않습니다.",
         ),
         _boolean_check(
             "PYTORCH_EXECUTION_STATIC_ARTIFACT",
@@ -551,9 +627,9 @@ def _inspect_pytorch_record(
     if not inspection.stable_files:
         return ("PyTorch run report를 안정된 일반 파일 스냅샷으로 읽을 수 없습니다.",)
 
+    stable_snapshots = [cast(ArtifactTextSnapshot, snapshot) for snapshot in snapshots]
     documents: list[Mapping[str, Any]] = []
-    for snapshot in snapshots:
-        assert snapshot is not None
+    for snapshot in stable_snapshots:
         document, validation = parse_and_validate_pytorch_run_report_content(snapshot.content)
         if not validation.is_valid or not isinstance(document, Mapping):
             break
@@ -562,29 +638,58 @@ def _inspect_pytorch_record(
     if not inspection.schema_valid:
         return ("PyTorch run report가 스키마 또는 교차 불변식과 일치하지 않습니다.",)
 
+    provenance = cast(Mapping[str, Any], record["provenance"])
+    provenance_evidence = cast(Mapping[str, Any], provenance["evidence"])
+    approval_reference = provenance_evidence.get("reference")
+    approving_owner = provenance.get("owner")
+
     report_metadata_matches = True
     ci_checks: list[bool] = []
-    for run, snapshot, document in zip(runs, snapshots, documents, strict=True):
-        assert snapshot is not None
-        executed_at = datetime.fromisoformat(
-            cast(str, document["executed_at"]).replace("Z", "+00:00")
-        )
+    authorization_checks: list[bool] = []
+    commit_values: list[str] = []
+    for run, snapshot, document in zip(runs, stable_snapshots, documents, strict=True):
+        executed_at = parse_rfc3339(document["executed_at"])
         ci_reference = cast(str, run["ci_reference"])
-        try:
-            validate_public_url(ci_reference, field="ci_reference")
-            ci_valid = True
-        except NormalizationError:
-            ci_valid = False
+        ledger_commit = cast(str, run["commit_sha"])
+        report_commit = cast(str, document["commit_sha"])
+        commit_values.extend((ledger_commit, report_commit))
         report_metadata_matches = report_metadata_matches and all(
             (
                 cast(str, run["report_sha256"]) == _sha256(snapshot.content),
                 document.get("dataset_id") == dataset_id,
-                executed_at.date() <= reviewed_at,
+                executed_at is not None and executed_at.date() <= reviewed_at,
             )
         )
-        ci_checks.append(ci_valid and ci_reference == document.get("ci_reference"))
+        ci_checks.append(
+            is_ci_run_reference(ci_reference) and ci_reference == document.get("ci_reference")
+        )
+
+        authorization = cast(Mapping[str, Any], document["authorization"])
+        input_document = cast(Mapping[str, Any], document["input"])
+        if document["run_scope"] in AUTHORIZED_RUN_SCOPES:
+            authorization_checks.append(
+                authorization.get("confirmed") is True
+                and authorization.get("approving_authority") == approving_owner
+                and authorization.get("approval_reference") == approval_reference
+                and is_pull_request_reference(authorization.get("approval_reference"))
+                and authorization.get("input_fingerprint") == input_document.get("fingerprint")
+            )
+        else:
+            authorization_checks.append(
+                authorization.get("confirmed") is False
+                and authorization.get("approving_authority") is None
+                and authorization.get("approval_reference") is None
+                and authorization.get("input_fingerprint") is None
+            )
     inspection.metadata_matches = report_metadata_matches
-    inspection.ci_matches = all(ci_checks)
+    report_ci_references = [cast(str, document["ci_reference"]) for document in documents]
+    inspection.ci_matches = all(ci_checks) and len(set(report_ci_references)) == 2
+    inspection.authorization_valid = (
+        all(authorization_checks)
+        and is_pull_request_reference(approval_reference)
+        and isinstance(approving_owner, str)
+    )
+    inspection.commit_linked = len(set(commit_values)) == 1
     scopes = {document.get("run_scope") for document in documents}
     inspection.scopes_valid = "synthetic_fixture" in scopes and bool(scopes & AUTHORIZED_RUN_SCOPES)
 
@@ -594,6 +699,10 @@ def _inspect_pytorch_record(
         "loader_verified",
         "baseline_verified",
     }
+    inspection.card_environment_matches = all(
+        _card_environment_matches(document, pytorch_mapping) for document in documents
+    )
+    inspection.label_mapping_valid = _label_mapping_matches(documents, pytorch_mapping)
     card_artifact_paths = _card_pytorch_artifacts(pytorch_mapping)
     declared_artifacts = [cast(Mapping[str, Any], document["artifacts"]) for document in documents]
     inspection.card_artifacts_match = all(
@@ -618,15 +727,15 @@ def _inspect_pytorch_record(
             if path.parts is None:
                 artifacts_stable = False
                 break
-            snapshot = _read_stable_snapshot(
+            artifact_snapshot = _read_stable_snapshot(
                 read_text,
                 path.parts,
                 MAX_EXECUTION_ARTIFACT_BYTES,
             )
-            if snapshot is None:
+            if artifact_snapshot is None:
                 artifacts_stable = False
                 break
-            artifact_snapshots[kind] = snapshot
+            artifact_snapshots[kind] = artifact_snapshot
         inspection.stable_files = inspection.stable_files and artifacts_stable
         if artifacts_stable:
             inspection.artifact_digests_match = all(
@@ -647,9 +756,19 @@ def _inspect_pytorch_record(
         issues.append(
             "synthetic_fixture와 승인된 로컬 표본 또는 전체 데이터 실행이 모두 필요합니다."
         )
+    if not inspection.authorization_valid:
+        issues.append(
+            "승인 run의 authority, PR 근거와 입력 fingerprint가 acceptance 승인과 다릅니다."
+        )
+    if not inspection.commit_linked:
+        issues.append("두 run의 ledger와 report가 같은 source commit SHA를 가리키지 않습니다.")
     if not inspection.card_status_valid:
         issues.append(
             "현재 카드의 pytorch.status가 loader_verified 또는 baseline_verified가 아닙니다."
+        )
+    if not inspection.card_environment_matches:
+        issues.append(
+            "PyTorch run의 Python·PyTorch·CPU 환경이 카드 tested_environments와 다릅니다."
         )
     if not inspection.card_artifacts_match:
         issues.append(
@@ -657,7 +776,59 @@ def _inspect_pytorch_record(
         )
     if not inspection.artifact_digests_match:
         issues.append("실행 보고서의 Dataset/DataLoader SHA-256이 현재 source와 일치하지 않습니다.")
+    if not inspection.label_mapping_valid:
+        issues.append("두 run의 label mapping이 카드 supported task 계약과 일치하지 않습니다.")
     return tuple(issues)
+
+
+def _card_environment_matches(
+    document: Mapping[str, Any],
+    pytorch: Mapping[str, Any],
+) -> bool:
+    environments = pytorch.get("tested_environments")
+    report_environment = document.get("environment")
+    if not isinstance(environments, list) or not isinstance(report_environment, Mapping):
+        return False
+    expected = {
+        "python": report_environment.get("python_version"),
+        "pytorch": report_environment.get("pytorch_version"),
+        "device": document.get("device"),
+    }
+    return any(
+        isinstance(environment, Mapping)
+        and all(environment.get(key) == value for key, value in expected.items())
+        for environment in environments
+    )
+
+
+def _label_mapping_matches(
+    documents: Sequence[Mapping[str, Any]],
+    pytorch: Mapping[str, Any],
+) -> bool:
+    if len(documents) != 2:
+        return False
+    mappings = [document.get("label_mapping") for document in documents]
+    if not all(isinstance(mapping, Mapping) for mapping in mappings):
+        return False
+    canonical_mappings = [
+        json.dumps(mapping, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        for mapping in mappings
+    ]
+    first_mapping = cast(Mapping[str, Any], mappings[0])
+    tasks = first_mapping.get("tasks")
+    supported_tasks = pytorch.get("supported_tasks")
+    if not isinstance(tasks, list) or not isinstance(supported_tasks, list):
+        return False
+    report_tasks = {
+        task.get("task")
+        for task in tasks
+        if isinstance(task, Mapping) and isinstance(task.get("task"), str)
+    }
+    return (
+        len(set(canonical_mappings)) == 1
+        and len(report_tasks) == len(tasks)
+        and report_tasks == set(supported_tasks)
+    )
 
 
 def _profile_card_uris(card: AuditableCard | None) -> set[str]:
@@ -734,20 +905,79 @@ def _profile_aggregate_sha256(report: Mapping[str, Any]) -> str:
     return _sha256(canonical)
 
 
-def _safe_reproduction_command(command: str) -> bool:
-    if any(character in command for character in ("\n", "\r", "\x00", "$", "`")):
-        return False
+def _canonical_profile_command(report: Mapping[str, Any]) -> str | None:
+    """보고서 값만으로 허용된 profile 명령의 단일 문자열을 생성한다."""
+
     try:
-        tokens = shlex.split(command)
-    except ValueError:
+        input_path = report["input_path"]
+        dataset_id = report["dataset_id"]
+        sampling = report["sampling"]
+        limits = report["limits"]
+        if (
+            not isinstance(input_path, str)
+            or not isinstance(dataset_id, str)
+            or not isinstance(sampling, Mapping)
+            or not isinstance(limits, Mapping)
+            or not _safe_profile_input_path(input_path)
+            or sampling["requested_size"] != limits["sample_size"]
+        ):
+            return None
+        arguments = [
+            "kodfc",
+            "profile",
+            "--allowed-root",
+            ".",
+            "--output-format",
+            "json",
+            "--sample-size",
+            str(sampling["requested_size"]),
+            "--seed",
+            str(sampling["seed"]),
+            "--max-files",
+            str(limits["max_files"]),
+            "--max-total-bytes",
+            str(limits["max_total_bytes"]),
+            "--max-file-bytes",
+            str(limits["max_file_bytes"]),
+            "--max-records",
+            str(limits["max_records"]),
+            "--max-label-values",
+            str(limits["max_label_values"]),
+            "--max-columns",
+            str(limits["max_columns"]),
+            "--max-column-name-length",
+            str(limits["max_column_name_length"]),
+        ]
+        label_column = report["label_column"]
+        if label_column is not None:
+            if not isinstance(label_column, str):
+                return None
+            arguments.append(f"--label-column={label_column}")
+        if report["label_value_mode"] == "plain":
+            arguments.append("--include-label-values")
+        if report["column_name_mode"] == "plain":
+            arguments.append("--include-column-names")
+        if report["has_header"] is False:
+            arguments.append("--no-header")
+        arguments.extend(("--dataset-id", dataset_id, "--", input_path))
+        return shlex.join(arguments)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _safe_profile_input_path(value: str) -> bool:
+    if not value or len(value) > 4096 or "\\" in value:
         return False
-    if tokens[:2] != ["kodfc", "profile"]:
+    if any(ord(character) < 32 or ord(character) == 127 for character in value):
         return False
-    return all(
-        not token.startswith(("/", "~", "file://"))
-        and ABSOLUTE_WINDOWS_PATH.match(token) is None
-        and "\\" not in token
-        for token in tokens
+    if ABSOLUTE_WINDOWS_PATH.match(value) is not None:
+        return False
+    path = PurePosixPath(value)
+    return (
+        not path.is_absolute()
+        and path.parts not in {(), (".",)}
+        and ".." not in path.parts
+        and path.as_posix() == value
     )
 
 

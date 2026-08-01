@@ -123,7 +123,7 @@ KODFC 검토 범위를 나타냅니다.
 - `profile_execution` assertions는 동일 입력으로 만든 두 profile run의 메타데이터와
   보고서·집계 SHA-256을 요구합니다.
 - `pytorch_execution` assertions는 합성 fixture와 승인 데이터 CPU run 보고서의 상대경로,
-  SHA-256과 공개 CI URL을 요구합니다.
+  SHA-256, 공개 CI run URL과 40자 source commit SHA를 요구합니다.
 - 공통 `provenance`는 책임 owner, 승인 시각과 pull request reference를 요구합니다.
 - 알 수 없는 필드는 허용하지 않으며 `(dataset_id, scope)` 중복은 저장소 audit에서
   거부합니다.
@@ -269,5 +269,14 @@ Profile artifact 통과는 사람 검토·owner 승인을 뜻하지 않으며 �
 
 실행 보고서는 JSON만 허용하고 고정 dataset 경로에서만 repository audit가 읽습니다.
 `pytorch-run-report`는 원본·절대경로·hostname·환경 변수·stdout을 필드로 수용하지 않으며,
-추가 속성도 거부합니다. 실행 보고서나 acceptance 레코드가 없으면 기존 저장소의 구조 검증과
-`catalog`/`fitness_card` 판정은 유지되고 새 실행 및 최종 목표 수량만 0입니다.
+추가 속성도 거부합니다. 승인 데이터 run에는 확인 여부, 승인 authority, 실제 pull/merge
+request URL과 승인 입력 fingerprint를 구조화해 기록합니다. 모든 run은 40자 source commit
+SHA, task별 label mapping과 `label_mapping_verified: true`를 기록합니다. `pytorch_execution`
+ledger의 각 run도 같은 commit SHA를 필수로 기록합니다.
+
+이 필드들은 2026-08-01 이전의 실험적인 실행 증거 형식에는 없었던 필수 필드입니다. 이전
+`pytorch-run-report`와 `pytorch_execution` 레코드는 자동 보정하지 않으며, 실제 승인·commit·
+label mapping 근거를 다시 확인해 새 필드를 작성해야 합니다. 기존 `catalog`, `fitness_card`,
+profile report 문서에는 영향을 주지 않습니다. 실행 보고서나 acceptance 레코드가 없으면
+기존 저장소의 구조 검증과 `catalog`/`fitness_card` 판정은 유지되고 새 실행 및 최종 목표
+수량만 0입니다.

@@ -213,10 +213,13 @@ def audit_card_artifacts(
         if evidence.identity is not None
     )
     profile_fingerprint_counts = Counter(
-        evidence.input_fingerprint
+        fingerprint
         for candidate in profile_candidates
-        for evidence in candidate.evidence
-        if evidence.input_fingerprint is not None
+        for fingerprint in {
+            evidence.input_fingerprint
+            for evidence in candidate.evidence
+            if evidence.input_fingerprint is not None
+        }
     )
     pytorch_path_counts = Counter(
         artifact.canonical_path

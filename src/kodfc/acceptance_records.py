@@ -16,6 +16,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from kodfc.acceptance import looks_automated_reviewer
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
+from kodfc.evidence_references import is_pull_request_reference
 from kodfc.schema_store import load_schema
 from kodfc.validation import ValidationIssue
 
@@ -340,6 +341,15 @@ class AcceptanceRecordRegistry:
             evidence_mapping.get("reference"),
             field="provenance.evidence.reference",
         )
+        if not is_pull_request_reference(evidence_mapping.get("reference")):
+            self._add_issue(
+                dataset_id,
+                scope,
+                (
+                    "provenance.evidence.reference는 실제 pull 또는 merge request 형태의 "
+                    "공개 HTTPS URL이어야 합니다."
+                ),
+            )
 
     def _verify_public_url(
         self,

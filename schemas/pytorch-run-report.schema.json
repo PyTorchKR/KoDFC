@@ -10,11 +10,14 @@
     "dataset_id",
     "run_scope",
     "executed_at",
+    "commit_sha",
     "environment",
     "device",
     "input",
     "redaction",
+    "authorization",
     "artifacts",
+    "label_mapping",
     "execution",
     "checks",
     "ci_reference"
@@ -36,7 +39,12 @@
     },
     "executed_at": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "commit_sha": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
     },
     "environment": {
       "$ref": "#/$defs/execution_environment"
@@ -104,6 +112,9 @@
         }
       }
     },
+    "authorization": {
+      "$ref": "#/$defs/authorization"
+    },
     "artifacts": {
       "type": "object",
       "additionalProperties": false,
@@ -155,6 +166,9 @@
         }
       }
     },
+    "label_mapping": {
+      "$ref": "#/$defs/label_mapping"
+    },
     "checks": {
       "type": "object",
       "additionalProperties": false,
@@ -164,7 +178,8 @@
         "cpu_only",
         "finite_batches",
         "artifact_hashes_recorded",
-        "redaction_reviewed"
+        "redaction_reviewed",
+        "label_mapping_verified"
       ],
       "properties": {
         "dataset_loaded": {
@@ -184,6 +199,9 @@
         },
         "redaction_reviewed": {
           "const": true
+        },
+        "label_mapping_verified": {
+          "const": true
         }
       }
     },
@@ -193,6 +211,37 @@
       "maxLength": 2048
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "run_scope": {
+            "enum": [
+              "authorized_local_sample",
+              "authorized_full_dataset"
+            ]
+          }
+        },
+        "required": [
+          "run_scope"
+        ]
+      },
+      "then": {
+        "properties": {
+          "authorization": {
+            "$ref": "#/$defs/confirmed_authorization"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "authorization": {
+            "$ref": "#/$defs/unconfirmed_authorization"
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "dataset_id": {
       "type": "string",
@@ -258,6 +307,93 @@
         }
       }
     },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "confirmed",
+        "approving_authority",
+        "approval_reference",
+        "input_fingerprint"
+      ],
+      "properties": {
+        "confirmed": {
+          "type": "boolean"
+        },
+        "approving_authority": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "approval_reference": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri",
+          "maxLength": 2048
+        },
+        "input_fingerprint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "confirmed_authorization": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/authorization"
+        },
+        {
+          "properties": {
+            "confirmed": {
+              "const": true
+            },
+            "approving_authority": {
+              "type": "string"
+            },
+            "approval_reference": {
+              "type": "string"
+            },
+            "input_fingerprint": {
+              "$ref": "#/$defs/sha256"
+            }
+          }
+        }
+      ]
+    },
+    "unconfirmed_authorization": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/authorization"
+        },
+        {
+          "properties": {
+            "confirmed": {
+              "const": false
+            },
+            "approving_authority": {
+              "type": "null"
+            },
+            "approval_reference": {
+              "type": "null"
+            },
+            "input_fingerprint": {
+              "type": "null"
+            }
+          }
+        }
+      ]
+    },
     "relative_python_path": {
       "type": "string",
       "minLength": 1,
@@ -277,6 +413,83 @@
         },
         "sha256": {
           "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "label_scalar": {
+      "type": [
+        "string",
+        "integer",
+        "boolean",
+        "null"
+      ]
+    },
+    "label_mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name_mode",
+        "tasks"
+      ],
+      "properties": {
+        "name_mode": {
+          "enum": [
+            "plain",
+            "sha256"
+          ]
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "task",
+              "labels"
+            ],
+            "properties": {
+              "task": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{1,63}$"
+              },
+              "labels": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 10000,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "expected_value",
+                    "observed_values"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256,
+                      "pattern": "^(?!.*[\\u0000-\\u001F\\u007F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]).+$"
+                    },
+                    "expected_value": {
+                      "$ref": "#/$defs/label_scalar"
+                    },
+                    "observed_values": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 10000,
+                      "uniqueItems": true,
+                      "items": {
+                        "$ref": "#/$defs/label_scalar"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

@@ -3,6 +3,7 @@
   "dataset_id": "example-korean-text",
   "run_scope": "synthetic_fixture",
   "executed_at": "2026-08-01T09:00:00+09:00",
+  "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "environment": {
     "python_implementation": "CPython",
     "python_version": "3.12.11",
@@ -25,6 +26,12 @@
     "stdout_included": false,
     "label_values": "not_present"
   },
+  "authorization": {
+    "confirmed": false,
+    "approving_authority": null,
+    "approval_reference": null,
+    "input_fingerprint": null
+  },
   "artifacts": {
     "dataset": {
       "path": "examples/pytorch/example-korean-text/dataset.py",
@@ -34,6 +41,26 @@
       "path": "examples/pytorch/example-korean-text/dataloader.py",
       "sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
     }
+  },
+  "label_mapping": {
+    "name_mode": "plain",
+    "tasks": [
+      {
+        "task": "classification",
+        "labels": [
+          {
+            "name": "negative",
+            "expected_value": 0,
+            "observed_values": [0, 1]
+          },
+          {
+            "name": "positive",
+            "expected_value": 1,
+            "observed_values": [0, 1]
+          }
+        ]
+      }
+    ]
   },
   "execution": {
     "batch_count": 2,
@@ -57,7 +84,8 @@
     "cpu_only": true,
     "finite_batches": true,
     "artifact_hashes_recorded": true,
-    "redaction_reviewed": true
+    "redaction_reviewed": true,
+    "label_mapping_verified": true
   },
-  "ci_reference": "https://github.com/example/project/actions/runs/123456"
+  "ci_reference": "https://github.com/pytorchkr/KoDFC/actions/runs/123456"
 }

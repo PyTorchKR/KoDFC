@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
 from kodfc.artifact_paths import inspect_artifact_path
-from kodfc.collectors.models import NormalizationError
-from kodfc.collectors.urls import validate_public_url
+from kodfc.evidence_references import is_ci_run_reference, is_pull_request_reference
+
+_HASHED_LABEL_NAME = re.compile(r"^sha256:[a-f0-9]{16}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,16 +92,85 @@ def validate_pytorch_run_report_invariants(
                 )
             )
 
-    try:
-        validate_public_url(cast(str, report["ci_reference"]), field="ci_reference")
-    except NormalizationError:
+    if not is_ci_run_reference(report["ci_reference"]):
         issues.append(
             _issue(
                 "ci_reference",
                 "CI 근거는 민감한 query를 포함하지 않는 공개 HTTPS URL이어야 합니다.",
             )
         )
+    authorization = cast(Mapping[str, Any], report["authorization"])
+    if report["run_scope"] in {"authorized_local_sample", "authorized_full_dataset"}:
+        if authorization["input_fingerprint"] != input_document["fingerprint"]:
+            issues.append(
+                _issue(
+                    "authorization.input_fingerprint",
+                    "승인된 입력 fingerprint가 실제 실행 입력 fingerprint와 일치하지 않습니다.",
+                )
+            )
+        if not is_pull_request_reference(authorization["approval_reference"]):
+            issues.append(
+                _issue(
+                    "authorization.approval_reference",
+                    "승인 근거는 실제 pull 또는 merge request 형태의 공개 HTTPS URL이어야 합니다.",
+                )
+            )
+
+    issues.extend(_validate_label_mapping(cast(Mapping[str, Any], report["label_mapping"])))
     return tuple(issues)
+
+
+def _validate_label_mapping(
+    label_mapping: Mapping[str, Any],
+) -> tuple[PytorchRunInvariantIssue, ...]:
+    issues: list[PytorchRunInvariantIssue] = []
+    name_mode = cast(str, label_mapping["name_mode"])
+    tasks = cast(Sequence[Mapping[str, Any]], label_mapping["tasks"])
+    task_names = [cast(str, task["task"]) for task in tasks]
+    if len(task_names) != len(set(task_names)):
+        issues.append(_issue("label_mapping.tasks", "label mapping task는 중복될 수 없습니다."))
+
+    for task_index, task in enumerate(tasks):
+        labels = cast(Sequence[Mapping[str, Any]], task["labels"])
+        names = [cast(str, label["name"]) for label in labels]
+        if len(names) != len(set(names)):
+            issues.append(
+                _issue(
+                    f"label_mapping.tasks.{task_index}.labels",
+                    "한 task의 label 이름은 중복될 수 없습니다.",
+                )
+            )
+        expected_keys = [_json_scalar_key(label["expected_value"]) for label in labels]
+        if len(expected_keys) != len(set(expected_keys)):
+            issues.append(
+                _issue(
+                    f"label_mapping.tasks.{task_index}.labels",
+                    "한 task의 expected label 값은 중복될 수 없습니다.",
+                )
+            )
+        for label_index, label in enumerate(labels):
+            name = cast(str, label["name"])
+            if name_mode == "sha256" and _HASHED_LABEL_NAME.fullmatch(name) is None:
+                issues.append(
+                    _issue(
+                        f"label_mapping.tasks.{task_index}.labels.{label_index}.name",
+                        "sha256 name_mode의 label 이름은 공개 해시 식별자여야 합니다.",
+                    )
+                )
+            observed = cast(Sequence[object], label["observed_values"])
+            observed_keys = {_json_scalar_key(value) for value in observed}
+            if _json_scalar_key(label["expected_value"]) not in observed_keys:
+                issues.append(
+                    _issue(
+                        (f"label_mapping.tasks.{task_index}.labels.{label_index}.observed_values"),
+                        "기대 label 값이 실제 관측값에 포함되어 있지 않습니다.",
+                    )
+                )
+    return tuple(issues)
+
+
+def _json_scalar_key(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def _issue(location: str, message: str) -> PytorchRunInvariantIssue:
