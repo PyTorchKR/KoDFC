@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: 저장소 체크아웃
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: uv 설치
         uses: astral-sh/setup-uv@v6
@@ -59,6 +61,10 @@ jobs:
           uv run kodfc evidence status --repository-root .
           uv run kodfc evidence remote-ci --repository-root .
 
+      - name: 7월 gate readiness 검사
+        if: ${{ hashFiles('evidence/program/monthly-gates.jsonl') != '' }}
+        run: uv run kodfc evidence readiness --repository-root . --month 2026-07
+
       - name: 배포 아티팩트 빌드
         run: uv build --no-build-isolation --offline
 
@@ -71,19 +77,21 @@ jobs:
         shell: bash
         run: |
           uv run --frozen python scripts/release_artifacts.py wheel inspect --dist-dir dist
-          SDIST_ROOT="$(uv run --frozen python scripts/release_artifacts.py sdist inspect --dist-dir dist --extract-to .sdist-inspect)"
-          uv run --frozen kodfc repository status --repository-root "$SDIST_ROOT"
-          uv run --frozen kodfc repository audit --repository-root "$SDIST_ROOT"
-          uv run --frozen kodfc evidence status --repository-root "$SDIST_ROOT"
+          uv run --frozen python scripts/release_artifacts.py sdist inspect --dist-dir dist --extract-to .sdist-inspect
+          uv run --frozen kodfc repository status --repository-root .sdist-inspect/kodfc-0.1.0
+          uv run --frozen kodfc repository audit --repository-root .sdist-inspect/kodfc-0.1.0
+          uv run --frozen kodfc evidence status --repository-root .sdist-inspect/kodfc-0.1.0
           uv run --frozen python scripts/release_artifacts.py checksums verify --dist-dir dist
 
-      - name: 설치본 CLI·MCP smoke test
+      - name: 설치본 CLI·프로파일러·MCP smoke test
+        if: matrix.python-version == '3.12'
         shell: bash
         run: |
-          uv venv .venv-smoke --python "${{ matrix.python-version }}"
-          uv pip install --python .venv-smoke/bin/python --offline dist/kodfc-*.whl
-          .venv-smoke/bin/python -c 'import importlib.util; assert importlib.util.find_spec("torch") is None, "기본 wheel 설치에 torch가 포함되었습니다"'
+          uv venv .venv-smoke --python 3.12
+          uv pip install --python .venv-smoke/bin/python --offline dist/kodfc-0.1.0-py3-none-any.whl
+          .venv-smoke/bin/python -c 'import importlib.util; assert importlib.util.find_spec("torch") is None'
           .venv-smoke/bin/kodfc --version
+          .venv-smoke/bin/kodfc profile nia-aihub-catalog.synthetic.csv --allowed-root examples/end-to-end --max-records 10 --sample-size 2 --output-format json > /dev/null
           .venv-smoke/bin/kodfc schema list
           .venv-smoke/bin/kodfc-mcp --help
           .venv-smoke/bin/python scripts/smoke_installed_mcp.py --repository-root .

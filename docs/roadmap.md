@@ -69,6 +69,8 @@ Fitness Card 목표 수량에는 다음 조건을 모두 충족한 카드만 포
 Linux/macOS x Python 3.12/3.13 원격 CI matrix를 대조합니다. 선행 월 하나가 준비되지 않으면
 후속 gate도 수락하지 않으며 11월에는 같은 commit의 release publication record를 추가로
 요구합니다. 고정 evidence가 없으면 0건이고 로컬 로그나 합성 fixture로 대신하지 않습니다.
+한 월의 자동화 종료 코드가 필요하면 `--month YYYY-MM`을 지정합니다. 옵션을 생략한 기존
+명령은 계속 11월 최종 `v0.1` readiness를 판정합니다.
 
 ## 책임 역할
 
@@ -168,7 +170,11 @@ PyTorch 예제는 `examples/pytorch/<dataset-id>/` 아래에 두고 연결된 �
 
 ## 7월 gate — 기반과 로컬 검증
 
-**owner:** release owner, catalog owner, MCP owner
+**주요 책임 owner:** release owner, catalog owner, MCP owner
+
+위 세 역할은 7월 산출물의 주요 책임자입니다. program 전체의 책임 공백을 초기에 드러내기
+위해 monthly manifest에는 책임 역할 표의 여덟 역할을 모두 기록하며, 같은 사람이 여러 역할을
+맡을 수 있습니다.
 
 ### 핵심 산출물
 

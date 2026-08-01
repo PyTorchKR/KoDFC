@@ -109,9 +109,14 @@ CANONICAL_GATE_COMMANDS: Final[dict[str, str]] = {
     ),
     "fresh_wheel_torch_free": (
         ".venv-smoke/bin/python -c 'import importlib.util; "
-        'assert importlib.util.find_spec("torch") is None'
+        'assert importlib.util.find_spec("torch") is None\''
     ),
     "fresh_wheel_cli_smoke": ".venv-smoke/bin/kodfc --version",
+    "fresh_wheel_profile_smoke": (
+        ".venv-smoke/bin/kodfc profile nia-aihub-catalog.synthetic.csv "
+        "--allowed-root examples/end-to-end --max-records 10 --sample-size 2 "
+        "--output-format json > /dev/null"
+    ),
     "fresh_wheel_mcp_smoke": (
         ".venv-smoke/bin/python scripts/smoke_installed_mcp.py --repository-root ."
     ),
@@ -163,6 +168,7 @@ _CORE_GATE_CHECK_IDS: Final = frozenset(
         "fresh_wheel_install",
         "fresh_wheel_torch_free",
         "fresh_wheel_cli_smoke",
+        "fresh_wheel_profile_smoke",
         "fresh_wheel_mcp_smoke",
     }
 )

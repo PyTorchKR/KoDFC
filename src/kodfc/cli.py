@@ -317,8 +317,18 @@ def _release_evidence_status(args: argparse.Namespace) -> int:
 
 def _roadmap_readiness(args: argparse.Namespace) -> int:
     report = evaluate_roadmap_readiness(Path(cast(str, args.repository_root)))
-    print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
-    return 0 if report.is_ready else 1
+    payload = report.as_dict()
+    requested_month = cast(str | None, args.month)
+    if requested_month is None:
+        print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+        return 0 if report.is_ready else 1
+
+    requested_gate = next(gate for gate in report.gates if gate.month == requested_month)
+    requested_gate_ready = report.is_valid and requested_gate.ready
+    payload["requested_gate"] = requested_month
+    payload["requested_gate_ready"] = requested_gate_ready
+    print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+    return 0 if requested_gate_ready else 1
 
 
 def _mcp_serve(args: argparse.Namespace) -> int:
@@ -653,6 +663,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="월별 최소치·선행 gate·최종 공개 readiness 교차 검증",
     )
     _add_repository_root(evidence_readiness)
+    evidence_readiness.add_argument(
+        "--month",
+        choices=("2026-07", "2026-08", "2026-09", "2026-10", "2026-11"),
+        help="지정한 월 gate만 종료 코드로 판정(생략 시 최종 v0.1 readiness 판정)",
+    )
     evidence_readiness.set_defaults(handler=_roadmap_readiness)
 
     mcp = commands.add_parser("mcp", help="읽기 전용 MCP 실험판")

@@ -59,6 +59,7 @@ uv run kodfc repository status --repository-root .
 uv run kodfc repository audit --repository-root .
 uv run kodfc evidence status --repository-root .
 uv run kodfc evidence remote-ci --repository-root .
+uv run kodfc evidence readiness --repository-root . --month 2026-07
 uv run kodfc evidence readiness --repository-root .
 uv run kodfc profile sample.csv --allowed-root examples/profiling --output-format markdown
 ```
@@ -102,7 +103,7 @@ kodfc repository get --repository-root <path> <dataset-id>
 kodfc repository card --repository-root <path> <dataset-id>
 kodfc evidence status --repository-root <path>
 kodfc evidence remote-ci --repository-root <path>
-kodfc evidence readiness --repository-root <path>
+kodfc evidence readiness --repository-root <path> [--month 2026-07|2026-08|2026-09|2026-10|2026-11]
 kodfc mcp serve --repository-root <path>
 ```
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 from collections.abc import Iterator
 from copy import deepcopy
 from pathlib import Path
@@ -22,6 +23,7 @@ from kodfc.program_evidence import (
     validate_program_evidence,
 )
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
@@ -328,6 +330,25 @@ def _gate_record(month: str = "2026-08") -> dict[str, Any]:
             }
         ],
     }
+
+
+def test_july_canonical_commands_are_shell_valid_and_present_in_ci() -> None:
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    for check_id in sorted(REQUIRED_GATE_CHECK_IDS["2026-07"]):
+        command = CANONICAL_GATE_COMMANDS[check_id]
+        syntax = subprocess.run(
+            ["bash", "-n", "-c", command],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert syntax.returncode == 0, f"{check_id}: {syntax.stderr}"
+        assert command in workflow, check_id
+
+    assert "fresh_wheel_profile_smoke" in REQUIRED_GATE_CHECK_IDS["2026-07"]
+    assert "fetch-depth: 0" in workflow
+    assert "evidence readiness --repository-root . --month 2026-07" in workflow
 
 
 @pytest.fixture

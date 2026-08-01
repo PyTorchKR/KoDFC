@@ -109,9 +109,13 @@ manifest 중 한 행이라도 스키마·의미·누적 검사를 통과하지 �
 같아야 합니다. readiness는 해당 월의 필수 ID가 전부 `passed`/exit code 0이고, 추가로 기록한
 command도 모두 통과했을 때만 gate를 엽니다.
 
+로드맵 각 월에 표시한 owner는 그 달의 주요 책임 역할입니다. manifest는 지원기간 전체의
+책임 공백도 함께 보이기 위해 첫 달부터 여덟 역할을 모두 요구하며, 한 사람이 여러 역할을
+맡을 수 있습니다.
+
 | 월 | 추가로 요구하는 check 그룹 |
 |---|---|
-| 7월 | lock/sync, Ruff, mypy, coverage, repository·program·remote 검증, build·checksum·wheel/sdist, 추출 sdist 재검증, fresh wheel 설치·무-PyTorch·CLI·stdio MCP |
+| 7월 | lock/sync, Ruff, mypy, coverage, repository·program·remote 검증, build·checksum·wheel/sdist, 추출 sdist 재검증, fresh wheel 설치·무-PyTorch·CLI·프로파일러·stdio MCP |
 | 8월 | 공식 adapter, acceptance audit, card workflow, 실제 catalog MCP, 분석 후보 계약 |
 | 9월 | profile 재현성, CPython 3.12 CPU PyTorch 계약 |
 | 10월 | 대용량 profile 제한, clean-room workflow |
@@ -121,6 +125,17 @@ CI와 review URL은 null이 아닌 식별 가능한 run과 pull/merge request여
 검증된 remote matrix의 repository와 다시 대조합니다. 11월 release URL도 같은 repository의
 tag release여야 합니다. 누락·실패를 omission/follow-up으로 설명할 수는 있지만, 설명 자체가
 성공한 gate로 승격시키지는 않습니다.
+
+월별 gate만 자동화 종료 코드로 확인할 때는 다음처럼 `--month`를 지정합니다. 옵션을 생략하면
+기존과 같이 11월 최종 공개 readiness를 판정합니다.
+
+```bash
+uv run kodfc evidence readiness --repository-root . --month 2026-07
+```
+
+CI checkout은 source commit과 증거 commit의 ancestry를 확인할 수 있도록 전체 Git history를
+가져옵니다. `monthly-gates.jsonl`이 추가된 뒤에는 일반 CI도 위 7월 판정을 실행하며, 실제
+원격 matrix·owner·PR 검토가 부족하면 의도대로 실패합니다.
 
 ## 게시 릴리스 record
 

@@ -7,6 +7,7 @@ ledger, 고정 원격 CI matrix와 release publication ledger를 다시 검증�
 
 ```bash
 uv run kodfc evidence remote-ci --repository-root .
+uv run kodfc evidence readiness --repository-root . --month 2026-07
 uv run kodfc evidence readiness --repository-root .
 ```
 
@@ -15,6 +16,12 @@ uv run kodfc evidence readiness --repository-root .
 종료 코드 1을 반환합니다. 현재 저장소에는 실제 원격 matrix·월별 승인·release publication이
 없으므로 readiness는 `false`입니다. 로컬 테스트 결과나 이 문서의 예시를 실제 증거로 만들지
 않습니다.
+
+`--month 2026-07`처럼 월을 지정하면 JSON 전체 판정에 `requested_gate`와
+`requested_gate_ready`를 추가하고, 그 월 gate의 준비 여부를 종료 코드로 반환합니다. 옵션을
+생략하면 11월 최종 목표 전체를 종료 코드로 판정하는 기존 동작을 유지합니다. CI는
+`monthly-gates.jsonl`이 생긴 PR부터 7월 월별 판정을 실행하고 Git ancestry 검사용 전체 history를
+checkout합니다.
 
 ## 원격 CI matrix
 

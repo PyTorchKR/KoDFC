@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -362,3 +363,36 @@ def test_readiness_cli_returns_one_for_unmet_targets(
     assert result == 1
     assert payload["is_valid"] is True
     assert payload["is_ready"] is False
+
+
+def test_readiness_cli_can_return_requested_month_gate_status(
+    repository_root: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_report = SimpleNamespace(
+        as_dict=lambda: {"is_valid": True, "is_ready": False},
+        is_valid=True,
+        is_ready=False,
+        gates=(SimpleNamespace(month="2026-07", ready=True),),
+    )
+    monkeypatch.setattr(
+        "kodfc.cli.evaluate_roadmap_readiness",
+        lambda _: fake_report,
+    )
+
+    result = main(
+        [
+            "evidence",
+            "readiness",
+            "--repository-root",
+            str(repository_root),
+            "--month",
+            "2026-07",
+        ]
+    )
+    payload = json.loads(capsys.readouterr().out)
+
+    assert result == 0
+    assert payload["requested_gate"] == "2026-07"
+    assert payload["requested_gate_ready"] is True

@@ -273,6 +273,12 @@ readiness는 필수 ID 전체와 모든 command의 성공, MCP owner, 같은 rep
 두 commit 사이에는 고정 program attestation만 허용됩니다. 이는 commit SHA를 문자열로만 맞춘
 이전 manifest를 readiness 근거로 인정하지 않는 보수적 호환성 변경입니다.
 
+7월 fresh-wheel 계약에는 설치본 프로파일러 smoke ID가 추가되었습니다. torch 부재 확인 명령의
+닫히지 않은 shell quote도 수정했고, CI와 canonical 문자열을 동일하게 유지하는 회귀 테스트를
+추가했습니다. 이전 명령 문자열은 실행 자체가 불가능하므로 실제 성공 증거로 마이그레이션하지
+않고 수정된 명령을 다시 실행해야 합니다. `evidence readiness --month YYYY-MM`은 schema를
+바꾸지 않으며 지정 월의 판정을 종료 코드로 선택합니다.
+
 ### External session clean-room workflow 호환성
 
 2026-08-01부터 `external-user-session` v0.1의 `workflow`와 정확히 일곱 command

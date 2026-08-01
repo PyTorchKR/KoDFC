@@ -48,6 +48,8 @@
   증거와 대조하는 누적 최소치·선행 gate·최종 release readiness
 - 월별 canonical gate check ID·명령 성공, MCP owner, 동일 repository CI/review URL과 깨끗한
   게시 후 증거 commit을 readiness에 결속하는 gate 계약 강화
+- 7월 canonical torch-free 명령의 shell quote 수정, 새 wheel 프로파일러 smoke와 CI 명령
+  일치 회귀 검사, `evidence readiness --month 2026-07` 월별 종료 코드
 - profile 보고서의 안전 경로·크기·schema·dataset·실행환경·fingerprint 중복과 공개 해시 모드 audit
 - 카드 반환 전 local profile·PyTorch 저장소 상대경로 의미 검증과 계획 artifact 존재 검사
 - 외부 profile report에 생성기와 동일한 집계·샘플링·중복 및 선언 실행 한도 교차 불변식 적용
