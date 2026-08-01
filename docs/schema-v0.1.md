@@ -129,6 +129,23 @@ KODFC 검토 범위를 나타냅니다.
 일치하는지 확인할 최종 책임은 Git reviewer에게 있습니다. 자세한 형식과 안전 경계는
 [acceptance audit 문서](acceptance-audit.md)를 참고하세요.
 
+## 지원 프로그램 실행 증거
+
+로드맵의 공식 adapter, 외부 사용자 검증과 월별 gate는 카탈로그·카드 acceptance와 별도
+스키마를 사용합니다.
+
+| 스키마 이름 | 고정 파일 | 한 행의 의미 |
+|---|---|---|
+| `adapter-approval-record` | `evidence/program/adapter-approvals.jsonl` | snapshot·fixture·구현 SHA와 사람 승인 |
+| `external-user-session` | `evidence/program/external-user-sessions.jsonl` | 독립 participant의 clean-room 검증 |
+| `monthly-gate-manifest` | `evidence/program/monthly-gates.jsonl` | clean commit의 owner·명령 결과·누적 수량 |
+
+세 파일은 선택적이며, 없으면 0건입니다. `kodfc evidence status --repository-root .`는 고정
+경로만 no-follow 방식으로 읽고 schema, 사람 identity, URL, artifact SHA와 월별 비감소를 함께
+검사합니다. 공식 adapter와 외부 session은 실제 record가 없으면 코드나 계획이 존재해도 목표
+수량에 포함되지 않습니다. 자세한 규칙은 [지원 프로그램 증거 문서](program-evidence.md)를
+참고하세요.
+
 ## 버전 관리
 
 `schema_version`은 현재 `0.1.0`입니다. 기존 필드를 제거하거나 의미를 바꾸는 변경은
@@ -175,6 +192,19 @@ v0.1 문서를 계속 읽을 수 있도록 스키마에서 선택 필드로 추�
 URL은 `source_documentation` 등 목적에 맞는 evidence type 또는 `references`로 옮기고, 공개
 프로파일 보고서만 고정 저장소 경로에 연결해야 합니다. 또한 외부 profile report는 스키마뿐
 아니라 생성기와 같은 집계·샘플링·중복 교차 불변식을 통과해야 합니다.
+
+### Program evidence 스키마 추가 호환성
+
+2026-08-01부터 `adapter-approval-record`, `external-user-session`,
+`monthly-gate-manifest` 세 v0.1 스키마와 `kodfc evidence status`가 추가되었습니다. 기존 catalog,
+Fitness Card, profile report와 acceptance record 문서의 필드·의미는 바뀌지 않습니다. 다만
+`kodfc schema list`와 MCP `get_schema`가 반환할 수 있는 이름이 네 개에서 일곱 개로 늘었으므로
+목록을 고정 길이로 가정한 소비자는 새 이름을 허용해야 합니다.
+
+세 ledger는 이전에는 존재하지 않았고 파일 부재를 유효한 0건으로 처리합니다. 따라서 기존
+저장소가 새 검증기를 도입해도 가짜 승인 record를 채울 필요가 없습니다. ledger를 추가한 뒤에는
+중복 키·깊이·경로·파일 형식·SHA·사람 identity·인증 query·월별 누적 수량이라는 추가 의미
+제약을 통과해야 합니다.
 
 ## 의미 검증
 

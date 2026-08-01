@@ -1,0 +1,270 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.1/monthly-gate-manifest.schema.json",
+  "title": "KODFC Monthly Gate Evidence Manifest v0.1",
+  "description": "월별 지원 프로그램 gate의 clean commit, owner, 명령 결과와 누적 인정 수량을 기록합니다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "month",
+    "commit_sha",
+    "repository_state",
+    "owners",
+    "commands",
+    "evidence_urls",
+    "accepted_counts",
+    "omissions",
+    "follow_ups"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri-reference"
+    },
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "month": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])$"
+    },
+    "commit_sha": {
+      "$ref": "#/$defs/commit_sha"
+    },
+    "repository_state": {
+      "const": "clean"
+    },
+    "owners": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "catalog",
+        "fitness_cards",
+        "local_profiles",
+        "pytorch",
+        "provider_adapters",
+        "external_validation",
+        "release"
+      ],
+      "properties": {
+        "catalog": {
+          "$ref": "#/$defs/identity"
+        },
+        "fitness_cards": {
+          "$ref": "#/$defs/identity"
+        },
+        "local_profiles": {
+          "$ref": "#/$defs/identity"
+        },
+        "pytorch": {
+          "$ref": "#/$defs/identity"
+        },
+        "provider_adapters": {
+          "$ref": "#/$defs/identity"
+        },
+        "external_validation": {
+          "$ref": "#/$defs/identity"
+        },
+        "release": {
+          "$ref": "#/$defs/identity"
+        }
+      }
+    },
+    "commands": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/command_result"
+      }
+    },
+    "evidence_urls": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ci",
+        "release",
+        "review"
+      ],
+      "properties": {
+        "ci": {
+          "$ref": "#/$defs/nullable_public_url"
+        },
+        "release": {
+          "$ref": "#/$defs/nullable_public_url"
+        },
+        "review": {
+          "$ref": "#/$defs/nullable_public_url"
+        }
+      }
+    },
+    "accepted_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "catalogs",
+        "fitness_cards",
+        "local_profiles",
+        "pytorch_examples",
+        "official_provider_adapters",
+        "external_user_sessions"
+      ],
+      "properties": {
+        "catalogs": {
+          "$ref": "#/$defs/count"
+        },
+        "fitness_cards": {
+          "$ref": "#/$defs/count"
+        },
+        "local_profiles": {
+          "$ref": "#/$defs/count"
+        },
+        "pytorch_examples": {
+          "$ref": "#/$defs/count"
+        },
+        "official_provider_adapters": {
+          "$ref": "#/$defs/count"
+        },
+        "external_user_sessions": {
+          "$ref": "#/$defs/count"
+        }
+      }
+    },
+    "omissions": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/omission"
+      }
+    },
+    "follow_ups": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/follow_up"
+      }
+    }
+  },
+  "$defs": {
+    "identity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "non_empty_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "public_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 4096
+    },
+    "nullable_public_url": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/public_url"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "commit_sha": {
+      "type": "string",
+      "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "command_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "status",
+        "exit_code",
+        "summary"
+      ],
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run"
+          ]
+        },
+        "exit_code": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "evidence_url": {
+          "$ref": "#/$defs/public_url"
+        }
+      }
+    },
+    "omission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "area",
+        "reason"
+      ],
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "reason": {
+          "$ref": "#/$defs/non_empty_text"
+        }
+      }
+    },
+    "follow_up": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner_role",
+        "action",
+        "due_date"
+      ],
+      "properties": {
+        "owner_role": {
+          "enum": [
+            "catalog",
+            "fitness_cards",
+            "local_profiles",
+            "pytorch",
+            "provider_adapters",
+            "external_validation",
+            "release"
+          ]
+        },
+        "action": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "due_date": {
+          "type": "string",
+          "format": "date"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.1/adapter-approval-record.schema.json",
+  "title": "KODFC Adapter Approval Record v0.1",
+  "description": "공식 제공처 metadata adapter의 고정 snapshot, 구현 지문과 사람 승인을 기록합니다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "adapter_id",
+    "provider",
+    "official_source_url",
+    "snapshot",
+    "fixture",
+    "implementation",
+    "verified_at",
+    "review"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri-reference"
+    },
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "adapter_id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "name": {
+          "$ref": "#/$defs/non_empty_text"
+        }
+      }
+    },
+    "official_source_url": {
+      "$ref": "#/$defs/public_url"
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "date"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        }
+      }
+    },
+    "fixture": {
+      "$ref": "#/$defs/repository_artifact"
+    },
+    "implementation": {
+      "$ref": "#/$defs/repository_artifact"
+    },
+    "verified_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "review": {
+      "$ref": "#/$defs/review"
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+    },
+    "non_empty_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "identity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "public_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 4096
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "repository_artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reviewer",
+        "owner",
+        "pull_request_url"
+      ],
+      "properties": {
+        "reviewer": {
+          "$ref": "#/$defs/identity"
+        },
+        "owner": {
+          "$ref": "#/$defs/identity"
+        },
+        "pull_request_url": {
+          "$ref": "#/$defs/public_url"
+        }
+      }
+    }
+  }
+}

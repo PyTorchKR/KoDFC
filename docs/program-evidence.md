@@ -1,0 +1,91 @@
+# 지원 프로그램 실행 증거
+
+`kodfc evidence status`는 로드맵의 adapter 승인, 외부 사용자 검증과 월별 gate를 코드 존재나
+계획 문구에서 추정하지 않고 고정된 저장소 증거로 확인합니다. 이 기능은 증거를 생성하거나
+외부 서비스에서 가져오지 않는 읽기 전용 validator입니다.
+
+## 고정 경로와 현재 상태
+
+저장 위치는 다음 세 JSONL 파일로 고정됩니다.
+
+- `evidence/program/adapter-approvals.jsonl`
+- `evidence/program/external-user-sessions.jsonl`
+- `evidence/program/monthly-gates.jsonl`
+
+파일이 없으면 오류가 아니라 증거 0건입니다. 현재 저장소에는 세 파일 모두 없으므로 adapter
+승인 0건, 외부 사용자 session 0건, monthly gate 0건으로 보고합니다. README나 `.gitkeep`은
+레코드가 아니며 수량에 포함하지 않습니다.
+
+```bash
+uv run kodfc evidence status --repository-root .
+```
+
+명령은 세 파일별 존재 여부, 검사 행 수, 유효 레코드 수, 최신 gate 월·누적 수량, 제외 문제와
+통합 `is_valid`를 JSON으로 출력합니다. 파일 한 곳에 문제가 있으면 그 파일의 모든 레코드
+`accepted_count`는 0입니다.
+
+## Adapter 승인 record
+
+`schemas/adapter-approval-record.schema.json`의 한 레코드는 다음 근거를 모두 요구합니다.
+
+- 안정적인 `adapter_id`와 제공처 ID·이름
+- 공개 HTTP(S) 공식 source URL
+- 제공처 snapshot의 정확한 이름과 날짜
+- `tests/fixtures/` 아래 `.synthetic.` fixture의 상대경로와 SHA-256
+- `src/kodfc/collectors/` 아래 Python 구현의 상대경로와 SHA-256
+- snapshot 날짜 이후의 `verified_at`
+- 자동화 식별자가 아닌 reviewer와 owner, 공개 PR URL
+
+validator는 fixture와 구현을 no-follow 방식으로 다시 읽어 현재 SHA-256을 비교합니다. 합성
+fixture를 통과한 구현은 **승인 후보**일 뿐이며 실제 사람 record가 없으면 공식 adapter 목표
+수량은 계속 0입니다. 원 제공처 데이터, 제한된 sample이나 API key를 fixture로 커밋하면 안 됩니다.
+
+## 외부 사용자 validation session
+
+`schemas/external-user-session.schema.json`은 다음 정보를 요구합니다.
+
+- session ID·날짜와 40자리 소문자 commit SHA
+- maintainer reviewer·owner와 다른 participant의 identity·역할
+- `external_to_maintainers` 관계와 `clean_room` scenario, 한 개 이상의 task
+- OS·architecture·Python·설치 방법과 clean checkout 환경
+- 실제 실행 command, 결과, exit code와 요약
+- 각 finding의 disposition과 설명; finding이 없었다면 빈 배열
+- 사람 reviewer·owner, 검토 시각과 공개 evidence URL
+
+`passed` command는 exit code 0, `failed`는 0이 아닌 exit code여야 합니다. participant,
+reviewer와 owner에 bot·automation·Codex 같은 자동화 식별자를 사용할 수 없습니다. 스키마의
+`relationship` 선언만으로 독립성을 인증하지 않으므로 evidence URL과 실제 session 기록을 PR에서
+확인해야 합니다.
+
+## 월별 gate manifest
+
+`schemas/monthly-gate-manifest.schema.json`은 `YYYY-MM` 월마다 다음을 기록합니다.
+
+- 40자리 clean commit SHA와 `repository_state: clean`
+- `catalog`, `fitness_cards`, `local_profiles`, `pytorch`, `provider_adapters`,
+  `external_validation`, `release`의 정확한 7개 owner 역할
+- 실행 command별 `passed`, `failed`, `not_run`, exit code, 요약과 선택적 근거 URL
+- CI·release·review URL; 아직 없는 URL은 `null`로 두고 omission과 follow-up에 이유를 기록
+- catalog, card, local profile, PyTorch example, 공식 adapter, 외부 session의 누적 인정 수량
+- omissions와 owner 역할·기한이 있는 follow-ups
+
+manifest 행 순서와 관계없이 월을 정렬한 뒤 이전 월과 비교합니다. 여섯 누적 수량 중 하나라도
+감소하면 파일 전체가 무효입니다. 최신 manifest가 주장한 공식 adapter 또는 외부 session 수량이
+현재 고정 승인 파일의 유효 수량보다 크면 교차 검증도 실패합니다. catalog·card·profile·PyTorch
+수량은 이 명령이 다시 추론하지 않으므로 같은 commit의 `kodfc repository audit` 결과와 CI URL을
+reviewer가 대조해야 합니다.
+
+## 안전 경계
+
+- CLI는 `--repository-root`만 받고 ledger나 artifact의 임의 경로를 받지 않습니다.
+- 고정 JSONL과 adapter artifact는 descriptor 기반 no-follow 방식으로 읽습니다.
+- symlink, FIFO와 다른 비일반 파일, 8 MiB를 넘는 ledger, 16 MiB를 넘는 artifact를 거부합니다.
+- 파일과 상위 디렉터리를 다시 열어 inode·크기·수정 시각을 대조하므로 읽는 중 rename 교체를
+  인정하지 않습니다.
+- JSON 중복 키와 32단계를 넘는 중첩, 중복 ID·month를 거부합니다.
+- 외부 URL은 fetch하지 않으며 userinfo와 token·key·signature 등 인증정보성 query key를
+  거부합니다.
+- 출력에는 저장소 절대경로, URL query 값이나 파일 내용이 포함되지 않습니다.
+
+이 validator는 GitHub 신원, PR 승인, CI run 또는 release 존재를 네트워크로 인증하지 않습니다.
+그 사실은 실제 reviewer가 URL을 열어 검토하는 책임 범위입니다.

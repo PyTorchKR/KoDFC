@@ -11,6 +11,9 @@ def test_available_schemas_are_stable() -> None:
         "fitness-card",
         "profile-report",
         "acceptance-record",
+        "adapter-approval-record",
+        "external-user-session",
+        "monthly-gate-manifest",
     )
 
 

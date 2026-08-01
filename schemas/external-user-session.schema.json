@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.1/external-user-session.schema.json",
+  "title": "KODFC External User Validation Session v0.1",
+  "description": "maintainer와 구별되는 외부 사용자의 clean-room 검증 session을 기록합니다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "session_id",
+    "session_date",
+    "commit_sha",
+    "participant",
+    "scenario",
+    "environment",
+    "commands",
+    "findings",
+    "review"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri-reference"
+    },
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "session_id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "session_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "commit_sha": {
+      "$ref": "#/$defs/commit_sha"
+    },
+    "participant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identity",
+        "role",
+        "relationship"
+      ],
+      "properties": {
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "role": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "relationship": {
+          "const": "external_to_maintainers"
+        }
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "description",
+        "tasks"
+      ],
+      "properties": {
+        "kind": {
+          "const": "clean_room"
+        },
+        "description": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/non_empty_text"
+          }
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operating_system",
+        "architecture",
+        "python_version",
+        "install_method",
+        "clean_checkout"
+      ],
+      "properties": {
+        "operating_system": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "architecture": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "python_version": {
+          "type": "string",
+          "pattern": "^3\\.(?:1[2-9]|[2-9][0-9])(?:\\.[0-9]+)?$"
+        },
+        "install_method": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "clean_checkout": {
+          "const": true
+        }
+      }
+    },
+    "commands": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/command_result"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reviewer",
+        "owner",
+        "reviewed_at",
+        "evidence_url"
+      ],
+      "properties": {
+        "reviewer": {
+          "$ref": "#/$defs/identity"
+        },
+        "owner": {
+          "$ref": "#/$defs/identity"
+        },
+        "reviewed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "evidence_url": {
+          "$ref": "#/$defs/public_url"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+    },
+    "identity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "non_empty_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "public_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 4096
+    },
+    "commit_sha": {
+      "type": "string",
+      "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+    },
+    "command_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "status",
+        "exit_code",
+        "summary"
+      ],
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "summary": {
+          "$ref": "#/$defs/non_empty_text"
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "summary",
+        "disposition",
+        "disposition_notes"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "summary": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "disposition": {
+          "enum": [
+            "resolved",
+            "accepted",
+            "deferred",
+            "not_reproducible"
+          ]
+        },
+        "disposition_notes": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "evidence_url": {
+          "$ref": "#/$defs/public_url"
+        }
+      }
+    }
+  }
+}

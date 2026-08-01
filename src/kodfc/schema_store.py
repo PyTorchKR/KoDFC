@@ -14,6 +14,9 @@ SCHEMA_FILES: Final[dict[str, str]] = {
     "fitness-card": "fitness-card.schema.json",
     "profile-report": "profile-report.schema.json",
     "acceptance-record": "acceptance-record.schema.json",
+    "adapter-approval-record": "adapter-approval-record.schema.json",
+    "external-user-session": "external-user-session.schema.json",
+    "monthly-gate-manifest": "monthly-gate-manifest.schema.json",
 }
 
 

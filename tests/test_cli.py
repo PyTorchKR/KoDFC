@@ -176,6 +176,30 @@ def test_repository_status(
     assert status["valid_card_count"] == 1
 
 
+def test_evidence_status_reports_empty_fixed_ledgers(
+    repository_root: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = main(
+        [
+            "evidence",
+            "status",
+            "--repository-root",
+            str(repository_root),
+        ]
+    )
+
+    output = capsys.readouterr()
+    status = json.loads(output.out)
+    assert result == 0
+    assert status["is_valid"] is True
+    assert status["accepted_counts"] == {
+        "external_user_sessions": 0,
+        "monthly_gates": 0,
+        "official_provider_adapters": 0,
+    }
+
+
 def test_repository_search(
     repository_root: Path,
     capsys: pytest.CaptureFixture[str],

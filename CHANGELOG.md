@@ -27,6 +27,10 @@
 - 읽기 전용 `DatasetCatalogService`와 저장소 통합 CLI
 - 구조 상태와 공개 목표 인정·제외 ID 및 사유를 분리하는 보수적 `repository audit`
 - 고정 `acceptance/records.jsonl`의 사람 검토·owner 승인 선언을 실제 카탈로그·카드 값과 대조하는 acceptance audit
+- 고정 program evidence JSONL의 공식 adapter 승인·외부 사용자 session·월별 gate를 검증하는
+  `kodfc evidence status`와 세 versioned JSON Schema
+- program evidence의 artifact SHA-256·사람 identity·인증 query·누적 수량 교차 검증과
+  symlink·FIFO·oversize·중복 키·깊이·rename 경합 방어
 - profile 보고서의 안전 경로·크기·schema·dataset·실행환경·fingerprint 중복과 공개 해시 모드 audit
 - 카드 반환 전 local profile·PyTorch 저장소 상대경로 의미 검증과 계획 artifact 존재 검사
 - 외부 profile report에 생성기와 동일한 집계·샘플링·중복 교차 불변식 적용

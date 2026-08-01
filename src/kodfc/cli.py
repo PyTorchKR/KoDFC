@@ -28,6 +28,7 @@ from kodfc.profile_output import (
     write_profile_output,
 )
 from kodfc.profilers import ProfileConfig, profile_path
+from kodfc.program_evidence import validate_program_evidence
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 from kodfc.schema_store import available_schemas, schema_text
 from kodfc.validation import ValidationReport, validate_card_file, validate_catalog_file
@@ -264,6 +265,12 @@ def _repository_get_card(args: argparse.Namespace) -> int:
     card = _repository_service(args).get_fitness_card(cast(str, args.dataset_id))
     print(json.dumps(card, ensure_ascii=False, indent=2))
     return 0
+
+
+def _evidence_status(args: argparse.Namespace) -> int:
+    report = validate_program_evidence(Path(cast(str, args.repository_root)))
+    print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
+    return 0 if report.is_valid else 1
 
 
 def _mcp_serve(args: argparse.Namespace) -> int:
@@ -542,6 +549,15 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_repository_root(repository_card)
     repository_card.add_argument("dataset_id")
     repository_card.set_defaults(handler=_repository_get_card)
+
+    evidence = commands.add_parser("evidence", help="지원 프로그램 실행 증거 검증")
+    evidence_commands = evidence.add_subparsers(dest="evidence_command", required=True)
+    evidence_status = evidence_commands.add_parser(
+        "status",
+        help="고정 경로의 adapter·외부 사용자·월별 gate 증거 확인",
+    )
+    _add_repository_root(evidence_status)
+    evidence_status.set_defaults(handler=_evidence_status)
 
     mcp = commands.add_parser("mcp", help="읽기 전용 MCP 실험판")
     mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)

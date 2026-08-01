@@ -1,0 +1,30 @@
+# 지원 프로그램 실행 증거
+
+이 디렉터리는 로드맵 수량을 사람이 확인할 수 있게 만드는 **승인 결과**만 보관합니다.
+현재 저장소에는 실제 adapter 승인, 외부 사용자 검증 session, 월별 gate manifest가 없으므로
+세 JSONL 파일을 만들지 않았고 인정 수량은 모두 0입니다. 계획, 합성 테스트 결과나 자동 생성
+식별자를 실제 승인으로 기록하지 않습니다.
+
+고정 파일명은 다음과 같습니다.
+
+| 경로 | 한 행의 스키마 | 의미 |
+|---|---|---|
+| `adapter-approvals.jsonl` | `adapter-approval-record` | 공식 snapshot과 구현 지문을 사람이 승인한 adapter |
+| `external-user-sessions.jsonl` | `external-user-session` | maintainer와 구별되는 사용자의 clean-room 검증 |
+| `monthly-gates.jsonl` | `monthly-gate-manifest` | 월별 owner·명령 결과·누적 인정 수량 |
+
+실제 근거가 생긴 뒤 해당 파일을 만들고 한 줄에 JSON 객체 하나를 기록합니다. 파일 경로나
+대체 ledger를 CLI 인자로 지정할 수 없습니다. 작성 후 다음 명령으로 세 파일을 함께 검사합니다.
+
+```bash
+uv run kodfc evidence status --repository-root .
+```
+
+검증기는 외부 URL을 요청하지 않습니다. URL은 공개 HTTP(S) 형식과 인증정보성 query key만
+검사하며, PR·CI·release가 실제 근거와 일치하는지 확인할 최종 책임은 reviewer에게 있습니다.
+adapter fixture는 `tests/fixtures/` 아래에서 파일명에 `.synthetic.`을 포함해야 하고 구현은
+`src/kodfc/collectors/` 아래 Python 파일이어야 합니다. 두 파일의 현재 SHA-256이 승인 레코드와
+정확히 일치해야 합니다.
+
+자세한 필드, 사람 검토 조건, 월별 누적 수량 규칙과 안전 경계는
+[지원 프로그램 증거 문서](../../docs/program-evidence.md)를 참고하세요.

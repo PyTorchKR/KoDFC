@@ -106,8 +106,8 @@ def create_mcp_server(config: RepositoryConfig) -> MCPServer[None]:
     @server.tool(
         name="get_schema",
         description=(
-            "catalog, fitness-card, profile-report 또는 acceptance-record JSON Schema "
-            "v0.1을 조회합니다."
+            "KODFC가 배포하는 이름 기반 JSON Schema v0.1을 조회합니다. "
+            "지원 이름은 CLI의 `kodfc schema list`로 확인합니다."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
         structured_output=True,

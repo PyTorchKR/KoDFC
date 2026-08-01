@@ -30,6 +30,8 @@ KODFC는 데이터셋에 단일 점수나 순위를 부여하지 않습니다. �
 - 경로 탈출과 심볼릭 링크 이탈을 차단하는 읽기 전용 Repository API
 - 구조 상태와 카탈로그·카드·profile·PyTorch 목표 인정/제외 근거를 분리하고,
   고정 JSONL 승인 레코드를 실제 값과 대조하는 acceptance audit
+- 공식 adapter 승인·외부 사용자 session·월별 누적 gate를 고정 JSONL에서 검증하는
+  읽기 전용 program evidence status
 - 데이터셋 검색·조회, 카드·상태·스키마·분류체계 조회용 MCP 실험판
 - 이슈와 Pull Request를 통한 커뮤니티 데이터셋 등록·검토 절차
 
@@ -51,6 +53,7 @@ uv run kodfc catalog search catalog/datasets.jsonl --task retrieval --language k
 uv run kodfc card validate tests/fixtures/card-valid.yaml
 uv run kodfc repository status --repository-root .
 uv run kodfc repository audit --repository-root .
+uv run kodfc evidence status --repository-root .
 uv run kodfc profile sample.csv --allowed-root examples/profiling --output-format markdown
 ```
 
@@ -68,6 +71,9 @@ uv run pytest
 ```text
 kodfc schema list
 kodfc schema show acceptance-record
+kodfc schema show adapter-approval-record
+kodfc schema show external-user-session
+kodfc schema show monthly-gate-manifest
 kodfc schema show catalog
 kodfc schema show fitness-card
 kodfc schema show profile-report
@@ -84,6 +90,7 @@ kodfc repository audit --repository-root <path>
 kodfc repository search --repository-root <path> [filters]
 kodfc repository get --repository-root <path> <dataset-id>
 kodfc repository card --repository-root <path> <dataset-id>
+kodfc evidence status --repository-root <path>
 kodfc mcp serve --repository-root <path>
 ```
 
@@ -95,6 +102,7 @@ CLI의 출력과 오류 메시지는 한글을 기본으로 하며, 명령어·�
 ```text
 .
 ├── acceptance/              # 사람 검토·owner 승인 JSONL 레코드
+├── evidence/program/        # adapter·외부 session·월별 gate 실행 증거
 ├── catalog/                 # 데이터셋 목록, 출처, 분류체계
 ├── cards/                   # 출처별 Fitness Card
 ├── schemas/                 # JSON Schema v0.1
@@ -195,8 +203,9 @@ uv run kodfc-mcp --repository-root /absolute/path/to/KoDFC
 `get_catalog_status`, `get_schema`, `get_taxonomy`입니다. 여기서 카드는 편집·출판 완료를
 뜻하는 것이 아니라 스키마·연결 무결성 검사를 통과한 문서입니다. 서버는 원본 데이터나 카드에
 기록된 artifact를 열지 않고, 외부 URL을 요청하지 않으며, 카탈로그에 안전하게 연결된
-카드만 읽습니다. `get_schema`는 카탈로그·카드·프로파일 리포트 스키마를 조회할 수 있지만,
-MCP에서 로컬 프로파일러를 실행하지는 않습니다. 설정 예시와 보안 경계는
+카드만 읽습니다. `get_schema`는 카탈로그·카드·프로파일 리포트·acceptance·program evidence
+스키마를 조회할 수 있지만, MCP에서 로컬 프로파일러나 evidence status를 실행하지는 않습니다.
+설정 예시와 보안 경계는
 [MCP 실험판 문서](docs/mcp-preview.md)를 참고하세요.
 
 ## 로드맵
