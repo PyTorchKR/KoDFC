@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import io
 import stat
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -11,12 +11,9 @@ from pathlib import Path
 
 import pytest
 
+import kodfc.release_artifacts as release_artifacts
+
 SCRIPT_PATH = Path(__file__).parents[1] / "scripts" / "release_artifacts.py"
-SCRIPT_SPEC = importlib.util.spec_from_file_location("kodfc_release_artifacts", SCRIPT_PATH)
-assert SCRIPT_SPEC is not None and SCRIPT_SPEC.loader is not None
-release_artifacts = importlib.util.module_from_spec(SCRIPT_SPEC)
-sys.modules[SCRIPT_SPEC.name] = release_artifacts
-SCRIPT_SPEC.loader.exec_module(release_artifacts)
 
 MANIFEST_FILENAME = release_artifacts.MANIFEST_FILENAME
 ReleaseArtifactError = release_artifacts.ReleaseArtifactError
@@ -29,15 +26,24 @@ write_checksums = release_artifacts.write_checksums
 INTEGRATED_SDIST_REQUIRED = {
     "docs/program-evidence.md",
     "docs/end-to-end-tutorial.md",
+    "docs/release-evidence.md",
+    "docs/roadmap-readiness.md",
     "examples/end-to-end/nia-aihub-catalog.synthetic.csv",
     "evidence/program/README.md",
     "schemas/adapter-approval-record.schema.json",
     "schemas/external-user-session.schema.json",
     "schemas/monthly-gate-manifest.schema.json",
     "schemas/pytorch-run-report.schema.json",
+    "schemas/release-publication-record.schema.json",
+    "schemas/remote-ci-matrix-record.schema.json",
+    "src/kodfc/release_artifacts.py",
+    "src/kodfc/release_evidence.py",
+    "src/kodfc/remote_ci.py",
+    "src/kodfc/roadmap_readiness.py",
 }
 SDIST_REQUIRED = {
     "CHANGELOG.md",
+    "PKG-INFO",
     "README.md",
     "SECURITY.md",
     "pyproject.toml",
@@ -64,10 +70,16 @@ INTEGRATED_WHEEL_REQUIRED = {
     "kodfc/execution_evidence.py",
     "kodfc/program_evidence.py",
     "kodfc/pytorch_run_invariants.py",
+    "kodfc/release_artifacts.py",
+    "kodfc/release_evidence.py",
+    "kodfc/remote_ci.py",
+    "kodfc/roadmap_readiness.py",
     "kodfc/schemas/adapter-approval-record.schema.json",
     "kodfc/schemas/external-user-session.schema.json",
     "kodfc/schemas/monthly-gate-manifest.schema.json",
     "kodfc/schemas/pytorch-run-report.schema.json",
+    "kodfc/schemas/release-publication-record.schema.json",
+    "kodfc/schemas/remote-ci-matrix-record.schema.json",
 }
 WHEEL_REQUIRED = {
     "kodfc/__init__.py",
@@ -109,7 +121,12 @@ def _write_sdist(
 ) -> None:
     with tarfile.open(path, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
         for relative_path in sorted(SDIST_REQUIRED - omit):
-            info, content = _tar_entry(f"kodfc-0.1.0/{relative_path}")
+            content = (
+                b"Metadata-Version: 2.4\nName: kodfc\nVersion: 0.1.0\n\n"
+                if relative_path == "PKG-INFO"
+                else b"fixture\n"
+            )
+            info, content = _tar_entry(f"kodfc-0.1.0/{relative_path}", content)
             archive.addfile(info, io.BytesIO(content))
         for info, content in extra_entries:
             archive.addfile(info, None if content is None else io.BytesIO(content))
@@ -123,7 +140,12 @@ def _write_wheel(
 ) -> None:
     with zipfile.ZipFile(path, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(WHEEL_REQUIRED - omit):
-            archive.writestr(name, b"fixture\n")
+            content = (
+                b"Metadata-Version: 2.4\nName: kodfc\nVersion: 0.1.0\n\n"
+                if name == "kodfc-0.1.0.dist-info/METADATA"
+                else b"fixture\n"
+            )
+            archive.writestr(name, content)
         for name, content in extra_entries:
             archive.writestr(name, content)
 
@@ -256,6 +278,29 @@ def test_sdist_inspection_rejects_missing_package_content(tmp_path: Path) -> Non
         inspect_sdist(sdist)
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        b"Metadata-Version: 2.4\nName: other\nVersion: 0.1.0\n\n",
+        b"Metadata-Version: 2.4\nName: kodfc\nVersion: 9.9.9\n\n",
+    ],
+)
+def test_sdist_inspection_binds_pkg_info_to_filename(
+    tmp_path: Path,
+    metadata: bytes,
+) -> None:
+    sdist = tmp_path / "kodfc-0.1.0.tar.gz"
+    pkg_info, content = _tar_entry("kodfc-0.1.0/PKG-INFO", metadata)
+    _write_sdist(
+        sdist,
+        omit=frozenset({"PKG-INFO"}),
+        extra_entries=((pkg_info, content),),
+    )
+
+    with pytest.raises(ReleaseArtifactError, match="metadata"):
+        inspect_sdist(sdist)
+
+
 @pytest.mark.parametrize("required_path", sorted(INTEGRATED_SDIST_REQUIRED))
 def test_sdist_inspection_requires_integrated_evidence_content(
     tmp_path: Path, required_path: str
@@ -385,6 +430,43 @@ def test_wheel_inspection_rejects_missing_schema(tmp_path: Path) -> None:
         inspect_wheels(dist_dir)
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        b"Metadata-Version: 2.4\nName: other\nVersion: 0.1.0\n\n",
+        b"Metadata-Version: 2.4\nName: kodfc\nVersion: 9.9.9\n\n",
+    ],
+)
+def test_wheel_inspection_binds_metadata_to_filename(
+    tmp_path: Path,
+    metadata: bytes,
+) -> None:
+    wheel = tmp_path / "kodfc-0.1.0-py3-none-any.whl"
+    _write_wheel(
+        wheel,
+        omit=frozenset({"kodfc-0.1.0.dist-info/METADATA"}),
+        extra_entries=(("kodfc-0.1.0.dist-info/METADATA", metadata),),
+    )
+
+    with pytest.raises(ReleaseArtifactError, match="metadata"):
+        release_artifacts.inspect_wheel(wheel)
+
+
+@pytest.mark.parametrize("kind", ["wheel", "sdist"])
+def test_archive_inspection_rejects_plaintext_files(tmp_path: Path, kind: str) -> None:
+    if kind == "wheel":
+        path = tmp_path / "kodfc-0.1.0-py3-none-any.whl"
+    else:
+        path = tmp_path / "kodfc-0.1.0.tar.gz"
+    path.write_bytes(b"plain text with a plausible filename")
+
+    with pytest.raises(ReleaseArtifactError):
+        if kind == "wheel":
+            release_artifacts.inspect_wheel(path)
+        else:
+            inspect_sdist(path)
+
+
 @pytest.mark.parametrize("required_path", sorted(INTEGRATED_WHEEL_REQUIRED))
 def test_wheel_inspection_requires_integrated_evidence_content(
     tmp_path: Path, required_path: str
@@ -470,7 +552,7 @@ def test_wheel_inspection_rechecks_physical_size_after_safe_open(
     )
 
     with pytest.raises(ReleaseArtifactError, match="실제 크기"):
-        release_artifacts._inspect_wheel_file(wheel)
+        release_artifacts.inspect_wheel(wheel)
 
 
 def test_wheel_inspection_rejects_casefold_directory_collision(tmp_path: Path) -> None:
@@ -509,3 +591,20 @@ def test_release_artifact_cli_returns_nonzero_for_invalid_dist(
 
     assert main(["checksums", "write", "--dist-dir", str(dist_dir)]) == 2
     assert "오류:" in capsys.readouterr().err
+
+
+def test_release_artifact_script_bootstraps_source_tree_from_unrelated_cwd(
+    tmp_path: Path,
+) -> None:
+    completed = subprocess.run(
+        (sys.executable, str(SCRIPT_PATH), "--help"),
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+        env={"PATH": str(Path(sys.executable).parent)},
+        timeout=10,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert "checksum" in completed.stdout
