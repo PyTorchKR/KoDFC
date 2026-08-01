@@ -83,8 +83,12 @@ def _load_records(path: Path) -> list[_Record]:
                     raise ValueError(f"{qa_field}.answer.answer_start는 0 이상이어야 합니다.")
                 answer_text = _string(answer.get("text"), f"{qa_field}.answer.text")
                 if not impossible_value:
+                    if not answer_text:
+                        raise ValueError(
+                            f"{qa_field}의 답변 가능한 문항에는 비어 있지 않은 답변이 필요합니다."
+                        )
                     answer_end = answer_start + len(answer_text)
-                    if context[answer_start:answer_end] != answer_text:
+                    if answer_end > len(context) or context[answer_start:answer_end] != answer_text:
                         raise ValueError(
                             f"{qa_field}의 answer_start와 text가 context와 일치하지 않습니다."
                         )

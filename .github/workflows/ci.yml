@@ -88,4 +88,6 @@ jobs:
         run: uv sync --all-groups --extra pytorch --frozen
 
       - name: CPU Dataset·DataLoader 예제 검사
-        run: uv run --frozen --extra pytorch pytest tests/pytorch
+        run: |
+          uv run --frozen --extra pytorch python -c 'import torch; print(torch.__version__)'
+          uv run --frozen --extra pytorch pytest tests/pytorch

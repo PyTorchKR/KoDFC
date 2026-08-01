@@ -79,3 +79,22 @@ def test_answer_object_must_match_context(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="context와 일치하지 않습니다"):
         loader.AIHub71565Dataset(invalid_fixture)
+
+
+@pytest.mark.parametrize("variant", ["empty", "past_end"])
+def test_answerable_span_must_be_nonempty_and_within_context(
+    tmp_path: Path,
+    variant: str,
+) -> None:
+    payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    paragraph = payload["data"][0]["paragraphs"][0]
+    answer = paragraph["qas"][1]["answer"]
+    if variant == "empty":
+        answer["text"] = ""
+    else:
+        answer["answer_start"] = len(paragraph["context"]) + 1
+    invalid_fixture = tmp_path / "invalid-span.json"
+    invalid_fixture.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"비어 있지 않은|context와 일치하지 않습니다"):
+        loader.AIHub71565Dataset(invalid_fixture)

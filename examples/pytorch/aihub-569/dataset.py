@@ -133,11 +133,15 @@ def _load_records(path: Path) -> list[_Record]:
                     )
 
                 answer_text, answer_start = _normalise_answer(qa, qa_field)
+                if not impossible_value and not answer_text:
+                    raise ValueError(
+                        f"{qa_field}의 답변 가능한 문항에는 비어 있지 않은 답변이 필요합니다."
+                    )
                 if qa_type in {1, 2, 3} and answer_start is None:
                     raise ValueError(f"{qa_field}의 추출형 답변에는 answer_start가 필요합니다.")
                 if answer_start is not None and not impossible_value:
                     answer_end = answer_start + len(answer_text)
-                    if context[answer_start:answer_end] != answer_text:
+                    if answer_end > len(context) or context[answer_start:answer_end] != answer_text:
                         raise ValueError(
                             f"{qa_field}의 answer_start와 text가 context와 일치하지 않습니다."
                         )
