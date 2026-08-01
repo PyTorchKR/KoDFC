@@ -33,6 +33,10 @@
   symlink·FIFO·oversize·중복 키·깊이·rename 경합 방어
 - 게시 릴리스 tag·commit·HTTPS URL·remote matrix·wheel/sdist/SHA256SUMS·재다운로드 checksum·
   독립 사람 승인을 한 record로 묶고 실제 로컬 Git·artifact 상태와 대조하는 release evidence
+- release ledger 구조 검증과 실제 게시 snapshot 검증을 분리하고, 정확한 `v0.1.0`만 목표 수량으로
+  인정하는 `kodfc evidence release --strict-publication` 및 전용 수동 workflow
+- wheel·sdist를 전체 메모리에 올리지 않고 같은 descriptor에서 hash·크기·archive 구조와
+  `METADATA`/`PKG-INFO`의 package name·version을 함께 검사하는 공용 package core
 - release ledger·matrix·artifact의 symlink·FIFO·hardlink·oversize·unsafe path·중복/대소문자
   키와 filename 충돌 방어, 실제 record가 없을 때 명시적인 0건·미준비 보고
 - 정확한 Linux/macOS x Python 3.12/3.13 원격 CI job·동일 commit·사람 승인을 검증하는

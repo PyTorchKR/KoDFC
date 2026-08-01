@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import ipaddress
 import os
 import re
@@ -12,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, Final, cast
+from typing import Any, Final, Literal, cast
 from urllib.parse import SplitResult, unquote, urlsplit, urlunsplit
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -20,15 +19,25 @@ from jsonschema import Draft202012Validator, FormatChecker
 from kodfc.acceptance import looks_automated_reviewer
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import canonical_public_url, validate_public_url
+from kodfc.evidence_references import reference_matches_repository
 from kodfc.json_safety import loads_finite_json
+from kodfc.release_artifacts import (
+    ReleaseArtifactError,
+    inspect_and_hash_artifact,
+    inspect_checksum_manifest,
+)
+from kodfc.remote_ci import (
+    REMOTE_CI_MATRIX_PATH,
+    RemoteCiMatrixReport,
+    validate_remote_ci_matrix,
+)
 from kodfc.schema_store import load_schema
 from kodfc.validation import ValidationIssue
 
 RELEASE_PUBLICATION_PATH: Final = "evidence/program/release-publications.jsonl"
-REMOTE_CI_MATRIX_PATH: Final = "evidence/program/remote-ci-matrix.json"
+TARGET_RELEASE_TAG: Final = "v0.1.0"
 
 MAX_RELEASE_LEDGER_BYTES: Final = 2 * 1024 * 1024
-MAX_REMOTE_MATRIX_BYTES: Final = 2 * 1024 * 1024
 MAX_RELEASE_ARTIFACT_BYTES: Final = 512 * 1024 * 1024
 MAX_CHECKSUM_FILE_BYTES: Final = 64 * 1024
 MAX_RELEASE_RECORDS: Final = 100
@@ -79,14 +88,13 @@ _PLACEHOLDER_PATH_PARTS: Final = frozenset(
     }
 )
 _ARTIFACT_KINDS: Final = ("wheel", "sdist", "checksums")
-_EXPECTED_MATRIX_CELLS: Final = frozenset(
-    {
-        ("linux", "3.12"),
-        ("linux", "3.13"),
-        ("macos", "3.12"),
-        ("macos", "3.13"),
-    }
-)
+PublicationVerificationStatus = Literal[
+    "not_applicable",
+    "not_verifiable",
+    "partially_verified",
+    "verified",
+    "failed",
+]
 
 
 class _UnsafeJSONError(ValueError):
@@ -101,9 +109,15 @@ class ReleaseEvidenceReport:
     present: bool
     checked_items: int
     record_count: int
+    structurally_valid_tags: tuple[str, ...]
+    structurally_valid_commits: tuple[str, ...]
+    publication_verified_tags: tuple[str, ...]
+    publication_verified_commits: tuple[str, ...]
     validated_tags: tuple[str, ...]
     validated_commits: tuple[str, ...]
     issues: tuple[ValidationIssue, ...]
+    publication_issues: tuple[ValidationIssue, ...]
+    unavailable_reasons: tuple[ValidationIssue, ...]
 
     @property
     def is_valid(self) -> bool:
@@ -113,50 +127,145 @@ class ReleaseEvidenceReport:
 
     @property
     def accepted_count(self) -> int:
-        """ledger 전체가 유효할 때만 게시 릴리스 수를 인정한다."""
+        """구조와 로컬 게시 실재가 모두 유효한 목표 릴리스 수를 반환한다."""
 
-        return self.record_count if self.is_valid else 0
+        return (
+            len(self.validated_tags)
+            if self.is_valid and not self.publication_issues and not self.unavailable_reasons
+            else 0
+        )
 
     @property
     def accepted_tags(self) -> tuple[str, ...]:
-        """인정 가능한 게시 tag를 결정적 순서로 반환한다."""
+        """정확한 목표 tag로 게시 실재까지 확인한 항목만 반환한다."""
 
-        return self.validated_tags if self.is_valid else ()
+        return (
+            self.validated_tags
+            if self.is_valid and not self.publication_issues and not self.unavailable_reasons
+            else ()
+        )
 
     @property
     def accepted_commits(self) -> tuple[str, ...]:
         """인정 가능한 게시 commit을 결정적 순서로 반환한다."""
 
-        return self.validated_commits if self.is_valid else ()
+        return (
+            self.validated_commits
+            if self.is_valid and not self.publication_issues and not self.unavailable_reasons
+            else ()
+        )
 
     @property
     def is_ready(self) -> bool:
-        """v0.1 게시 릴리스 목표 1건을 충족했는지 반환한다."""
+        """정확한 v0.1.0 게시 릴리스 목표를 충족했는지 반환한다."""
 
-        return self.accepted_count >= 1
+        return self.accepted_tags == (TARGET_RELEASE_TAG,)
+
+    @property
+    def publication_verification_status(self) -> PublicationVerificationStatus:
+        """구조 검증과 별개인 로컬 게시 실재 검증 상태를 반환한다."""
+
+        if self.record_count == 0:
+            return "not_applicable"
+        verified_count = len(self.publication_verified_tags)
+        if self.publication_issues:
+            return "failed"
+        if verified_count == self.record_count:
+            return "verified"
+        if verified_count:
+            return "partially_verified"
+        return "not_verifiable"
+
+    @property
+    def strict_publication_success(self) -> bool:
+        """전용 게시 검증 job이 성공해도 되는지 반환한다."""
+
+        return (
+            self.is_valid
+            and not self.publication_issues
+            and not self.unavailable_reasons
+            and self.publication_verification_status == "verified"
+            and self.is_ready
+        )
 
     def as_dict(self) -> dict[str, object]:
         """경로·비밀 값을 노출하지 않는 결정적 보고서를 반환한다."""
 
         issues = sorted(self.issues, key=lambda issue: (issue.location, issue.message))
+        publication_issues = sorted(
+            self.publication_issues,
+            key=lambda issue: (issue.location, issue.message),
+        )
+        unavailable_reasons = sorted(
+            self.unavailable_reasons,
+            key=lambda issue: (issue.location, issue.message),
+        )
         return {
             "path": self.path,
             "present": self.present,
             "checked_items": self.checked_items,
             "record_count": self.record_count,
+            "structurally_valid_count": self.record_count,
+            "structurally_valid_tags": list(self.structurally_valid_tags),
+            "structurally_valid_commits": list(self.structurally_valid_commits),
+            "publication_verified_count": len(self.publication_verified_tags),
+            "publication_verified_tags": list(self.publication_verified_tags),
+            "publication_verified_commits": list(self.publication_verified_commits),
             "accepted_count": self.accepted_count,
             "accepted_tags": list(self.accepted_tags),
             "accepted_commits": list(self.accepted_commits),
+            "target_tag": TARGET_RELEASE_TAG,
             "target_count": 1,
             "is_ready": self.is_ready,
+            "publication_verification_status": self.publication_verification_status,
+            "strict_publication_success": self.strict_publication_success,
             "issue_count": len(issues),
             "is_valid": not issues,
             "issues": [{"location": issue.location, "message": issue.message} for issue in issues],
+            "publication_issue_count": len(publication_issues),
+            "publication_issues": [
+                {"location": issue.location, "message": issue.message}
+                for issue in publication_issues
+            ],
+            "unavailable_reason_count": len(unavailable_reasons),
+            "unavailable_reasons": [
+                {"location": issue.location, "message": issue.message}
+                for issue in unavailable_reasons
+            ],
         }
 
 
+@dataclass(frozen=True, slots=True)
+class _LocalPublicationVerification:
+    status: Literal["verified", "not_verifiable", "failed"]
+    issues: tuple[ValidationIssue, ...]
+
+
+def _empty_release_report(
+    *,
+    present: bool,
+    checked_items: int = 0,
+    issues: tuple[ValidationIssue, ...] = (),
+) -> ReleaseEvidenceReport:
+    return ReleaseEvidenceReport(
+        path=RELEASE_PUBLICATION_PATH,
+        present=present,
+        checked_items=checked_items,
+        record_count=0,
+        structurally_valid_tags=(),
+        structurally_valid_commits=(),
+        publication_verified_tags=(),
+        publication_verified_commits=(),
+        validated_tags=(),
+        validated_commits=(),
+        issues=issues,
+        publication_issues=(),
+        unavailable_reasons=(),
+    )
+
+
 def validate_release_evidence(repository_root: Path) -> ReleaseEvidenceReport:
-    """고정 JSONL의 게시 릴리스를 실제 로컬 Git·artifact 상태와 대조한다."""
+    """고정 ledger 구조를 검증하고 가능한 경우 게시 snapshot까지 대조한다."""
 
     present, payload, read_issue = _read_repository_file(
         repository_root,
@@ -164,36 +273,15 @@ def validate_release_evidence(repository_root: Path) -> ReleaseEvidenceReport:
         max_bytes=MAX_RELEASE_LEDGER_BYTES,
     )
     if read_issue is not None:
-        return ReleaseEvidenceReport(
-            RELEASE_PUBLICATION_PATH,
-            present,
-            0,
-            0,
-            (),
-            (),
-            (read_issue,),
-        )
+        return _empty_release_report(present=present, issues=(read_issue,))
     if payload is None:
-        return ReleaseEvidenceReport(
-            RELEASE_PUBLICATION_PATH,
-            False,
-            0,
-            0,
-            (),
-            (),
-            (),
-        )
+        return _empty_release_report(present=False)
     try:
         content = payload.decode("utf-8")
     except UnicodeDecodeError:
-        return ReleaseEvidenceReport(
-            RELEASE_PUBLICATION_PATH,
-            True,
-            0,
-            0,
-            (),
-            (),
-            (
+        return _empty_release_report(
+            present=True,
+            issues=(
                 ValidationIssue(
                     location=RELEASE_PUBLICATION_PATH,
                     message="릴리스 증거 파일은 유효한 UTF-8이어야 합니다.",
@@ -206,9 +294,14 @@ def validate_release_evidence(repository_root: Path) -> ReleaseEvidenceReport:
         format_checker=FormatChecker(),
     )
     issues: list[ValidationIssue] = []
-    accepted: list[tuple[str, str]] = []
+    publication_issues: list[ValidationIssue] = []
+    unavailable_reasons: list[ValidationIssue] = []
+    structurally_valid: list[tuple[str, str]] = []
+    publication_verified: list[tuple[str, str]] = []
+    target_verified: list[tuple[str, str]] = []
     seen_tags: dict[str, int] = {}
     seen_commits: dict[str, int] = {}
+    remote_report: RemoteCiMatrixReport | None = None
     checked_items = 0
     for line_number, line in enumerate(content.splitlines(), start=1):
         if not line.strip():
@@ -284,27 +377,51 @@ def validate_release_evidence(repository_root: Path) -> ReleaseEvidenceReport:
         if duplicate:
             continue
 
-        semantic_issues = _validate_release_record(repository_root, record, location)
+        if remote_report is None:
+            remote_report = validate_remote_ci_matrix(repository_root)
+        semantic_issues = _validate_release_record_structure(
+            record,
+            location,
+            remote_report=remote_report,
+        )
         issues.extend(semantic_issues)
         if not semantic_issues:
-            accepted.append((tag, commit_sha))
+            structurally_valid.append((tag, commit_sha))
+            verification = _verify_local_publication(repository_root, record, location)
+            if verification.status == "verified":
+                publication_verified.append((tag, commit_sha))
+                if tag == TARGET_RELEASE_TAG:
+                    target_verified.append((tag, commit_sha))
+            elif verification.status == "failed":
+                publication_issues.extend(verification.issues)
+            else:
+                unavailable_reasons.extend(verification.issues)
 
-    accepted.sort()
+    structurally_valid.sort()
+    publication_verified.sort()
+    target_verified.sort()
     return ReleaseEvidenceReport(
         path=RELEASE_PUBLICATION_PATH,
         present=True,
         checked_items=checked_items,
-        record_count=len(accepted),
-        validated_tags=tuple(tag for tag, _ in accepted),
-        validated_commits=tuple(commit for _, commit in accepted),
+        record_count=len(structurally_valid),
+        structurally_valid_tags=tuple(tag for tag, _ in structurally_valid),
+        structurally_valid_commits=tuple(commit for _, commit in structurally_valid),
+        publication_verified_tags=tuple(tag for tag, _ in publication_verified),
+        publication_verified_commits=tuple(commit for _, commit in publication_verified),
+        validated_tags=tuple(tag for tag, _ in target_verified),
+        validated_commits=tuple(commit for _, commit in target_verified),
         issues=tuple(issues),
+        publication_issues=tuple(publication_issues),
+        unavailable_reasons=tuple(unavailable_reasons),
     )
 
 
-def _validate_release_record(
-    repository_root: Path,
+def _validate_release_record_structure(
     record: Mapping[str, Any],
     location: str,
+    *,
+    remote_report: RemoteCiMatrixReport,
 ) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
     tag = cast(str, record["tag"])
@@ -356,15 +473,20 @@ def _validate_release_record(
         tag=tag,
         issues=issues,
     )
-    if approval_url is not None:
-        path_parts = _decoded_path_parts(approval_url)
-        if not any(part in {"pull", "pull-requests", "merge_requests"} for part in path_parts):
-            issues.append(
-                ValidationIssue(
-                    location=f"{location}:approval.pull_request_url",
-                    message="독립 승인 근거는 pull request 또는 merge request URL이어야 합니다.",
-                )
+    if approval_url is not None and not reference_matches_repository(
+        approval["pull_request_url"],
+        record["repository_url"],
+        kind="pull_request",
+    ):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:approval.pull_request_url",
+                message=(
+                    "독립 승인 근거는 동일 repository의 정확한 pull request 또는 "
+                    "merge request URL이어야 합니다."
+                ),
             )
+        )
 
     published_at = _parse_timestamp(cast(str, record["published_at"]))
     approved_at = _parse_timestamp(cast(str, approval["approved_at"]))
@@ -411,8 +533,7 @@ def _validate_release_record(
         Mapping[str, Mapping[str, Any]],
         redownload["artifacts"],
     )
-    _validate_artifacts(
-        repository_root,
+    _validate_artifact_declarations(
         tag=tag,
         artifacts=artifacts,
         redownload_artifacts=redownload_artifacts,
@@ -420,26 +541,17 @@ def _validate_release_record(
         issues=issues,
     )
     _validate_remote_matrix_reference(
-        repository_root,
         cast(Mapping[str, Any], record["remote_matrix"]),
         commit_sha=commit_sha,
         repository_url=cast(str, record["repository_url"]),
+        report=remote_report,
         location=f"{location}:remote_matrix",
-        issues=issues,
-    )
-    _validate_local_git_state(
-        repository_root,
-        tag=tag,
-        commit_sha=commit_sha,
-        repository_url=cast(str, record["repository_url"]),
-        location=location,
         issues=issues,
     )
     return issues
 
 
-def _validate_artifacts(
-    repository_root: Path,
+def _validate_artifact_declarations(
     *,
     tag: str,
     artifacts: Mapping[str, Mapping[str, Any]],
@@ -462,7 +574,6 @@ def _validate_artifacts(
         "sdist": f"kodfc-{version}.tar.gz",
         "checksums": "SHA256SUMS",
     }
-    payloads: dict[str, bytes] = {}
     for kind in _ARTIFACT_KINDS:
         artifact = artifacts[kind]
         redownload_artifact = redownload_artifacts[kind]
@@ -485,120 +596,14 @@ def _validate_artifacts(
                 )
             )
             continue
-        relative_path = f"dist/{filename}"
-        present, payload, read_issue = _read_repository_file(
-            repository_root,
-            relative_path,
-            max_bytes=(
-                MAX_CHECKSUM_FILE_BYTES if kind == "checksums" else MAX_RELEASE_ARTIFACT_BYTES
-            ),
-        )
-        if read_issue is not None:
-            issues.append(
-                ValidationIssue(
-                    location=f"{location}:artifacts.{kind}",
-                    message=f"로컬 배포 artifact를 안전하게 읽을 수 없습니다: {read_issue.message}",
-                )
-            )
-            continue
-        if not present or payload is None:
-            issues.append(
-                ValidationIssue(
-                    location=f"{location}:artifacts.{kind}",
-                    message="레코드와 대조할 로컬 dist artifact가 존재하지 않습니다.",
-                )
-            )
-            continue
-        payloads[kind] = payload
-        actual_sha256 = hashlib.sha256(payload).hexdigest()
-        if actual_sha256 != artifact["sha256"]:
-            issues.append(
-                ValidationIssue(
-                    location=f"{location}:artifacts.{kind}.sha256",
-                    message="기록한 SHA-256이 로컬 dist artifact와 일치하지 않습니다.",
-                )
-            )
-        if len(payload) != artifact["size_bytes"]:
-            issues.append(
-                ValidationIssue(
-                    location=f"{location}:artifacts.{kind}.size_bytes",
-                    message="기록한 size_bytes가 로컬 dist artifact와 일치하지 않습니다.",
-                )
-            )
-
-    if all(kind in payloads for kind in _ARTIFACT_KINDS):
-        _validate_checksum_manifest(
-            payloads["checksums"],
-            artifacts,
-            location=f"{location}:artifacts.checksums",
-            issues=issues,
-        )
-
-
-def _validate_checksum_manifest(
-    payload: bytes,
-    artifacts: Mapping[str, Mapping[str, Any]],
-    *,
-    location: str,
-    issues: list[ValidationIssue],
-) -> None:
-    try:
-        text = payload.decode("utf-8")
-    except UnicodeDecodeError:
-        issues.append(
-            ValidationIssue(location=location, message="SHA256SUMS는 UTF-8 텍스트여야 합니다.")
-        )
-        return
-    parsed: dict[str, str] = {}
-    for line_number, line in enumerate(text.splitlines(), start=1):
-        match = re.fullmatch(r"([0-9a-f]{64}) [ *]([^\r\n]+)", line)
-        if match is None:
-            issues.append(
-                ValidationIssue(
-                    location=f"{location}:line {line_number}",
-                    message="SHA256SUMS 행은 lowercase SHA-256과 안전한 filename이어야 합니다.",
-                )
-            )
-            continue
-        digest, filename = match.groups()
-        if _safe_filename(filename) is None:
-            issues.append(
-                ValidationIssue(
-                    location=f"{location}:line {line_number}",
-                    message="SHA256SUMS에 디렉터리나 안전하지 않은 filename을 쓸 수 없습니다.",
-                )
-            )
-            continue
-        key = filename.casefold()
-        if key in {name.casefold() for name in parsed}:
-            issues.append(
-                ValidationIssue(
-                    location=f"{location}:line {line_number}",
-                    message="SHA256SUMS filename이 중복되거나 대소문자 충돌합니다.",
-                )
-            )
-            continue
-        parsed[filename] = digest
-
-    expected = {
-        cast(str, artifacts[kind]["filename"]): cast(str, artifacts[kind]["sha256"])
-        for kind in ("wheel", "sdist")
-    }
-    if parsed != expected:
-        issues.append(
-            ValidationIssue(
-                location=location,
-                message="SHA256SUMS는 wheel과 sdist의 정확한 filename·SHA-256 두 행이어야 합니다.",
-            )
-        )
 
 
 def _validate_remote_matrix_reference(
-    repository_root: Path,
     reference: Mapping[str, Any],
     *,
     commit_sha: str,
     repository_url: str,
+    report: RemoteCiMatrixReport,
     location: str,
     issues: list[ValidationIssue],
 ) -> None:
@@ -617,138 +622,189 @@ def _validate_remote_matrix_reference(
                 message="remote matrix reference와 릴리스 commit SHA가 다릅니다.",
             )
         )
-    present, payload, read_issue = _read_repository_file(
-        repository_root,
-        REMOTE_CI_MATRIX_PATH,
-        max_bytes=MAX_REMOTE_MATRIX_BYTES,
-    )
-    if read_issue is not None:
+    if report.accepted_count != 1:
+        detail = report.issues[0].message if report.issues else "고정 matrix가 없습니다."
         issues.append(
             ValidationIssue(
                 location=f"{location}.path",
-                message=f"remote matrix 증거를 안전하게 읽을 수 없습니다: {read_issue.message}",
+                message=f"공용 remote CI validator가 matrix를 인정하지 않았습니다: {detail}",
             )
         )
-        return
-    if not present or payload is None:
-        issues.append(
-            ValidationIssue(
-                location=f"{location}.path",
-                message="참조한 remote matrix 고정 증거 파일이 존재하지 않습니다.",
-            )
-        )
-        return
-    if hashlib.sha256(payload).hexdigest() != reference["sha256"]:
+    if report.file_sha256 != reference["sha256"]:
         issues.append(
             ValidationIssue(
                 location=f"{location}.sha256",
-                message="remote matrix 파일 SHA-256이 reference와 일치하지 않습니다.",
+                message="공용 validator가 확인한 matrix SHA-256과 reference가 다릅니다.",
             )
         )
-    try:
-        matrix = loads_finite_json(payload, object_pairs_hook=_unique_json_object)
-        _ensure_document_depth(matrix)
-    except (_UnsafeJSONError, ValueError, RecursionError) as error:
-        issues.append(
-            ValidationIssue(
-                location=f"{location}.path",
-                message=f"remote matrix JSON을 안전하게 해석할 수 없습니다: {error}",
-            )
-        )
-        return
-    if not isinstance(matrix, dict):
-        issues.append(
-            ValidationIssue(
-                location=f"{location}.path",
-                message="remote matrix 증거의 최상위 값은 객체여야 합니다.",
-            )
-        )
-        return
-    matrix_mapping = cast(Mapping[str, Any], matrix)
-    if matrix_mapping.get("commit_sha") != commit_sha:
+    if report.accepted_commit_sha != commit_sha:
         issues.append(
             ValidationIssue(
                 location=f"{location}.commit_sha",
-                message="remote matrix 파일과 릴리스 commit SHA가 다릅니다.",
+                message="공용 validator가 확인한 matrix commit과 릴리스 commit이 다릅니다.",
             )
         )
-    matrix_repository = matrix_mapping.get("repository_url")
-    if not isinstance(matrix_repository, str) or not _same_repository_url(
-        matrix_repository,
-        repository_url,
-    ):
+    matrix_repository = report.accepted_repository_url
+    if matrix_repository is None or not _same_repository_url(matrix_repository, repository_url):
         issues.append(
             ValidationIssue(
                 location=f"{location}.path",
-                message="remote matrix의 repository URL이 릴리스 저장소와 다릅니다.",
+                message="공용 validator가 확인한 matrix repository와 릴리스 저장소가 다릅니다.",
             )
         )
-    cells = matrix_mapping.get("cells")
-    observed: set[tuple[str, str]] = set()
-    if isinstance(cells, list):
-        for index, cell_object in enumerate(cells):
-            if not isinstance(cell_object, dict):
-                continue
-            cell = cast(Mapping[str, Any], cell_object)
-            key = (str(cell.get("os", "")).casefold(), str(cell.get("python", "")))
-            if key in observed:
-                issues.append(
-                    ValidationIssue(
-                        location=f"{location}.path:cells.{index}",
-                        message="remote matrix cell이 중복됩니다.",
-                    )
+
+
+def _verify_local_publication(
+    repository_root: Path,
+    record: Mapping[str, Any],
+    location: str,
+) -> _LocalPublicationVerification:
+    artifacts = _verify_local_artifacts(repository_root, record, location)
+    git = _verify_local_git_state(repository_root, record, location)
+    issues = artifacts.issues + git.issues
+    if "failed" in {artifacts.status, git.status}:
+        return _LocalPublicationVerification("failed", issues)
+    if "not_verifiable" in {artifacts.status, git.status}:
+        return _LocalPublicationVerification("not_verifiable", issues)
+    return _LocalPublicationVerification("verified", ())
+
+
+def _verify_local_artifacts(
+    repository_root: Path,
+    record: Mapping[str, Any],
+    location: str,
+) -> _LocalPublicationVerification:
+    artifacts = cast(Mapping[str, Mapping[str, Any]], record["artifacts"])
+    dist_dir = repository_root / "dist"
+    try:
+        dist_status = dist_dir.lstat()
+    except FileNotFoundError:
+        return _unavailable(location, "재다운로드한 dist snapshot이 이 환경에 없습니다.")
+    except OSError:
+        return _failed(location, "dist snapshot 상태를 안전하게 확인할 수 없습니다.")
+    if not stat.S_ISDIR(dist_status.st_mode) or dist_dir.is_symlink():
+        return _failed(location, "dist snapshot은 symlink가 아닌 디렉터리여야 합니다.")
+
+    paths = {kind: dist_dir / cast(str, artifacts[kind]["filename"]) for kind in _ARTIFACT_KINDS}
+    present: dict[str, bool] = {}
+    for kind, path in paths.items():
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            present[kind] = False
+        except OSError:
+            return _failed(location, f"{kind} artifact 상태를 확인할 수 없습니다.")
+        else:
+            present[kind] = True
+    if not any(present.values()):
+        return _unavailable(location, "재다운로드한 세 dist artifact가 이 환경에 없습니다.")
+    if not all(present.values()):
+        missing = ", ".join(sorted(kind for kind, exists in present.items() if not exists))
+        return _failed(location, f"재다운로드 dist artifact 일부가 없습니다: {missing}.")
+
+    try:
+        inspections = {kind: inspect_and_hash_artifact(paths[kind]) for kind in ("wheel", "sdist")}
+        checksum = inspect_checksum_manifest(paths["checksums"])
+    except ReleaseArtifactError:
+        return _failed(location, "배포 archive 또는 SHA256SUMS 공용 검증에 실패했습니다.")
+
+    issues: list[ValidationIssue] = []
+    for kind in ("wheel", "sdist"):
+        inspection = inspections[kind]
+        declared = artifacts[kind]
+        if inspection.sha256 != declared["sha256"]:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:artifacts.{kind}.sha256",
+                    message="기록한 SHA-256이 같은 descriptor의 archive snapshot과 다릅니다.",
                 )
-            observed.add(key)
-            if cell.get("commit_sha") != commit_sha or cell.get("status") != "passed":
-                issues.append(
-                    ValidationIssue(
-                        location=f"{location}.path:cells.{index}",
-                        message="모든 remote matrix cell은 같은 commit에서 passed여야 합니다.",
-                    )
-                )
-            ci_url = cell.get("ci_url")
-            _check_release_url(
-                ci_url,
-                location=f"{location}.path:cells.{index}.ci_url",
-                kind="ci",
-                tag="",
-                issues=issues,
             )
-            checks = cell.get("checks")
-            if not isinstance(checks, (list, dict)) or not checks:
-                issues.append(
-                    ValidationIssue(
-                        location=f"{location}.path:cells.{index}.checks",
-                        message="remote matrix cell에는 한 개 이상의 실행 check가 필요합니다.",
-                    )
+        if inspection.size_bytes != declared["size_bytes"]:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:artifacts.{kind}.size_bytes",
+                    message="기록한 size_bytes가 같은 descriptor의 archive snapshot과 다릅니다.",
                 )
-    if observed != set(_EXPECTED_MATRIX_CELLS):
+            )
+    checksum_declared = artifacts["checksums"]
+    if checksum.size_bytes > MAX_CHECKSUM_FILE_BYTES:
         issues.append(
             ValidationIssue(
-                location=f"{location}.path:cells",
-                message="remote matrix는 Linux/macOS x Python 3.12/3.13 네 cell이어야 합니다.",
+                location=f"{location}:artifacts.checksums.size_bytes",
+                message="SHA256SUMS가 게시 증거의 64 KiB 한도를 초과합니다.",
             )
         )
+    if checksum.sha256 != checksum_declared["sha256"]:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:artifacts.checksums.sha256",
+                message="기록한 SHA-256이 같은 descriptor의 SHA256SUMS와 다릅니다.",
+            )
+        )
+    if checksum.size_bytes != checksum_declared["size_bytes"]:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:artifacts.checksums.size_bytes",
+                message="기록한 size_bytes가 같은 descriptor의 SHA256SUMS와 다릅니다.",
+            )
+        )
+    expected_entries = tuple(
+        sorted(
+            (
+                cast(str, artifacts[kind]["filename"]),
+                inspections[kind].sha256,
+            )
+            for kind in ("wheel", "sdist")
+        )
+    )
+    if checksum.entries != expected_entries:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:artifacts.checksums",
+                message="SHA256SUMS가 검사한 wheel·sdist snapshot과 일치하지 않습니다.",
+            )
+        )
+    if issues:
+        return _LocalPublicationVerification("failed", tuple(issues))
+    return _LocalPublicationVerification("verified", ())
 
 
-def _validate_local_git_state(
+def _verify_local_git_state(
     repository_root: Path,
-    *,
-    tag: str,
-    commit_sha: str,
-    repository_url: str,
+    record: Mapping[str, Any],
     location: str,
-    issues: list[ValidationIssue],
-) -> None:
+) -> _LocalPublicationVerification:
+    tag = cast(str, record["tag"])
+    commit_sha = cast(str, record["commit_sha"])
+    repository_url = cast(str, record["repository_url"])
+    inside = _git_output(repository_root, ("rev-parse", "--is-inside-work-tree"))
+    if inside is None or inside.strip() != "true":
+        return _unavailable(
+            location,
+            "이 source snapshot에는 검증 가능한 로컬 Git metadata가 없습니다.",
+        )
+    issues: list[ValidationIssue] = []
+    failed = False
+    unavailable = False
     peeled = _git_output(
         repository_root,
         ("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"),
+        allowed_return_codes=frozenset({0, 1}),
     )
-    if peeled is None or peeled.strip() != commit_sha:
+    if peeled is None or not peeled.strip():
+        unavailable = True
         issues.append(
             ValidationIssue(
                 location=f"{location}:tag",
-                message="로컬 Git tag가 존재하지 않거나 기록한 commit을 가리키지 않습니다.",
+                message="게시 tag가 이 로컬 Git snapshot에 없습니다.",
+            )
+        )
+    elif peeled.strip() != commit_sha:
+        failed = True
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:tag",
+                message="로컬 Git tag가 기록한 commit을 가리키지 않습니다.",
             )
         )
 
@@ -763,13 +819,41 @@ def _validate_local_git_state(
             _, separator, value = line.partition(" ")
             if separator and value:
                 remote_urls.append(value)
-    if not any(_same_repository_url(remote_url, repository_url) for remote_url in remote_urls):
+    if not remote_urls:
+        unavailable = True
         issues.append(
             ValidationIssue(
                 location=f"{location}:repository_url",
-                message="기록한 HTTPS repository URL과 일치하는 로컬 Git remote가 없습니다.",
+                message="게시 repository와 대조할 로컬 Git remote가 없습니다.",
             )
         )
+    elif not any(_same_repository_url(remote_url, repository_url) for remote_url in remote_urls):
+        failed = True
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:repository_url",
+                message="기록한 HTTPS repository URL과 로컬 Git remote가 다릅니다.",
+            )
+        )
+    if failed:
+        return _LocalPublicationVerification("failed", tuple(issues))
+    if unavailable:
+        return _LocalPublicationVerification("not_verifiable", tuple(issues))
+    return _LocalPublicationVerification("verified", ())
+
+
+def _unavailable(location: str, message: str) -> _LocalPublicationVerification:
+    return _LocalPublicationVerification(
+        "not_verifiable",
+        (ValidationIssue(location=location, message=message),),
+    )
+
+
+def _failed(location: str, message: str) -> _LocalPublicationVerification:
+    return _LocalPublicationVerification(
+        "failed",
+        (ValidationIssue(location=location, message=message),),
+    )
 
 
 def _git_output(
@@ -832,6 +916,7 @@ def _check_release_url(
             or hostname is None
             or parsed.fragment
             or parsed.query
+            or unquote(parsed.path) != parsed.path
             or "//" in parsed.path
             or _is_reserved_hostname(hostname)
         ):

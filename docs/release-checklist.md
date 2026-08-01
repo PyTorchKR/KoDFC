@@ -37,7 +37,7 @@ uv sync --all-groups --frozen
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
-uv run pytest --cov=kodfc --cov-report=term-missing --cov-fail-under=80
+uv run pytest --cov=kodfc --cov-branch --cov-report=term-missing --cov-fail-under=80
 uv run kodfc repository status --repository-root .
 uv run kodfc repository audit --repository-root .
 uv run kodfc evidence status --repository-root .
@@ -105,6 +105,8 @@ PyTorch가 설치되지 않았음을 별도로 확인합니다. 정확한 명령
 - [ ] 승인된 주체가 tag와 배포 아티팩트에 연결되는 provenance를 남겼습니다.
 - [ ] wheel, sdist, `SHA256SUMS`, 변경 기록을 같은 릴리스에 게시했습니다.
 - [ ] 게시물을 다시 내려받아 checksum과 wheel·sdist 내용을 재검사했습니다.
+- [ ] 재다운로드한 세 파일을 `dist/`에 둔 tag checkout에서
+      `kodfc evidence release --repository-root . --strict-publication`이 통과했습니다.
 - [ ] 설치 문서와 known limitations가 실제 게시 상태와 일치합니다.
 - [ ] 실패 시 새 버전으로 수정하며 게시된 파일을 같은 이름으로 조용히 교체하지 않습니다.
 

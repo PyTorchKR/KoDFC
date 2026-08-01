@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import subprocess
+import tarfile
+import zipfile
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+import kodfc.release_artifacts as artifact_module
 import kodfc.release_evidence as release_module
+from kodfc.cli import main
 from kodfc.release_evidence import (
     MAX_RELEASE_ARTIFACT_BYTES,
     MAX_RELEASE_LEDGER_BYTES,
@@ -19,8 +24,10 @@ from kodfc.release_evidence import (
     validate_release_evidence,
 )
 
-REPOSITORY_URL = "https://github.com/pytorchkr/kodfc"
+REPOSITORY_URL = "https://github.com/pytorchkr/KoDFC"
 TAG = "v0.1.0"
+REMOTE_FIXTURE = Path(__file__).parent / "fixtures/remote-ci-matrix.valid.synthetic.json"
+PROJECT_ROOT = Path(__file__).parents[1]
 
 
 def _run_git(root: Path, *arguments: str) -> str:
@@ -33,7 +40,7 @@ def _run_git(root: Path, *arguments: str) -> str:
     return completed.stdout.strip()
 
 
-def _prepare_git(root: Path) -> str:
+def _prepare_git(root: Path, *, tag: str = TAG) -> str:
     _run_git(root, "init", "--quiet")
     marker = root / "README.md"
     marker.write_text("release fixture\n", encoding="utf-8")
@@ -50,7 +57,7 @@ def _prepare_git(root: Path) -> str:
         "release fixture",
     )
     commit_sha = _run_git(root, "rev-parse", "HEAD")
-    _run_git(root, "tag", TAG)
+    _run_git(root, "tag", tag)
     _run_git(root, "remote", "add", "origin", f"{REPOSITORY_URL}.git")
     return commit_sha
 
@@ -73,33 +80,40 @@ def _write_ledger(root: Path, records: list[dict[str, Any]]) -> Path:
 
 
 def _matrix(commit_sha: str) -> dict[str, Any]:
-    cells: list[dict[str, Any]] = []
-    for operating_system in ("linux", "macos"):
-        for python_version in ("3.12", "3.13"):
-            cells.append(
-                {
-                    "os": operating_system,
-                    "python": python_version,
-                    "commit_sha": commit_sha,
-                    "status": "passed",
-                    "ci_url": "https://github.com/pytorchkr/kodfc/actions/runs/12345",
-                    "checks": [{"name": "test", "status": "passed"}],
-                }
-            )
-    return {
-        "$schema": "../../schemas/remote-ci-matrix-record.schema.json",
-        "schema_version": "0.1.0",
-        "commit_sha": commit_sha,
-        "generated_at": "2026-08-01T09:00:00Z",
-        "repository_url": REPOSITORY_URL,
-        "cells": cells,
-        "review": {
-            "reviewer": "matrix-reviewer-alice",
-            "owner": "matrix-owner-bob",
-            "reviewed_at": "2026-08-01T09:30:00Z",
-            "pull_request_url": "https://github.com/pytorchkr/kodfc/pull/40",
-        },
-    }
+    record = json.loads(REMOTE_FIXTURE.read_text(encoding="utf-8"))
+    record["commit_sha"] = commit_sha
+    record["repository_url"] = REPOSITORY_URL
+    for cell in record["cells"]:
+        cell["commit_sha"] = commit_sha
+    return record
+
+
+def _write_wheel(path: Path, *, version: str = "0.1.0") -> None:
+    metadata = f"Metadata-Version: 2.4\nName: kodfc\nVersion: {version}\n\n".encode()
+    dist_info = f"kodfc-{version}.dist-info"
+    members = set(artifact_module._REQUIRED_WHEEL_FILES)
+    members.update(
+        {
+            f"{dist_info}/METADATA",
+            f"{dist_info}/RECORD",
+            f"{dist_info}/WHEEL",
+            f"{dist_info}/entry_points.txt",
+        }
+    )
+    with zipfile.ZipFile(path, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name in sorted(members):
+            archive.writestr(name, metadata if name.endswith("/METADATA") else b"fixture\n")
+
+
+def _write_sdist(path: Path, *, version: str = "0.1.0") -> None:
+    metadata = f"Metadata-Version: 2.4\nName: kodfc\nVersion: {version}\n\n".encode()
+    with tarfile.open(path, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
+        for relative_path in sorted(artifact_module._REQUIRED_SDIST_FILES):
+            payload = metadata if relative_path == "PKG-INFO" else b"fixture\n"
+            info = tarfile.TarInfo(f"kodfc-{version}/{relative_path}")
+            info.size = len(payload)
+            info.mode = 0o644
+            archive.addfile(info, io.BytesIO(payload))
 
 
 def _artifact(filename: str, payload: bytes) -> dict[str, Any]:
@@ -110,17 +124,18 @@ def _artifact(filename: str, payload: bytes) -> dict[str, Any]:
     }
 
 
-def _prepare_release_root(root: Path) -> dict[str, Any]:
-    commit_sha = _prepare_git(root)
+def _prepare_release_root(root: Path, *, tag: str = TAG) -> dict[str, Any]:
+    version = tag[1:]
+    commit_sha = _prepare_git(root, tag=tag)
     matrix_path = _write_json(root, REMOTE_CI_MATRIX_PATH, _matrix(commit_sha))
     dist = root / "dist"
     dist.mkdir()
-    wheel_payload = b"synthetic wheel archive fixture\n"
-    sdist_payload = b"synthetic source archive fixture\n"
-    wheel_name = "kodfc-0.1.0-py3-none-any.whl"
-    sdist_name = "kodfc-0.1.0.tar.gz"
-    (dist / wheel_name).write_bytes(wheel_payload)
-    (dist / sdist_name).write_bytes(sdist_payload)
+    wheel_name = f"kodfc-{version}-py3-none-any.whl"
+    sdist_name = f"kodfc-{version}.tar.gz"
+    _write_wheel(dist / wheel_name, version=version)
+    _write_sdist(dist / sdist_name, version=version)
+    wheel_payload = (dist / wheel_name).read_bytes()
+    sdist_payload = (dist / sdist_name).read_bytes()
     wheel = _artifact(wheel_name, wheel_payload)
     sdist = _artifact(sdist_name, sdist_payload)
     checksum_payload = (
@@ -135,11 +150,11 @@ def _prepare_release_root(root: Path) -> dict[str, Any]:
     return {
         "$schema": "../../schemas/release-publication-record.schema.json",
         "schema_version": "0.1.0",
-        "tag": TAG,
+        "tag": tag,
         "commit_sha": commit_sha,
         "repository_url": REPOSITORY_URL,
-        "tag_url": f"{REPOSITORY_URL}/tree/{TAG}",
-        "release_url": f"{REPOSITORY_URL}/releases/tag/{TAG}",
+        "tag_url": f"{REPOSITORY_URL}/tree/{tag}",
+        "release_url": f"{REPOSITORY_URL}/releases/tag/{tag}",
         "remote_matrix": {
             "path": REMOTE_CI_MATRIX_PATH,
             "sha256": hashlib.sha256(matrix_path.read_bytes()).hexdigest(),
@@ -160,6 +175,26 @@ def _prepare_release_root(root: Path) -> dict[str, Any]:
     }
 
 
+def _refresh_artifact_declarations(root: Path, record: dict[str, Any]) -> None:
+    wheel_name = record["artifacts"]["wheel"]["filename"]
+    sdist_name = record["artifacts"]["sdist"]["filename"]
+    wheel_payload = (root / "dist" / wheel_name).read_bytes()
+    sdist_payload = (root / "dist" / sdist_name).read_bytes()
+    wheel = _artifact(wheel_name, wheel_payload)
+    sdist = _artifact(sdist_name, sdist_payload)
+    checksum_payload = (
+        f"{wheel['sha256']}  {wheel_name}\n{sdist['sha256']}  {sdist_name}\n"
+    ).encode()
+    (root / "dist/SHA256SUMS").write_bytes(checksum_payload)
+    artifacts = {
+        "wheel": wheel,
+        "sdist": sdist,
+        "checksums": _artifact("SHA256SUMS", checksum_payload),
+    }
+    record["artifacts"] = artifacts
+    record["redownload_verification"]["artifacts"] = deepcopy(artifacts)
+
+
 def test_missing_release_ledger_is_valid_but_unready(tmp_path: Path) -> None:
     report = validate_release_evidence(tmp_path)
 
@@ -168,6 +203,57 @@ def test_missing_release_ledger_is_valid_but_unready(tmp_path: Path) -> None:
     assert report.accepted_tags == ()
     assert report.accepted_commits == ()
     assert report.as_dict()["is_ready"] is False
+
+
+def test_release_cli_separates_structural_and_strict_modes(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["evidence", "release", "--repository-root", str(tmp_path)]) == 0
+    structural = json.loads(capsys.readouterr().out)
+    assert structural["is_valid"] is True
+    assert structural["strict_publication_success"] is False
+
+    assert (
+        main(
+            [
+                "evidence",
+                "release",
+                "--repository-root",
+                str(tmp_path),
+                "--strict-publication",
+            ]
+        )
+        == 1
+    )
+    capsys.readouterr()
+
+    record = _prepare_release_root(tmp_path)
+    _write_ledger(tmp_path, [record])
+    assert (
+        main(
+            [
+                "evidence",
+                "release",
+                "--repository-root",
+                str(tmp_path),
+                "--strict-publication",
+            ]
+        )
+        == 0
+    )
+
+
+def test_dedicated_workflow_redownloads_before_strict_publication_check() -> None:
+    ordinary_ci = (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    publication_ci = (PROJECT_ROOT / ".github/workflows/release-publication-verify.yml").read_text(
+        encoding="utf-8"
+    )
+
+    assert "--strict-publication" not in ordinary_ci
+    assert "gh release download v0.1.0" in publication_ci
+    assert publication_ci.count("gh release download v0.1.0") == 3
+    assert "evidence release --repository-root . --strict-publication" in publication_ci
 
 
 def test_complete_release_record_requires_real_git_and_artifacts(tmp_path: Path) -> None:
@@ -181,6 +267,40 @@ def test_complete_release_record_requires_real_git_and_artifacts(tmp_path: Path)
     assert report.accepted_tags == (TAG,)
     assert report.accepted_commits == (record["commit_sha"],)
     assert report.is_ready
+    assert report.strict_publication_success
+
+
+def test_only_exact_v0_1_0_counts_toward_roadmap_release(tmp_path: Path) -> None:
+    record = _prepare_release_root(tmp_path, tag="v0.2.0")
+    _write_ledger(tmp_path, [record])
+
+    report = validate_release_evidence(tmp_path)
+
+    assert report.is_valid
+    assert report.publication_verification_status == "verified"
+    assert report.publication_verified_tags == ("v0.2.0",)
+    assert report.accepted_count == 0
+    assert not report.is_ready
+    assert not report.strict_publication_success
+
+
+@pytest.mark.parametrize("kind", ["wheel", "sdist"])
+def test_plaintext_archive_cannot_be_accepted_by_matching_hash_and_size(
+    tmp_path: Path,
+    kind: str,
+) -> None:
+    record = _prepare_release_root(tmp_path)
+    filename = record["artifacts"][kind]["filename"]
+    (tmp_path / "dist" / filename).write_bytes(b"plain text with matching declarations")
+    _refresh_artifact_declarations(tmp_path, record)
+    _write_ledger(tmp_path, [record])
+
+    report = validate_release_evidence(tmp_path)
+
+    assert report.is_valid
+    assert report.accepted_count == 0
+    assert report.publication_verification_status == "failed"
+    assert "archive" in " ".join(issue.message for issue in report.publication_issues)
 
 
 def test_self_declared_release_without_local_state_is_not_accepted(tmp_path: Path) -> None:
@@ -189,17 +309,21 @@ def test_self_declared_release_without_local_state_is_not_accepted(tmp_path: Pat
     record = _prepare_release_root(source_root)
     declared_root = tmp_path / "declared"
     declared_root.mkdir()
+    matrix_payload = (source_root / REMOTE_CI_MATRIX_PATH).read_bytes()
+    matrix_target = declared_root / REMOTE_CI_MATRIX_PATH
+    matrix_target.parent.mkdir(parents=True)
+    matrix_target.write_bytes(matrix_payload)
     _write_ledger(declared_root, [record])
 
     report = validate_release_evidence(declared_root)
 
-    assert not report.is_valid
+    assert report.is_valid
     assert report.accepted_count == 0
-    messages = " ".join(issue.message for issue in report.issues)
-    assert "로컬 Git tag" in messages
-    assert "로컬 Git remote" in messages
-    assert "dist artifact" in messages
-    assert "remote matrix" in messages
+    assert report.publication_verification_status == "not_verifiable"
+    assert not report.strict_publication_success
+    messages = " ".join(issue.message for issue in report.unavailable_reasons)
+    assert "Git metadata" in messages
+    assert "dist snapshot" in messages
 
 
 @pytest.mark.parametrize(
@@ -211,6 +335,7 @@ def test_self_declared_release_without_local_state_is_not_accepted(tmp_path: Pat
         ("tag_url", "https://user:password@github.com/pytorchkr/kodfc/tree/v0.1.0"),
         ("release_url", "https://github.com/pytorchkr/kodfc/releases/tag/v0.1.0#files"),
         ("release_url", "https://github.com/pytorchkr/kodfc/releases/tag/v0.1.0?token=x"),
+        ("release_url", "https://github.com/pytorchkr/k%6Fdfc/releases/tag/v0.1.0"),
     ],
 )
 def test_release_urls_reject_nonpublic_or_credentialed_values(
@@ -271,6 +396,19 @@ def test_automated_reviewer_and_non_pr_approval_are_rejected(tmp_path: Path) -> 
     assert "pull request" in messages
 
 
+def test_approval_pull_request_must_belong_to_release_repository(tmp_path: Path) -> None:
+    record = _prepare_release_root(tmp_path)
+    record["approval"]["pull_request_url"] = "https://github.com/another/project/pull/41"
+    _write_ledger(tmp_path, [record])
+
+    report = validate_release_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert report.accepted_count == 0
+    issue = next(issue for issue in report.issues if "approval.pull_request_url" in issue.location)
+    assert "동일 repository" in issue.message
+
+
 def test_remote_matrix_hash_commit_and_cells_are_cross_checked(tmp_path: Path) -> None:
     record = _prepare_release_root(tmp_path)
     matrix_path = tmp_path / REMOTE_CI_MATRIX_PATH
@@ -285,7 +423,7 @@ def test_remote_matrix_hash_commit_and_cells_are_cross_checked(tmp_path: Path) -
 
     messages = " ".join(issue.message for issue in report.issues)
     assert "reference와 릴리스 commit" in messages
-    assert "네 cell" in messages
+    assert "공용 remote CI validator" in messages
 
 
 def test_remote_matrix_digest_mismatch_and_duplicate_keys_are_rejected(tmp_path: Path) -> None:
@@ -309,18 +447,34 @@ def test_artifact_hash_size_redownload_and_checksum_manifest_are_checked(
 ) -> None:
     record = _prepare_release_root(tmp_path)
     record["artifacts"]["wheel"]["sha256"] = "0" * 64
+    record["redownload_verification"]["artifacts"]["wheel"]["sha256"] = "0" * 64
     record["artifacts"]["sdist"]["size_bytes"] += 1
-    record["redownload_verification"]["artifacts"]["checksums"]["size_bytes"] += 1
-    (tmp_path / "dist/SHA256SUMS").write_text("not a manifest\n", encoding="utf-8")
+    record["redownload_verification"]["artifacts"]["sdist"]["size_bytes"] += 1
     _write_ledger(tmp_path, [record])
 
     report = validate_release_evidence(tmp_path)
 
-    messages = " ".join(issue.message for issue in report.issues)
+    assert report.is_valid
+    messages = " ".join(issue.message for issue in report.publication_issues)
     assert "SHA-256" in messages
     assert "size_bytes" in messages
-    assert "재다운로드" in messages
+    assert report.publication_verification_status == "failed"
+
+    (tmp_path / "dist/SHA256SUMS").write_text("not a manifest\n", encoding="utf-8")
+    report = validate_release_evidence(tmp_path)
+    messages = " ".join(issue.message for issue in report.publication_issues)
     assert "SHA256SUMS" in messages
+
+
+def test_redownload_declaration_must_equal_publication_declaration(tmp_path: Path) -> None:
+    record = _prepare_release_root(tmp_path)
+    record["redownload_verification"]["artifacts"]["checksums"]["size_bytes"] += 1
+    _write_ledger(tmp_path, [record])
+
+    report = validate_release_evidence(tmp_path)
+
+    assert not report.is_valid
+    assert "재다운로드" in " ".join(issue.message for issue in report.issues)
 
 
 def test_artifact_filename_casefold_collision_and_unsafe_path_are_rejected(
@@ -354,10 +508,11 @@ def test_local_tag_remote_and_artifact_must_still_match(tmp_path: Path) -> None:
 
     report = validate_release_evidence(tmp_path)
 
-    messages = " ".join(issue.message for issue in report.issues)
-    assert "로컬 Git tag" in messages
-    assert "로컬 Git remote" in messages
-    assert "SHA-256" in messages
+    assert report.is_valid
+    messages = " ".join(issue.message for issue in report.publication_issues)
+    assert "게시 tag" in messages
+    assert "Git remote" in messages
+    assert "archive" in messages
 
 
 def test_duplicate_tag_or_commit_invalidates_whole_ledger(tmp_path: Path) -> None:
@@ -421,14 +576,25 @@ def test_release_artifact_and_matrix_hardlinks_are_rejected(tmp_path: Path) -> N
     record = _prepare_release_root(tmp_path)
     wheel = tmp_path / "dist/kodfc-0.1.0-py3-none-any.whl"
     os.link(wheel, tmp_path / "wheel-copy.whl")
+    _write_ledger(tmp_path, [record])
+
+    report = validate_release_evidence(tmp_path)
+
+    assert report.is_valid
+    assert report.publication_verification_status == "failed"
+    assert "archive" in " ".join(issue.message for issue in report.publication_issues)
+
+
+def test_release_matrix_hardlink_is_rejected_by_shared_validator(tmp_path: Path) -> None:
+    record = _prepare_release_root(tmp_path)
     matrix = tmp_path / REMOTE_CI_MATRIX_PATH
     os.link(matrix, tmp_path / "matrix-copy.json")
     _write_ledger(tmp_path, [record])
 
     report = validate_release_evidence(tmp_path)
 
-    messages = " ".join(issue.message for issue in report.issues)
-    assert messages.count("hardlink") >= 2
+    assert not report.is_valid
+    assert "공용 remote CI validator" in " ".join(issue.message for issue in report.issues)
 
 
 @pytest.mark.parametrize("unsafe_kind", ["symlink", "fifo", "oversize"])
@@ -452,9 +618,10 @@ def test_release_artifacts_reject_unsafe_file_types_and_size(
 
     report = validate_release_evidence(tmp_path)
 
-    assert not report.is_valid
+    assert report.is_valid
     assert report.accepted_count == 0
-    assert any("안전하게 읽을 수 없습니다" in issue.message for issue in report.issues)
+    assert report.publication_verification_status == "failed"
+    assert report.publication_issues
 
 
 def test_invalid_utf8_and_deep_document_are_reported(tmp_path: Path) -> None:

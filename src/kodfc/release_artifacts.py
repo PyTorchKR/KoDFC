@@ -19,6 +19,7 @@ import tempfile
 import zipfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from email.parser import BytesParser
 from email.policy import compat32
 from pathlib import Path
@@ -83,8 +84,12 @@ _REQUIRED_SDIST_FILES = frozenset(
         "scripts/smoke_installed_mcp.py",
         "src/kodfc/release_artifacts.py",
         "src/kodfc/release_evidence.py",
+        "src/kodfc/evidence_references.py",
+        "src/kodfc/git_evidence.py",
+        "src/kodfc/json_safety.py",
         "src/kodfc/remote_ci.py",
         "src/kodfc/roadmap_readiness.py",
+        "src/kodfc/timestamps.py",
     }
 )
 _REQUIRED_WHEEL_FILES = frozenset(
@@ -93,6 +98,9 @@ _REQUIRED_WHEEL_FILES = frozenset(
         "kodfc/cli.py",
         "kodfc/catalog_links.py",
         "kodfc/execution_evidence.py",
+        "kodfc/evidence_references.py",
+        "kodfc/git_evidence.py",
+        "kodfc/json_safety.py",
         "kodfc/mcp_server.py",
         "kodfc/program_evidence.py",
         "kodfc/pytorch_run_invariants.py",
@@ -100,6 +108,7 @@ _REQUIRED_WHEEL_FILES = frozenset(
         "kodfc/release_evidence.py",
         "kodfc/remote_ci.py",
         "kodfc/roadmap_readiness.py",
+        "kodfc/timestamps.py",
         "kodfc/schemas/acceptance-record.schema.json",
         "kodfc/schemas/adapter-approval-record.schema.json",
         "kodfc/schemas/dataset-catalog.schema.json",
@@ -116,6 +125,26 @@ _REQUIRED_WHEEL_FILES = frozenset(
 
 class ReleaseArtifactError(ValueError):
     """Raised when release artifacts are incomplete or unsafe."""
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactInspection:
+    """One immutable archive descriptor's identity, digest, and verified layout."""
+
+    kind: str
+    version: str
+    sha256: str
+    size_bytes: int
+    extracted_root: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ChecksumManifestInspection:
+    """One stable SHA256SUMS descriptor and its canonical entries."""
+
+    sha256: str
+    size_bytes: int
+    entries: tuple[tuple[str, str], ...]
 
 
 def _snapshot(stat_result: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
@@ -286,6 +315,28 @@ def hash_regular_file(path: Path, *, max_bytes: int) -> tuple[str, int]:
     return digest.hexdigest(), total
 
 
+def _hash_open_stream(
+    stream: BinaryIO,
+    status: os.stat_result,
+    *,
+    max_bytes: int,
+    filename: str,
+) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    if status.st_size <= 0 or status.st_size > max_bytes:
+        raise ReleaseArtifactError(f"파일 크기가 허용 범위를 벗어났습니다: {filename}")
+    total = 0
+    while chunk := stream.read(COPY_CHUNK_BYTES):
+        total += len(chunk)
+        if total > max_bytes or total > status.st_size:
+            raise ReleaseArtifactError(f"파일 크기가 검사 중 한도를 벗어났습니다: {filename}")
+        digest.update(chunk)
+    if total != status.st_size:
+        raise ReleaseArtifactError(f"파일 크기가 선언과 다릅니다: {filename}")
+    stream.seek(0)
+    return digest.hexdigest(), total
+
+
 def write_checksums(dist_dir: Path) -> Path:
     """Write a deterministic SHA256SUMS for every artifact in *dist_dir*."""
 
@@ -315,11 +366,15 @@ def write_checksums(dist_dir: Path) -> Path:
     return manifest_path
 
 
-def _read_manifest(path: Path) -> tuple[tuple[str, str], ...]:
+def inspect_checksum_manifest(path: Path) -> ChecksumManifestInspection:
+    """Hash and parse one canonical SHA256SUMS through the same descriptor."""
+
     with _open_regular_file(path) as (stream, status):
         if status.st_size <= 0 or status.st_size > MAX_MANIFEST_BYTES:
             raise ReleaseArtifactError("SHA256SUMS 크기가 허용 범위를 벗어났습니다")
         raw = stream.read(MAX_MANIFEST_BYTES + 1)
+        if len(raw) != status.st_size:
+            raise ReleaseArtifactError("SHA256SUMS 크기가 선언과 다릅니다")
 
     try:
         text = raw.decode("ascii")
@@ -347,7 +402,15 @@ def _read_manifest(path: Path) -> tuple[tuple[str, str], ...]:
     canonical = "".join(f"{digest}  {name}\n" for name, digest in parsed)
     if text != canonical:
         raise ReleaseArtifactError("SHA256SUMS가 결정적 정규 형식이 아닙니다")
-    return tuple(parsed)
+    return ChecksumManifestInspection(
+        sha256=hashlib.sha256(raw).hexdigest(),
+        size_bytes=len(raw),
+        entries=tuple(parsed),
+    )
+
+
+def _read_manifest(path: Path) -> tuple[tuple[str, str], ...]:
+    return inspect_checksum_manifest(path).entries
 
 
 def verify_checksums(dist_dir: Path) -> None:
@@ -611,147 +674,187 @@ def _extract_validated_sdist(
     return extract_to / root
 
 
+def _inspect_sdist_stream(
+    stream: BinaryIO,
+    *,
+    filename: str,
+    version: str,
+    extract_to: Path | None,
+) -> Path | None:
+    try:
+        with tarfile.open(fileobj=stream, mode="r:gz") as archive:
+            root, members = _inspect_tar_members(archive, expected_version=version)
+            pkg_info = next(
+                (member for member in members if member.name == f"{root}/PKG-INFO"),
+                None,
+            )
+            if pkg_info is None:
+                raise ReleaseArtifactError("sdist PKG-INFO가 없습니다")
+            _validate_package_metadata(
+                _read_tar_metadata(archive, pkg_info),
+                expected_version=version,
+                source="sdist PKG-INFO",
+            )
+            if extract_to is not None:
+                return _extract_validated_sdist(
+                    archive,
+                    members,
+                    root=root,
+                    extract_to=extract_to,
+                )
+    except (tarfile.TarError, EOFError, OSError) as error:
+        raise ReleaseArtifactError(f"sdist를 안전하게 검사할 수 없습니다: {filename}") from error
+    return None
+
+
 def inspect_sdist(sdist_path: Path, *, extract_to: Path | None = None) -> Path | None:
     """Inspect an sdist layout and optionally extract it without archive links."""
 
-    kind, version = _artifact_kind_and_version(sdist_path.name)
-    if kind != "sdist":
+    inspection = inspect_and_hash_artifact(sdist_path, extract_to=extract_to)
+    if inspection.kind != "sdist":
         raise ReleaseArtifactError(f"sdist 파일명이 아닙니다: {sdist_path.name}")
+    return inspection.extracted_root
 
-    _precheck_archive_path(sdist_path)
-    with _open_regular_file(sdist_path) as (stream, status):
-        _require_archive_physical_size(status, sdist_path.name)
-        try:
-            with tarfile.open(fileobj=stream, mode="r:gz") as archive:
-                root, members = _inspect_tar_members(archive, expected_version=version)
-                pkg_info = next(
-                    (member for member in members if member.name == f"{root}/PKG-INFO"),
-                    None,
-                )
-                if pkg_info is None:
-                    raise ReleaseArtifactError("sdist PKG-INFO가 없습니다")
-                _validate_package_metadata(
-                    _read_tar_metadata(archive, pkg_info),
-                    expected_version=version,
-                    source="sdist PKG-INFO",
-                )
-                if extract_to is not None:
-                    return _extract_validated_sdist(
-                        archive, members, root=root, extract_to=extract_to
+
+def _inspect_wheel_stream(stream: BinaryIO, *, filename: str, version: str) -> None:
+    try:
+        with zipfile.ZipFile(stream) as archive:
+            infos = archive.infolist()
+            if len(infos) > MAX_ARCHIVE_MEMBERS:
+                raise ReleaseArtifactError("wheel 멤버 수가 허용 한도를 넘었습니다")
+            entries: dict[str, bool] = {}
+            total_size = 0
+            for info in infos:
+                is_directory = info.is_dir()
+                segments = _safe_archive_name(info.filename, directory=is_directory)
+                normalized = "/".join(segments)
+                if normalized in entries:
+                    raise ReleaseArtifactError(f"wheel에 중복 경로가 있습니다: {normalized}")
+                if info.flag_bits & 0x1:
+                    raise ReleaseArtifactError(
+                        f"암호화된 wheel 멤버는 허용되지 않습니다: {normalized}"
                     )
-        except (tarfile.TarError, EOFError, OSError) as error:
-            raise ReleaseArtifactError(
-                f"sdist를 안전하게 검사할 수 없습니다: {sdist_path.name}"
-            ) from error
-    return None
+                unix_mode = (info.external_attr >> 16) & 0xFFFF
+                file_type = stat.S_IFMT(unix_mode)
+                if file_type not in {0, stat.S_IFREG, stat.S_IFDIR}:
+                    raise ReleaseArtifactError(
+                        f"wheel에는 일반 파일과 디렉터리만 허용됩니다: {normalized}"
+                    )
+                if info.file_size < 0 or info.file_size > MAX_ARCHIVE_FILE_BYTES:
+                    raise ReleaseArtifactError(
+                        f"wheel 멤버 크기가 허용 범위를 벗어났습니다: {normalized}"
+                    )
+                total_size += info.file_size
+                if total_size > MAX_ARCHIVE_TOTAL_BYTES:
+                    raise ReleaseArtifactError("wheel 압축 해제 크기가 허용 한도를 넘었습니다")
+                entries[normalized] = is_directory
+
+            _validate_tree(entries)
+            files = {path for path, is_directory in entries.items() if not is_directory}
+            missing = sorted(_REQUIRED_WHEEL_FILES - files)
+            if missing:
+                raise ReleaseArtifactError(f"wheel 필수 파일이 없습니다: {', '.join(missing)}")
+
+            dist_info_roots = {
+                path.split("/", maxsplit=1)[0]
+                for path in files
+                if path.split("/", maxsplit=1)[0].endswith(".dist-info")
+            }
+            if len(dist_info_roots) != 1:
+                raise ReleaseArtifactError("wheel에는 하나의 .dist-info 디렉터리가 필요합니다")
+            dist_info = next(iter(dist_info_roots))
+            if dist_info != f"kodfc-{version}.dist-info":
+                raise ReleaseArtifactError(
+                    "wheel .dist-info 디렉터리가 아티팩트 이름·버전과 일치하지 않습니다"
+                )
+            required_metadata = {
+                f"{dist_info}/METADATA",
+                f"{dist_info}/RECORD",
+                f"{dist_info}/WHEEL",
+                f"{dist_info}/entry_points.txt",
+            }
+            missing_metadata = sorted(required_metadata - files)
+            if missing_metadata:
+                raise ReleaseArtifactError(
+                    f"wheel 메타데이터 파일이 없습니다: {', '.join(missing_metadata)}"
+                )
+
+            metadata_info = next(info for info in infos if info.filename == f"{dist_info}/METADATA")
+            if metadata_info.file_size > MAX_METADATA_BYTES:
+                raise ReleaseArtifactError("wheel METADATA가 허용 크기를 초과합니다")
+            with archive.open(metadata_info, mode="r") as metadata_stream:
+                metadata_payload = metadata_stream.read(MAX_METADATA_BYTES + 1)
+            if len(metadata_payload) != metadata_info.file_size:
+                raise ReleaseArtifactError("wheel METADATA 크기가 선언과 다릅니다")
+            _validate_package_metadata(
+                metadata_payload,
+                expected_version=version,
+                source="wheel METADATA",
+            )
+
+            for info in infos:
+                if info.is_dir():
+                    continue
+                with archive.open(info, mode="r") as member_stream:
+                    read_size = 0
+                    while chunk := member_stream.read(COPY_CHUNK_BYTES):
+                        read_size += len(chunk)
+                        if read_size > info.file_size:
+                            raise ReleaseArtifactError(
+                                f"wheel 멤버 크기가 선언과 다릅니다: {info.filename}"
+                            )
+                    if read_size != info.file_size:
+                        raise ReleaseArtifactError(
+                            f"wheel 멤버 크기가 선언과 다릅니다: {info.filename}"
+                        )
+    except (zipfile.BadZipFile, EOFError, OSError) as error:
+        raise ReleaseArtifactError(f"wheel을 안전하게 검사할 수 없습니다: {filename}") from error
+
+
+def inspect_and_hash_artifact(
+    artifact_path: Path,
+    *,
+    extract_to: Path | None = None,
+) -> ArtifactInspection:
+    """Hash and inspect one wheel or sdist through the same stable descriptor."""
+
+    kind, version = _artifact_kind_and_version(artifact_path.name)
+    if extract_to is not None and kind != "sdist":
+        raise ReleaseArtifactError("wheel은 extract_to 검사를 지원하지 않습니다")
+    _precheck_archive_path(artifact_path)
+    with _open_regular_file(artifact_path) as (stream, status):
+        _require_archive_physical_size(status, artifact_path.name)
+        digest, size_bytes = _hash_open_stream(
+            stream,
+            status,
+            max_bytes=MAX_ARCHIVE_PHYSICAL_BYTES,
+            filename=artifact_path.name,
+        )
+        extracted_root = None
+        if kind == "wheel":
+            _inspect_wheel_stream(stream, filename=artifact_path.name, version=version)
+        else:
+            extracted_root = _inspect_sdist_stream(
+                stream,
+                filename=artifact_path.name,
+                version=version,
+                extract_to=extract_to,
+            )
+    return ArtifactInspection(
+        kind=kind,
+        version=version,
+        sha256=digest,
+        size_bytes=size_bytes,
+        extracted_root=extracted_root,
+    )
 
 
 def inspect_wheel(wheel_path: Path) -> None:
     """Inspect one wheel and bind its metadata name/version to its filename."""
 
-    kind, version = _artifact_kind_and_version(wheel_path.name)
-    if kind != "wheel":
+    inspection = inspect_and_hash_artifact(wheel_path)
+    if inspection.kind != "wheel":
         raise ReleaseArtifactError(f"wheel 파일명이 아닙니다: {wheel_path.name}")
-
-    _precheck_archive_path(wheel_path)
-    with _open_regular_file(wheel_path) as (stream, status):
-        _require_archive_physical_size(status, wheel_path.name)
-        try:
-            with zipfile.ZipFile(stream) as archive:
-                infos = archive.infolist()
-                if len(infos) > MAX_ARCHIVE_MEMBERS:
-                    raise ReleaseArtifactError("wheel 멤버 수가 허용 한도를 넘었습니다")
-                entries: dict[str, bool] = {}
-                total_size = 0
-                for info in infos:
-                    is_directory = info.is_dir()
-                    segments = _safe_archive_name(info.filename, directory=is_directory)
-                    normalized = "/".join(segments)
-                    if normalized in entries:
-                        raise ReleaseArtifactError(f"wheel에 중복 경로가 있습니다: {normalized}")
-                    if info.flag_bits & 0x1:
-                        raise ReleaseArtifactError(
-                            f"암호화된 wheel 멤버는 허용되지 않습니다: {normalized}"
-                        )
-                    unix_mode = (info.external_attr >> 16) & 0xFFFF
-                    file_type = stat.S_IFMT(unix_mode)
-                    if file_type not in {0, stat.S_IFREG, stat.S_IFDIR}:
-                        raise ReleaseArtifactError(
-                            f"wheel에는 일반 파일과 디렉터리만 허용됩니다: {normalized}"
-                        )
-                    if info.file_size < 0 or info.file_size > MAX_ARCHIVE_FILE_BYTES:
-                        raise ReleaseArtifactError(
-                            f"wheel 멤버 크기가 허용 범위를 벗어났습니다: {normalized}"
-                        )
-                    total_size += info.file_size
-                    if total_size > MAX_ARCHIVE_TOTAL_BYTES:
-                        raise ReleaseArtifactError("wheel 압축 해제 크기가 허용 한도를 넘었습니다")
-                    entries[normalized] = is_directory
-
-                _validate_tree(entries)
-                files = {path for path, is_directory in entries.items() if not is_directory}
-                missing = sorted(_REQUIRED_WHEEL_FILES - files)
-                if missing:
-                    raise ReleaseArtifactError(f"wheel 필수 파일이 없습니다: {', '.join(missing)}")
-
-                dist_info_roots = {
-                    path.split("/", maxsplit=1)[0]
-                    for path in files
-                    if path.split("/", maxsplit=1)[0].endswith(".dist-info")
-                }
-                if len(dist_info_roots) != 1:
-                    raise ReleaseArtifactError("wheel에는 하나의 .dist-info 디렉터리가 필요합니다")
-                dist_info = next(iter(dist_info_roots))
-                if dist_info != f"kodfc-{version}.dist-info":
-                    raise ReleaseArtifactError(
-                        "wheel .dist-info 디렉터리가 아티팩트 이름·버전과 일치하지 않습니다"
-                    )
-                required_metadata = {
-                    f"{dist_info}/METADATA",
-                    f"{dist_info}/RECORD",
-                    f"{dist_info}/WHEEL",
-                    f"{dist_info}/entry_points.txt",
-                }
-                missing_metadata = sorted(required_metadata - files)
-                if missing_metadata:
-                    raise ReleaseArtifactError(
-                        f"wheel 메타데이터 파일이 없습니다: {', '.join(missing_metadata)}"
-                    )
-
-                metadata_info = next(
-                    info for info in infos if info.filename == f"{dist_info}/METADATA"
-                )
-                if metadata_info.file_size > MAX_METADATA_BYTES:
-                    raise ReleaseArtifactError("wheel METADATA가 허용 크기를 초과합니다")
-                with archive.open(metadata_info, mode="r") as metadata_stream:
-                    metadata_payload = metadata_stream.read(MAX_METADATA_BYTES + 1)
-                if len(metadata_payload) != metadata_info.file_size:
-                    raise ReleaseArtifactError("wheel METADATA 크기가 선언과 다릅니다")
-                _validate_package_metadata(
-                    metadata_payload,
-                    expected_version=version,
-                    source="wheel METADATA",
-                )
-
-                for info in infos:
-                    if info.is_dir():
-                        continue
-                    with archive.open(info, mode="r") as member_stream:
-                        read_size = 0
-                        while chunk := member_stream.read(COPY_CHUNK_BYTES):
-                            read_size += len(chunk)
-                            if read_size > info.file_size:
-                                raise ReleaseArtifactError(
-                                    f"wheel 멤버 크기가 선언과 다릅니다: {info.filename}"
-                                )
-                        if read_size != info.file_size:
-                            raise ReleaseArtifactError(
-                                f"wheel 멤버 크기가 선언과 다릅니다: {info.filename}"
-                            )
-        except (zipfile.BadZipFile, EOFError, OSError) as error:
-            raise ReleaseArtifactError(
-                f"wheel을 안전하게 검사할 수 없습니다: {wheel_path.name}"
-            ) from error
 
 
 def inspect_wheels(dist_dir: Path) -> tuple[Path, ...]:

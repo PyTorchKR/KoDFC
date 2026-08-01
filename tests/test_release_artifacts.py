@@ -38,10 +38,12 @@ INTEGRATED_SDIST_REQUIRED = {
     "schemas/remote-ci-matrix-record.schema.json",
     "src/kodfc/release_artifacts.py",
     "src/kodfc/release_evidence.py",
-    "src/kodfc/remote_ci.py",
-    "src/kodfc/roadmap_readiness.py",
+    "src/kodfc/evidence_references.py",
     "src/kodfc/git_evidence.py",
     "src/kodfc/json_safety.py",
+    "src/kodfc/remote_ci.py",
+    "src/kodfc/roadmap_readiness.py",
+    "src/kodfc/timestamps.py",
 }
 SDIST_REQUIRED = {
     "CHANGELOG.md",
@@ -70,6 +72,7 @@ SDIST_REQUIRED = {
 } | INTEGRATED_SDIST_REQUIRED
 INTEGRATED_WHEEL_REQUIRED = {
     "kodfc/execution_evidence.py",
+    "kodfc/evidence_references.py",
     "kodfc/git_evidence.py",
     "kodfc/json_safety.py",
     "kodfc/program_evidence.py",
@@ -78,6 +81,7 @@ INTEGRATED_WHEEL_REQUIRED = {
     "kodfc/release_evidence.py",
     "kodfc/remote_ci.py",
     "kodfc/roadmap_readiness.py",
+    "kodfc/timestamps.py",
     "kodfc/schemas/adapter-approval-record.schema.json",
     "kodfc/schemas/external-user-session.schema.json",
     "kodfc/schemas/monthly-gate-manifest.schema.json",
@@ -471,6 +475,41 @@ def test_archive_inspection_rejects_plaintext_files(tmp_path: Path, kind: str) -
             inspect_sdist(path)
 
 
+def test_archive_hash_and_layout_share_one_descriptor_during_path_swap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wheel = tmp_path / "kodfc-0.1.0-py3-none-any.whl"
+    _write_wheel(wheel)
+    expected_digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    replacement = tmp_path / "replacement.whl"
+    replacement.write_bytes(b"plain text replacement")
+    held = tmp_path / "held.whl"
+    original_inspect = release_artifacts._inspect_wheel_stream
+
+    def swap_around_inspection(
+        stream: object,
+        *,
+        filename: str,
+        version: str,
+    ) -> None:
+        wheel.rename(held)
+        replacement.rename(wheel)
+        try:
+            original_inspect(stream, filename=filename, version=version)
+        finally:
+            wheel.rename(replacement)
+            held.rename(wheel)
+
+    monkeypatch.setattr(release_artifacts, "_inspect_wheel_stream", swap_around_inspection)
+
+    with pytest.raises(ReleaseArtifactError, match="변경"):
+        release_artifacts.inspect_and_hash_artifact(wheel)
+
+    assert hashlib.sha256(wheel.read_bytes()).hexdigest() == expected_digest
+    assert replacement.read_bytes() == b"plain text replacement"
+
+
 @pytest.mark.parametrize("required_path", sorted(INTEGRATED_WHEEL_REQUIRED))
 def test_wheel_inspection_requires_integrated_evidence_content(
     tmp_path: Path, required_path: str
@@ -601,7 +640,7 @@ def test_release_artifact_script_bootstraps_source_tree_from_unrelated_cwd(
     tmp_path: Path,
 ) -> None:
     completed = subprocess.run(
-        (sys.executable, str(SCRIPT_PATH), "--help"),
+        (sys.executable, "-I", str(SCRIPT_PATH), "--help"),
         cwd=tmp_path,
         check=False,
         capture_output=True,

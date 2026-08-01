@@ -241,9 +241,12 @@ catalog·card·profile·acceptance 문서 형식은 바뀌지 않습니다. 파�
 `release_ready`가 추가됩니다. 출력 객체의 키 집합이나 schema 목록 길이를 고정한 소비자는 새
 키·이름을 허용해야 합니다. 기존 키의 의미와 값은 바뀌지 않습니다.
 
-새 ledger를 추가하면 schema 형식뿐 아니라 로컬 Git tag·remote, 고정 remote matrix SHA,
-`dist/` 세 파일과 재다운로드 checksum, 독립 사람 승인이라는 보수적 의미 제약을 모두
-통과해야 합니다. 자세한 규칙은 [게시 릴리스 증거](release-evidence.md)를 참고하세요.
+새 ledger를 추가하면 schema 형식과 공용 remote matrix validator, matrix SHA·commit·repository,
+독립 사람 승인이라는 구조 제약을 통과해야 합니다. 로컬 Git tag·remote와 재다운로드한
+`dist/` 세 archive snapshot은 별도 strict 게시 검증에서 필수입니다. source/sdist에 로컬 게시
+snapshot이 없으면 구조는 유효할 수 있지만 인정 수량은 0이고 `not_verifiable`입니다. 출력에는
+구조 수량, 게시 검증 상태·문제·불가 사유와 정확한 목표 tag `v0.1.0`이 추가됩니다. 자세한 규칙은
+[게시 릴리스 증거](release-evidence.md)를 참고하세요.
 
 ### External session clean-room workflow 호환성
 

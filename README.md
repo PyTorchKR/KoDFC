@@ -149,9 +149,13 @@ uv run --frozen python scripts/release_artifacts.py checksums write --dist-dir d
 uv run --frozen python scripts/release_artifacts.py checksums verify --dist-dir dist
 uv run --frozen python scripts/release_artifacts.py wheel inspect --dist-dir dist
 uv run --frozen python scripts/release_artifacts.py sdist inspect --dist-dir dist
+uv run --frozen kodfc evidence release --repository-root .
 ```
 
+archive 검사는 wheel `METADATA`와 sdist `PKG-INFO`의 package name·version도 파일명에 묶습니다.
 checksum은 아티팩트 무결성을 확인하지만 배포자 신원이나 빌드 재현성을 증명하지 않습니다.
+실제 게시물을 다시 받은 뒤에는 tag checkout에서
+`kodfc evidence release --repository-root . --strict-publication`을 실행합니다.
 현재 release·maintenance·security owner, 공식 배포 URL과 비공개 보안 채널은 미지정이며
 게시된 `v0.1.0` 릴리스를 주장하지 않습니다. 배포 전에는
 [릴리스 체크리스트](docs/release-checklist.md),

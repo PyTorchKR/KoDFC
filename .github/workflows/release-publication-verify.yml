@@ -1,0 +1,37 @@
+name: Published release verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-v0-1-0:
+    name: Redownload and verify v0.1.0
+    runs-on: ubuntu-latest
+    steps:
+      - name: 게시 tag checkout
+        uses: actions/checkout@v4
+        with:
+          ref: v0.1.0
+
+      - name: uv 설치
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: 검증 환경 설치
+        run: uv sync --all-groups --frozen
+
+      - name: 게시물을 빈 dist에 다시 다운로드
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" --dir dist --pattern 'kodfc-0.1.0-py3-none-any.whl'
+          gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" --dir dist --pattern 'kodfc-0.1.0.tar.gz'
+          gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" --dir dist --pattern 'SHA256SUMS'
+
+      - name: 게시 증거 strict 검증
+        run: uv run --frozen kodfc evidence release --repository-root . --strict-publication

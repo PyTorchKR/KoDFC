@@ -108,15 +108,17 @@ manifest 중 한 행이라도 스키마·의미·누적 검사를 통과하지 �
 `schemas/release-publication-record.schema.json`은 tag·commit·HTTPS repository/tag/release URL,
 remote CI matrix 지문, wheel·sdist·`SHA256SUMS`의 filename·SHA-256·크기, 게시 및 재다운로드
 시각·재검증 값, release owner와 독립 reviewer 승인을 한 행으로 묶습니다. 선언한 record만으로
-수량을 인정하지 않고 동일한 로컬 Git tag·remote와 `dist/` artifact가 실제로 존재하고 정확히
-일치해야 합니다. 자세한 형식과 운영 절차는 [게시 릴리스 증거](release-evidence.md)를
-참고하세요.
+수량을 인정하지 않습니다. 일반 검사는 schema와 공용 remote matrix validator의 결과를
+교차 검증하고, 게시 전용 strict 검사는 동일한 로컬 Git tag·remote와 재다운로드한 `dist/`
+archive의 hash·구조·package metadata까지 확인합니다. 자세한 형식과 운영 절차는
+[게시 릴리스 증거](release-evidence.md)를 참고하세요.
 
 ## 안전 경계
 
 - CLI는 `--repository-root`만 받고 ledger나 artifact의 임의 경로를 받지 않습니다.
 - 고정 JSONL, remote matrix와 로컬 artifact는 descriptor 기반 no-follow 방식으로 읽습니다.
-- symlink, FIFO와 다른 비일반 파일, 8 MiB를 넘는 ledger, 16 MiB를 넘는 artifact를 거부합니다.
+- symlink, FIFO와 다른 비일반 파일, hardlink, 각 validator의 크기 한도를 넘는 파일을
+  거부합니다.
 - 파일과 상위 디렉터리를 다시 열어 inode·크기·수정 시각을 대조하므로 읽는 중 rename 교체를
   인정하지 않습니다.
 - JSON 중복 키와 32단계를 넘는 중첩, 중복 ID·month·release commit, ID만 바꾼 의미 증거

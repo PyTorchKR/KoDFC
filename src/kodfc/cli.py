@@ -35,6 +35,7 @@ from kodfc.profile_output import (
 )
 from kodfc.profilers import ProfileConfig, profile_path
 from kodfc.program_evidence import validate_program_evidence
+from kodfc.release_evidence import validate_release_evidence
 from kodfc.remote_ci import validate_remote_ci_matrix
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 from kodfc.roadmap_readiness import evaluate_roadmap_readiness
@@ -302,6 +303,14 @@ def _evidence_status(args: argparse.Namespace) -> int:
 def _remote_ci_status(args: argparse.Namespace) -> int:
     report = validate_remote_ci_matrix(Path(cast(str, args.repository_root)))
     print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
+    return 0 if report.is_valid else 1
+
+
+def _release_evidence_status(args: argparse.Namespace) -> int:
+    report = validate_release_evidence(Path(cast(str, args.repository_root)))
+    print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
+    if cast(bool, args.strict_publication):
+        return 0 if report.strict_publication_success else 1
     return 0 if report.is_valid else 1
 
 
@@ -625,6 +634,18 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_repository_root(evidence_remote_ci)
     evidence_remote_ci.set_defaults(handler=_remote_ci_status)
+
+    evidence_release = evidence_commands.add_parser(
+        "release",
+        help="게시 릴리스 ledger 구조와 로컬 재다운로드 snapshot 확인",
+    )
+    _add_repository_root(evidence_release)
+    evidence_release.add_argument(
+        "--strict-publication",
+        action="store_true",
+        help="v0.1.0 tag·remote·재다운로드 dist 실재까지 없으면 실패",
+    )
+    evidence_release.set_defaults(handler=_release_evidence_status)
 
     evidence_readiness = evidence_commands.add_parser(
         "readiness",
