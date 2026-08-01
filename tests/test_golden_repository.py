@@ -77,7 +77,15 @@ def test_documentation_cards_remain_honest_automated_drafts() -> None:
         assert "원본" in limitations
         assert card["data_profile"]["scope"] == "metadata_only"
         assert card["quality_signals"]["status"] == "not_assessed"
-        assert card["pytorch"]["status"] == "not_assessed"
+        assert card["pytorch"]["status"] == "planned"
+        assert card["pytorch"]["tested_environments"] == []
+        assert {artifact["kind"] for artifact in card["pytorch"]["artifacts"]} == {
+            "dataset",
+            "dataloader",
+        }
+        assert all(
+            (PROJECT_ROOT / artifact["path"]).is_file() for artifact in card["pytorch"]["artifacts"]
+        )
         assert card["usage_rights"]["status"] == "not_assessed"
         assert card["usage_rights"]["redistribution"] == "unknown"
         assert card["usage_rights"]["commercial_use"] == "unknown"

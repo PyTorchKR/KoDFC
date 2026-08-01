@@ -15,9 +15,8 @@ EXAMPLE_DIR = PROJECT_ROOT / "examples" / "pytorch" / "aihub-71565"
 FIXTURE = EXAMPLE_DIR / "fixture.synthetic.json"
 
 
-def _load_module() -> ModuleType:
-    name = "kodfc_example_aihub_71565"
-    spec = importlib.util.spec_from_file_location(name, EXAMPLE_DIR / "dataset.py")
+def _load_module(filename: str, name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, EXAMPLE_DIR / filename)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -26,7 +25,8 @@ def _load_module() -> ModuleType:
     return module
 
 
-loader = _load_module()
+loader = _load_module("dataset.py", "kodfc_example_aihub_71565")
+dataloader = _load_module("dataloader.py", "kodfc_example_aihub_71565_dataloader")
 
 
 def test_dataset_order_shape_dtype_device_and_label_mapping() -> None:
@@ -56,8 +56,8 @@ def test_dataset_order_shape_dtype_device_and_label_mapping() -> None:
 
 
 def test_dataloader_has_deterministic_padded_cpu_batch() -> None:
-    first = next(iter(loader.create_dataloader(FIXTURE, batch_size=2)))
-    second = next(iter(loader.create_dataloader(FIXTURE, batch_size=2)))
+    first = next(iter(dataloader.create_dataloader(FIXTURE, batch_size=2)))
+    second = next(iter(dataloader.create_dataloader(FIXTURE, batch_size=2)))
 
     assert first["input_ids"].shape[0] == 2
     assert first["attention_mask"].shape == first["input_ids"].shape

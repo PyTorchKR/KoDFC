@@ -8,10 +8,12 @@
 호환을 위해 명시적으로 처리합니다. `qa_type`은 공개된 1, 2, 3, 5, 6, 7 값을 각각 연속
 학습 label 0~5로 매핑합니다. 이 매핑은 데이터 품질 점수나 순위가 아닙니다.
 
-토크나이저 모델을 다운로드하지 않도록 UTF-8 byte를 고정 ID로 변환합니다. `create_dataloader()`는 식별자 순으로 정렬하고 `shuffle=False`, `num_workers=0`으로 CPU batch를 만듭니다.
+토크나이저 모델을 다운로드하지 않도록 UTF-8 byte를 고정 ID로 변환합니다.
+`dataset.py`는 `Dataset`을, `dataloader.py`는 식별자 순 정렬·`shuffle=False`·`num_workers=0`
+계약을 갖는 `DataLoader`를 구현합니다.
 
 ```bash
-uv run --extra pytorch python examples/pytorch/aihub-569/dataset.py
+uv run --extra pytorch python examples/pytorch/aihub-569/dataloader.py
 uv run --extra pytorch pytest tests/pytorch/test_aihub_569_loader.py
 ```
 

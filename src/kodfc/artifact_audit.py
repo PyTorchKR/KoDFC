@@ -654,7 +654,8 @@ def _pytorch_decision(
             "PYTORCH_VERIFIED_STATUS",
             "passed" if candidate.status in PYTORCH_VERIFIED_STATUSES else "failed",
             "pytorch.status가 loader_verified 또는 baseline_verified입니다.",
-            "pytorch.status가 정적 artifact 검사 대상이 아닙니다.",
+            "pytorch.status가 loader_verified 또는 baseline_verified가 아니어 "
+            "목표 수량에서 제외합니다.",
         ),
         _check(
             "PYTORCH_ARTIFACTS_PRESENT",

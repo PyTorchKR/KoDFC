@@ -70,14 +70,21 @@ quality_signals:
   summary: 원본과 공개 샘플을 분석하지 않아 중복, 이상치, 라벨 일관성 등의 품질 신호를 평가하지 않았습니다.
   findings: []
 pytorch:
-  status: not_assessed
+  status: planned
   supported_tasks:
     - question_answering
     - retrieval
   tested_environments: []
-  artifacts: []
+  artifacts:
+    - kind: dataset
+      path: examples/pytorch/aihub-71565/dataset.py
+      description: AIHub 공개 JSON 구조를 검증하는 합성 fixture 전용 CPU Dataset
+    - kind: dataloader
+      path: examples/pytorch/aihub-71565/dataloader.py
+      description: 결정적 정렬과 패딩을 사용하는 합성 fixture 전용 CPU DataLoader
   notes:
-    - PyTorch Dataset·DataLoader와 베이스라인은 아직 구현하거나 실행하지 않았습니다.
+    - 공개 형식을 반영한 Dataset·DataLoader는 합성 fixture로만 CPU 회귀 검사했습니다.
+    - 승인된 실제 데이터 실행·실행 보고서·사람 검토가 없으므로 loader_verified 증거가 아닙니다.
 use_cases:
   recommended:
     - 표가 포함된 한국어 문서의 질의응답 연구 후보

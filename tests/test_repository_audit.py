@@ -354,7 +354,15 @@ def test_repository_audit_keeps_golden_drafts_out_of_goal_counts() -> None:
     assert report.fitness_cards.as_dict()["total_count"] == 2
     assert report.fitness_cards.as_dict()["accepted_ids"] == []
     assert report.artifacts.profile_reports.as_dict()["total_count"] == 0
-    assert report.artifacts.pytorch_artifacts.as_dict()["total_count"] == 0
+    pytorch = report.artifacts.pytorch_artifacts.as_dict()
+    assert pytorch["total_count"] == 2
+    assert pytorch["accepted_ids"] == []
+    assert pytorch["excluded_ids"] == ["aihub-569", "aihub-71565"]
+    for decision in report.artifacts.pytorch_artifacts.excluded:
+        checks = {check.code: check.status for check in decision.checks}
+        assert checks["PYTORCH_VERIFIED_STATUS"] == "failed"
+        assert checks["PYTORCH_ARTIFACT_PATH"] == "passed"
+        assert checks["PYTORCH_ARTIFACT_FILE"] == "passed"
     assert {decision.item_id for decision in report.catalog.excluded} == {
         "aihub-116",
         "aihub-569",

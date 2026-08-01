@@ -36,7 +36,8 @@
 - 설치된 wheel의 `kodfc-mcp` 진입점을 실제 stdio client로 왕복하는 CI smoke 검사
 - CI OS·Python 매트릭스에서 acceptance ledger와 repository audit 무결성 필수 검사
 - 코어 설치와 분리된 PyTorch 2.x 선택 의존성 및 Ubuntu·Python 3.12 CPU 예제 CI
-- AIHub 569·71565 공개 구조를 축약한 합성 fixture와 결정적 CPU `Dataset`·`DataLoader` 예제
+- AIHub 569·71565 공개 구조를 축약한 합성 fixture, 분리된 CPU `Dataset`·`DataLoader`,
+  실제 데이터 검증과 구분되는 Fitness Card `planned` artifact 연결
 - AIHub 공식 메타데이터 3건과 문서 기반 Fitness Card 초안 2건
 - 테스트, 문서, GitHub 기여 템플릿
 - `v0.1` 지원 범위, 월별 acceptance gate와 `v0.2` 이후 범위 명확화
