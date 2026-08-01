@@ -165,6 +165,49 @@ def _commit_pytorch_sources(repository_root: Path, source_dir: Path) -> str:
     return result.stdout.strip()
 
 
+def _commit_profile_evidence(
+    repository_root: Path,
+    *,
+    card_path: Path,
+    report_paths: tuple[Path, Path],
+) -> str:
+    relative_paths = [
+        card_path.relative_to(repository_root).as_posix(),
+        *(path.relative_to(repository_root).as_posix() for path in report_paths),
+    ]
+    subprocess.run(
+        ["git", "-C", str(repository_root), "add", "--", *relative_paths],
+        check=True,
+    )
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repository_root),
+            "-c",
+            "user.name=KODFC Test",
+            "-c",
+            "user.email=kodfc-test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "--quiet",
+            "-m",
+            "test: attest profile reports and card",
+        ],
+        check=True,
+    )
+    result = subprocess.run(
+        ["git", "-C", str(repository_root), "rev-parse", "HEAD"],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
 def _approval(owner: str, approved_at: str) -> dict[str, Any]:
     return {
         "owner": owner,
@@ -262,6 +305,11 @@ def _prepare_execution_repository(
         encoding="utf-8",
     )
     aggregate_digest = _profile_aggregate_sha256(profile)
+    profile_commit_sha = _commit_profile_evidence(
+        repository_root,
+        card_path=card_path,
+        report_paths=(first_profile_path, second_profile_path),
+    )
 
     pytorch_dir = repository_root / "reports" / "pytorch-runs" / DATASET_ID
     synthetic_ci = "https://github.com/pytorchkr/KoDFC/actions/runs/1001"
@@ -309,6 +357,8 @@ def _prepare_execution_repository(
             "assertions": {
                 "reviewer": "human-profile-reviewer",
                 "reviewed_at": "2026-08-02",
+                "repository_url": "https://github.com/pytorchkr/KoDFC",
+                "source_commit_sha": profile_commit_sha,
                 "runs": [
                     {
                         "report_path": first_profile_relative,
@@ -423,6 +473,16 @@ def test_repository_audit_accepts_reproducible_profile_and_authorized_cpu_eviden
     assert payload["final_goal_intersections"]["large_profile_executions"]["accepted_count"] == 0
     assert payload["final_goal_intersections"]["pytorch_cpu_examples"]["target_count"] == 2
     source_commit = json.loads(paths["synthetic_report"].read_text(encoding="utf-8"))["commit_sha"]
+    profile_record = next(
+        record
+        for record in _load_records(repository_root)[1]
+        if record["scope"] == "profile_execution"
+    )
+    profile_commit = profile_record["assertions"]["source_commit_sha"]
+    assert payload["acceptance"]["profile_execution_source_commits"] == {DATASET_ID: profile_commit}
+    assert payload["acceptance"]["profile_execution_repository_urls"] == {
+        DATASET_ID: "https://github.com/pytorchkr/KoDFC"
+    }
     assert payload["acceptance"]["pytorch_execution_source_commits"] == {DATASET_ID: source_commit}
     assert payload["acceptance"]["pytorch_execution_repository_urls"] == {
         DATASET_ID: "https://github.com/pytorchkr/KoDFC"
@@ -454,6 +514,13 @@ def test_repository_audit_accepts_bounded_large_profile_execution_separately(
     ]
     assert payload["acceptance"]["profile_execution"]["accepted_count"] == 1
     assert payload["acceptance"]["large_profile_execution"]["accepted_count"] == 1
+    assert payload["acceptance"]["large_profile_execution_source_commits"] == {
+        DATASET_ID: next(
+            record["assertions"]["source_commit_sha"]
+            for record in _load_records(repository_root)[1]
+            if record["scope"] == "large_profile_execution"
+        )
+    }
     assert payload["final_goal_intersections"]["profile_cards"]["target_count"] == 3
     assert payload["final_goal_intersections"]["large_profile_executions"] == {
         "target_count": 1,
@@ -528,6 +595,26 @@ def test_repository_audit_requires_resource_usage_on_every_profile_run(
     report = _service(repository_root).audit_repository()
 
     assert not report.acceptance_records.is_valid
+    assert any(
+        "스키마와 일치하지 않습니다" in issue.message for issue in report.acceptance_records.issues
+    )
+
+
+@pytest.mark.parametrize("field", ["repository_url", "source_commit_sha"])
+def test_repository_audit_requires_profile_source_attestation_fields(
+    repository_root: Path,
+    field: str,
+) -> None:
+    _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    profile_record = next(record for record in records if record["scope"] == "profile_execution")
+    del profile_record["assertions"][field]
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+
+    assert not report.acceptance_records.is_valid
+    assert report.execution_evidence.profile_execution.accepted == ()
     assert any(
         "스키마와 일치하지 않습니다" in issue.message for issue in report.acceptance_records.issues
     )
@@ -608,6 +695,96 @@ def test_repository_audit_requires_both_profile_reports_in_card_evidence(
     decision = report.execution_evidence.profile_execution.excluded[0]
 
     assert _statuses(decision)["PROFILE_EXECUTION_CARD_LINK"] == "failed"
+
+
+def test_repository_audit_rejects_profile_report_changed_after_attested_commit(
+    repository_root: Path,
+) -> None:
+    paths = _prepare_execution_repository(repository_root)
+    document = json.loads(paths["profile_run_1"].read_text(encoding="utf-8"))
+    document["tool_version"] = "0.1.1"
+    content = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    paths["profile_run_1"].write_text(content, encoding="utf-8")
+    ledger_path, records = _load_records(repository_root)
+    profile_record = next(record for record in records if record["scope"] == "profile_execution")
+    profile_record["assertions"]["runs"][0]["report_sha256"] = _sha256(content)
+    _write_records(ledger_path, records)
+
+    decision = (
+        _service(repository_root)
+        .audit_repository()
+        .execution_evidence.profile_execution.excluded[0]
+    )
+    statuses = _statuses(decision)
+
+    assert statuses["PROFILE_EXECUTION_METADATA_MATCH"] == "passed"
+    assert statuses["PROFILE_EXECUTION_COMMIT_REPORT_DIGESTS"] == "failed"
+    assert statuses["PROFILE_EXECUTION_COMMIT_CARD_DIGEST"] == "passed"
+
+
+def test_repository_audit_rejects_profile_card_changed_after_attested_commit(
+    repository_root: Path,
+) -> None:
+    _prepare_execution_repository(repository_root)
+    card_path = repository_root / "cards" / "community" / f"{DATASET_ID}.yaml"
+    card = yaml.safe_load(card_path.read_text(encoding="utf-8"))
+    card["review"]["limitations"].append("commit 이후 카드 변경")
+    card_path.write_text(
+        yaml.safe_dump(card, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    decision = (
+        _service(repository_root)
+        .audit_repository()
+        .execution_evidence.profile_execution.excluded[0]
+    )
+    statuses = _statuses(decision)
+
+    assert statuses["PROFILE_EXECUTION_COMMIT_REPORT_DIGESTS"] == "passed"
+    assert statuses["PROFILE_EXECUTION_COMMIT_CARD_DIGEST"] == "failed"
+
+
+def test_repository_audit_rejects_profile_artifacts_untracked_at_source_commit(
+    repository_root: Path,
+) -> None:
+    _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    profile_record = next(record for record in records if record["scope"] == "profile_execution")
+    current_commit = profile_record["assertions"]["source_commit_sha"]
+    parent = subprocess.run(
+        ["git", "-C", str(repository_root), "rev-parse", f"{current_commit}^"],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    ).stdout.strip()
+    profile_record["assertions"]["source_commit_sha"] = parent
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.profile_execution.excluded[0]
+    statuses = _statuses(decision)
+
+    assert statuses["PROFILE_EXECUTION_GIT_COMMIT"] == "passed"
+    assert statuses["PROFILE_EXECUTION_COMMIT_REPORT_DIGESTS"] == "failed"
+    assert statuses["PROFILE_EXECUTION_COMMIT_CARD_DIGEST"] == "failed"
+    assert report.as_dict()["acceptance"]["profile_execution_source_commits"] == {}
+
+
+def test_repository_audit_rejects_profile_approval_from_unrelated_repository(
+    repository_root: Path,
+) -> None:
+    _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    profile_record = next(record for record in records if record["scope"] == "profile_execution")
+    profile_record["assertions"]["repository_url"] = "https://github.com/another-org/another-repo"
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.profile_execution.excluded[0]
+
+    assert _statuses(decision)["PROFILE_EXECUTION_REPOSITORY_LINK"] == "failed"
+    assert report.as_dict()["acceptance"]["profile_execution_repository_urls"] == {}
 
 
 @pytest.mark.parametrize("mismatch", ["command", "environment"])

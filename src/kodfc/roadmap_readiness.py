@@ -292,10 +292,26 @@ def _actual_evidence_sets(
     published_ids = tuple(
         dataset_id for dataset_id in fitness_ids if _card_is_published(service, dataset_id)
     )
-    profile_execution_ids = _accepted_ids(acceptance.get("profile_execution"))
+    raw_profile_execution_ids = _accepted_ids(acceptance.get("profile_execution"))
+    profile_source_commits = _string_mapping(acceptance.get("profile_execution_source_commits"))
+    profile_repository_urls = _string_mapping(acceptance.get("profile_execution_repository_urls"))
+    profile_execution_ids = _attested_profile_ids(
+        raw_profile_execution_ids,
+        source_commits=profile_source_commits,
+        repository_urls=profile_repository_urls,
+        latest_manifest_commit=program.latest_gate_commit_sha,
+        remote_ci=remote_ci,
+    )
     intermediate_profile_ids = tuple(sorted(set(fitness_ids) & set(profile_execution_ids)))
     final_intersections = cast(Mapping[str, Any], audit_payload.get("final_goal_intersections", {}))
-    final_profile_ids = _accepted_ids(final_intersections.get("profile_cards"))
+    raw_final_profile_ids = _accepted_ids(final_intersections.get("profile_cards"))
+    final_profile_ids = _attested_profile_ids(
+        raw_final_profile_ids,
+        source_commits=profile_source_commits,
+        repository_urls=profile_repository_urls,
+        latest_manifest_commit=program.latest_gate_commit_sha,
+        remote_ci=remote_ci,
+    )
     raw_pytorch_ids = _accepted_ids(final_intersections.get("pytorch_cpu_examples"))
     pytorch_source_commits = _string_mapping(acceptance.get("pytorch_execution_source_commits"))
     pytorch_repository_urls = _string_mapping(acceptance.get("pytorch_execution_repository_urls"))
@@ -310,7 +326,14 @@ def _actual_evidence_sets(
         pytorch_ids,
         latest_manifest_month=program.latest_gate_month,
     )
-    large_profile_ids = _accepted_ids(final_intersections.get("large_profile_executions"))
+    raw_large_profile_ids = _accepted_ids(final_intersections.get("large_profile_executions"))
+    large_profile_ids = _attested_profile_ids(
+        raw_large_profile_ids,
+        source_commits=_string_mapping(acceptance.get("large_profile_execution_source_commits")),
+        repository_urls=_string_mapping(acceptance.get("large_profile_execution_repository_urls")),
+        latest_manifest_commit=program.latest_gate_commit_sha,
+        remote_ci=remote_ci,
+    )
     adapter_ids = program.accepted_adapter_ids
     session_ids = program.accepted_session_ids
     remote_ids = (
@@ -337,7 +360,10 @@ def _actual_evidence_sets(
         "published_cards": (published_ids, "repository audit accepted ∩ published cards"),
         "final_profile_intersections": (
             final_profile_ids,
-            "repository audit final profile evidence intersection",
+            (
+                "repository audit final profile evidence intersection ∩ source commit ∩ "
+                "latest manifest ∩ remote CI repository"
+            ),
         ),
         "cpu_execution_intersections": (
             final_pytorch_ids,
@@ -350,7 +376,10 @@ def _actual_evidence_sets(
         "external_user_sessions": (session_ids, "validated external session ledger"),
         "large_profile_executions": (
             large_profile_ids,
-            "repository audit large profile execution intersection",
+            (
+                "repository audit large profile execution intersection ∩ source commit ∩ "
+                "latest manifest ∩ remote CI repository"
+            ),
         ),
         "remote_ci_matrices": (remote_ids, "validated fixed remote CI matrix"),
         "release_records": (release_ids, "validated release publication ledger"),
@@ -588,6 +617,42 @@ def _string_mapping(value: object) -> dict[str, str]:
 
 
 def _attested_pytorch_ids(
+    candidate_ids: Sequence[str],
+    *,
+    source_commits: Mapping[str, str],
+    repository_urls: Mapping[str, str],
+    latest_manifest_commit: str | None,
+    remote_ci: RemoteCiMatrixReport,
+) -> tuple[str, ...]:
+    return _attested_source_ids(
+        candidate_ids,
+        source_commits=source_commits,
+        repository_urls=repository_urls,
+        latest_manifest_commit=latest_manifest_commit,
+        remote_ci=remote_ci,
+    )
+
+
+def _attested_profile_ids(
+    candidate_ids: Sequence[str],
+    *,
+    source_commits: Mapping[str, str],
+    repository_urls: Mapping[str, str],
+    latest_manifest_commit: str | None,
+    remote_ci: RemoteCiMatrixReport,
+) -> tuple[str, ...]:
+    """Filter profile IDs to the same source state attested by manifest and CI."""
+
+    return _attested_source_ids(
+        candidate_ids,
+        source_commits=source_commits,
+        repository_urls=repository_urls,
+        latest_manifest_commit=latest_manifest_commit,
+        remote_ci=remote_ci,
+    )
+
+
+def _attested_source_ids(
     candidate_ids: Sequence[str],
     *,
     source_commits: Mapping[str, str],

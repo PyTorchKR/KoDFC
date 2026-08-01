@@ -162,6 +162,7 @@ class RepositoryAuditReport:
                 "pytorch_artifact_reference_limit_per_card": MAX_PYTORCH_ARTIFACT_REFERENCES,
                 "profile_execution_requires_two_same_input_runs": True,
                 "profile_execution_requires_resource_usage": True,
+                "profile_execution_requires_committed_reports_and_card": True,
                 "large_profile_min_total_size_bytes": LARGE_PROFILE_MIN_TOTAL_SIZE_BYTES,
                 "large_profile_min_record_count": LARGE_PROFILE_MIN_RECORD_COUNT,
                 "large_profile_max_duration_seconds": LARGE_PROFILE_MAX_DURATION_SECONDS,
@@ -180,6 +181,18 @@ class RepositoryAuditReport:
                 "profile_execution": self.execution_evidence.profile_execution.as_dict(),
                 "large_profile_execution": (
                     self.execution_evidence.large_profile_execution.as_dict()
+                ),
+                "profile_execution_source_commits": dict(
+                    self.execution_evidence.profile_source_commits
+                ),
+                "profile_execution_repository_urls": dict(
+                    self.execution_evidence.profile_repository_urls
+                ),
+                "large_profile_execution_source_commits": dict(
+                    self.execution_evidence.large_profile_source_commits
+                ),
+                "large_profile_execution_repository_urls": dict(
+                    self.execution_evidence.large_profile_repository_urls
                 ),
                 "pytorch_execution": self.execution_evidence.pytorch_execution.as_dict(),
                 "pytorch_execution_source_commits": dict(

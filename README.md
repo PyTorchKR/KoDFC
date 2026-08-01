@@ -31,7 +31,8 @@ KODFC는 데이터셋에 단일 점수나 순위를 부여하지 않습니다. �
 - 원문을 포함하지 않는 JSON·YAML·Markdown 집계 보고서와 JSON Schema
 - 경로 탈출과 심볼릭 링크 이탈을 차단하는 읽기 전용 Repository API
 - 구조 상태와 카탈로그·카드·profile·PyTorch 목표 인정/제외 근거를 분리하고,
-  고정 JSONL 승인 레코드를 실제 값과 대조하는 acceptance audit
+  고정 JSONL 승인 레코드를 실제 값 및 source commit의 보고서·카드 Git blob과 대조하는
+  acceptance audit
 - 공식 adapter 승인·외부 사용자 session·월별 누적 gate·게시 릴리스를 고정 JSONL에서 검증하는
   읽기 전용 program evidence status
 - Linux/macOS × Python 3.12/3.13 원격 CI record와 repository 실제 acceptance를 교차하는

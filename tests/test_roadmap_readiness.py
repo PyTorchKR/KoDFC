@@ -20,6 +20,7 @@ from kodfc.roadmap_readiness import (
     MONTHLY_MINIMUMS,
     ROADMAP_MONTHS,
     _assess_gate_chain,
+    _attested_profile_ids,
     _attested_pytorch_ids,
     _final_pytorch_target_ids,
     _ReleaseEvidenceSummary,
@@ -324,6 +325,32 @@ def test_cpu_target_requires_execution_remote_and_latest_manifest_chain(
         ("pytorch-001",),
         source_commits={"pytorch-001": source_commit},
         repository_urls={"pytorch-001": repository_url},
+        latest_manifest_commit=latest_commit,
+        remote_ci=_remote(),
+    )
+
+    assert accepted == expected
+
+
+@pytest.mark.parametrize(
+    ("source_commit", "repository_url", "latest_commit", "expected"),
+    [
+        (COMMIT_SHA, "https://github.com/pytorchkr/KoDFC", COMMIT_SHA, ("profile-001",)),
+        ("b" * 40, "https://github.com/pytorchkr/KoDFC", COMMIT_SHA, ()),
+        (COMMIT_SHA, "https://github.com/another-org/another-repo", COMMIT_SHA, ()),
+        (COMMIT_SHA, "https://github.com/pytorchkr/KoDFC", "b" * 40, ()),
+    ],
+)
+def test_profile_target_requires_execution_remote_and_latest_manifest_chain(
+    source_commit: str,
+    repository_url: str,
+    latest_commit: str,
+    expected: tuple[str, ...],
+) -> None:
+    accepted = _attested_profile_ids(
+        ("profile-001",),
+        source_commits={"profile-001": source_commit},
+        repository_urls={"profile-001": repository_url},
         latest_manifest_commit=latest_commit,
         remote_ci=_remote(),
     )
