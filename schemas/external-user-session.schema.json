@@ -12,6 +12,7 @@
     "commit_sha",
     "participant",
     "scenario",
+    "workflow",
     "environment",
     "commands",
     "findings",
@@ -76,6 +77,60 @@
           "maxItems": 100,
           "items": {
             "$ref": "#/$defs/non_empty_text"
+          }
+        }
+      }
+    },
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tutorial",
+        "dataset_id",
+        "input",
+        "outputs"
+      ],
+      "properties": {
+        "tutorial": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "properties": {
+            "path": {
+              "const": "docs/end-to-end-tutorial.md"
+            },
+            "sha256": {
+              "$ref": "#/$defs/sha256"
+            }
+          }
+        },
+        "dataset_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "input": {
+          "$ref": "#/$defs/input_artifact"
+        },
+        "outputs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "catalog",
+            "profile_report",
+            "fitness_card"
+          ],
+          "properties": {
+            "catalog": {
+              "$ref": "#/$defs/artifact"
+            },
+            "profile_report": {
+              "$ref": "#/$defs/artifact"
+            },
+            "fitness_card": {
+              "$ref": "#/$defs/artifact"
+            }
           }
         }
       }
@@ -174,16 +229,71 @@
       "type": "string",
       "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
     },
+    "sha256": {
+      "type": "string",
+      "pattern": "^(?!0{64}$)[0-9a-f]{64}$"
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "input_artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "classification"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "classification": {
+          "const": "synthetic_public_fixture"
+        }
+      }
+    },
     "command_result": {
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "operation",
         "command",
         "status",
         "exit_code",
         "summary"
       ],
       "properties": {
+        "operation": {
+          "enum": [
+            "catalog_collect",
+            "catalog_validate",
+            "profile",
+            "catalog_link_card",
+            "card_init",
+            "card_validate"
+          ]
+        },
         "command": {
           "$ref": "#/$defs/non_empty_text"
         },

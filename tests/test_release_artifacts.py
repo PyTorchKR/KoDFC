@@ -28,6 +28,8 @@ write_checksums = release_artifacts.write_checksums
 
 INTEGRATED_SDIST_REQUIRED = {
     "docs/program-evidence.md",
+    "docs/end-to-end-tutorial.md",
+    "examples/end-to-end/nia-aihub-catalog.synthetic.csv",
     "evidence/program/README.md",
     "schemas/adapter-approval-record.schema.json",
     "schemas/external-user-session.schema.json",
@@ -70,6 +72,7 @@ INTEGRATED_WHEEL_REQUIRED = {
 WHEEL_REQUIRED = {
     "kodfc/__init__.py",
     "kodfc/cli.py",
+    "kodfc/catalog_links.py",
     "kodfc/mcp_server.py",
     "kodfc/schemas/acceptance-record.schema.json",
     "kodfc/schemas/dataset-catalog.schema.json",

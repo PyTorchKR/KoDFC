@@ -11,8 +11,14 @@ from pathlib import Path
 from typing import Literal, cast
 
 from kodfc import __version__
-from kodfc.card_template import create_card_draft, default_card_path, write_card_draft
+from kodfc.card_template import (
+    attach_profile_report_to_draft,
+    create_card_draft,
+    default_card_path,
+    write_card_draft,
+)
 from kodfc.catalog import load_catalog, search_catalog
+from kodfc.catalog_links import link_card_in_catalog
 from kodfc.collector_workflow import (
     CollectionWorkflowResult,
     collect_aihub_snapshot_from_file,
@@ -119,6 +125,18 @@ def _catalog_collect_nia_aihub(args: argparse.Namespace) -> int:
     return _emit_collection_result(result, args)
 
 
+def _catalog_link_card(args: argparse.Namespace) -> int:
+    output = Path(cast(str, args.output))
+    link_card_in_catalog(
+        Path(cast(str, args.path)),
+        output,
+        dataset_id=cast(str, args.dataset_id),
+        card_path=cast(str, args.card_path),
+    )
+    print(f"카드 연결 카탈로그 생성: {output}", file=sys.stderr)
+    return 0
+
+
 def _emit_collection_result(
     result: CollectionWorkflowResult,
     args: argparse.Namespace,
@@ -155,6 +173,12 @@ def _card_init(args: argparse.Namespace) -> int:
         reviewer=cast(str, args.reviewer),
         reviewed_at=cast(date, args.reviewed_at),
     )
+    if args.profile_report is not None:
+        draft = attach_profile_report_to_draft(
+            draft,
+            repository_root=service.root,
+            report_path=cast(str, args.profile_report),
+        )
     target = default_card_path(service.root, entry)
     write_card_draft(target, draft, force=cast(bool, args.force))
     relative_target = target.relative_to(service.root).as_posix()
@@ -407,6 +431,24 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     catalog_collect_nia_aihub.set_defaults(handler=_catalog_collect_nia_aihub)
 
+    catalog_link_card = catalog_commands.add_parser(
+        "link-card",
+        help="검증된 카탈로그 항목에 카드 상대경로를 연결한 새 JSONL 생성",
+    )
+    catalog_link_card.add_argument("path", help="검증할 입력 JSONL 카탈로그")
+    catalog_link_card.add_argument("--dataset-id", required=True)
+    catalog_link_card.add_argument(
+        "--card-path",
+        required=True,
+        help="cards/<source-id>/<dataset-id>.yaml 형식의 저장소 상대경로",
+    )
+    catalog_link_card.add_argument(
+        "--output",
+        required=True,
+        help="기존 파일을 덮어쓰지 않고 생성할 새 JSONL",
+    )
+    catalog_link_card.set_defaults(handler=_catalog_link_card)
+
     card = commands.add_parser("card", help="Fitness Card 관리")
     card_commands = card.add_subparsers(dest="card_command", required=True)
     card_validate = card_commands.add_parser("validate", help="YAML/JSON 카드 검증")
@@ -425,6 +467,10 @@ def _build_parser() -> argparse.ArgumentParser:
         type=_iso_date,
         default=date.today(),
         help="초안 생성일(YYYY-MM-DD, 기본 오늘)",
+    )
+    card_init.add_argument(
+        "--profile-report",
+        help=("reports/profiles/<dataset-id>/ 아래의 검증된 공개용 JSON/YAML report를 초안에 연결"),
     )
     card_init.add_argument("--force", action="store_true", help="기존 초안 덮어쓰기")
     card_init.set_defaults(handler=_card_init)

@@ -2,19 +2,28 @@
 
 from __future__ import annotations
 
+import copy
 import os
+import stat
 import tempfile
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 import yaml
 
+from kodfc.artifact_paths import PROFILE_SUFFIXES, inspect_artifact_path
 from kodfc.catalog import CatalogEntry
 from kodfc.errors import KODFCError
-from kodfc.validation import validate_card_file
+from kodfc.validation import (
+    MAX_PROFILE_REPORT_BYTES,
+    parse_and_validate_profile_content,
+    validate_card_file,
+)
 
 FITNESS_CARD_SCHEMA_URI = "https://pytorch.kr/kodfc/schemas/v0.1/fitness-card.schema.json"
+LOCAL_PROFILE_EVIDENCE_ID = "local-profile-report"
 
 
 def create_card_draft(
@@ -138,6 +147,199 @@ def create_card_draft(
             }
         ],
     }
+
+
+def attach_profile_report_to_draft(
+    draft: dict[str, Any],
+    *,
+    repository_root: Path,
+    report_path: str,
+) -> dict[str, Any]:
+    """공개용 로컬 profile report를 새 카드 초안에 보수적으로 연결한다.
+
+    report는 저장소의 `reports/profiles/<dataset-id>/` 안에 있는 일반
+    JSON/YAML 파일이어야 한다. 스키마·교차 불변식, dataset ID, 실행 환경과
+    비공개 기본값을 확인하지 못하면 카드를 생성하지 않는다. 연결한
+    카드는 계속 `draft`이며, 집계 신호를 데이터셋 품질 판정으로 승격하지 않는다.
+    """
+
+    dataset_id_value = draft.get("dataset_id")
+    if not isinstance(dataset_id_value, str):
+        raise KODFCError("CARD_PROFILE_INVALID: 카드에 dataset_id가 없습니다.")
+    dataset_id = dataset_id_value
+    inspected = inspect_artifact_path(
+        report_path,
+        expected_prefix=("reports", "profiles", dataset_id),
+        supported_suffixes=PROFILE_SUFFIXES,
+    )
+    if not inspected.expected_root or not inspected.supported_suffix or inspected.parts is None:
+        raise KODFCError(
+            "CARD_PROFILE_PATH_INVALID: profile report는 "
+            f"reports/profiles/{dataset_id}/ 아래의 JSON/YAML 상대경로여야 합니다."
+        )
+
+    content = _read_repository_text(
+        repository_root,
+        inspected.parts,
+        max_bytes=MAX_PROFILE_REPORT_BYTES,
+    )
+    document, validation = parse_and_validate_profile_content(
+        content,
+        suffix=PurePosixPath(report_path).suffix,
+        error_location="profile_report",
+    )
+    if not validation.is_valid or not isinstance(document, Mapping):
+        raise KODFCError(
+            "CARD_PROFILE_INVALID: profile report가 스키마·의미 검증을 "
+            f"통과하지 못했습니다. 문제 {len(validation.issues)}개"
+        )
+    if document.get("dataset_id") != dataset_id:
+        raise KODFCError("CARD_PROFILE_DATASET_MISMATCH: report와 카드 dataset_id가 다릅니다.")
+    if not isinstance(document.get("execution_environment"), Mapping):
+        raise KODFCError("CARD_PROFILE_INVALID: 저장소 기여 report에 실행 환경이 필요합니다.")
+    if document.get("column_name_mode") != "sha256" or document.get("label_value_mode") != "sha256":
+        raise KODFCError(
+            "CARD_PROFILE_DISCLOSURE_RISK: 공개 카드에는 열 이름과 라벨 값을 "
+            "sha256 모드로 비공개 처리한 report만 연결할 수 있습니다."
+        )
+
+    linked = copy.deepcopy(draft)
+    review = cast(dict[str, Any], linked["review"])
+    evidence = cast(list[dict[str, Any]], review["evidence"])
+    if any(item.get("id") == LOCAL_PROFILE_EVIDENCE_ID for item in evidence):
+        raise KODFCError("CARD_PROFILE_DUPLICATE: 동일한 profile evidence ID가 이미 있습니다.")
+    evidence.append(
+        {
+            "id": LOCAL_PROFILE_EVIDENCE_ID,
+            "type": "local_profile",
+            "description": (
+                "KODFC로 생성한 로컬 집계 report입니다. 자동 연결은 사람의 "
+                "원본·이용조건·결과 해석 검토를 대신하지 않습니다."
+            ),
+            "uri": report_path,
+        }
+    )
+    review["level"] = "local_profile"
+    limitations = cast(list[str], review["limitations"])
+    limitations.append("로컬 profile report를 연결했지만 카드는 여전히 사람 검토 전 초안입니다.")
+
+    sampling = document.get("sampling")
+    sampling_mapping = cast(Mapping[str, Any], sampling) if isinstance(sampling, Mapping) else {}
+    duplicate_signal = document.get("duplicate_signal")
+    duplicate_mapping = (
+        cast(Mapping[str, Any], duplicate_signal) if isinstance(duplicate_signal, Mapping) else {}
+    )
+    linked["data_profile"] = {
+        "scope": "local_sample",
+        "sample_strategy": sampling_mapping.get("strategy"),
+        "sample_size": sampling_mapping.get("analyzed_size"),
+        "observations": [
+            _profile_observation("profile_file_count", document.get("file_count"), "files"),
+            _profile_observation("profile_record_count", document.get("record_count"), "records"),
+            _profile_observation(
+                "profile_total_size_bytes", document.get("total_size_bytes"), "bytes"
+            ),
+            _profile_observation(
+                "profile_invalid_record_count",
+                document.get("invalid_record_count"),
+                "records",
+            ),
+            _profile_observation(
+                "profile_exact_duplicate_count",
+                duplicate_mapping.get("duplicate_record_count"),
+                "records",
+            ),
+        ],
+    }
+    linked["quality_signals"] = {
+        "status": "partially_verified",
+        "summary": (
+            "연결된 로컬 report의 결정적 집계만 확인했습니다. 자동 집계는 데이터셋의 "
+            "종합 품질 판정이나 순위가 아닙니다."
+        ),
+        "findings": [],
+    }
+    return linked
+
+
+def _profile_observation(name: str, value: object, unit: str) -> dict[str, Any]:
+    if not isinstance(value, (int, float, str, bool)) and value is not None:
+        raise KODFCError("CARD_PROFILE_INVALID: report 집계 값의 형식이 올바르지 않습니다.")
+    return {
+        "name": name,
+        "value": value,
+        "unit": unit,
+        "method": "KODFC profile report 집계",
+        "evidence_refs": [LOCAL_PROFILE_EVIDENCE_ID],
+    }
+
+
+def _read_repository_text(
+    repository_root: Path,
+    parts: tuple[str, ...],
+    *,
+    max_bytes: int,
+) -> str:
+    """저장소 루트 FD에 고정해 symlink 없이 일반 파일을 한 번 읽는다."""
+
+    directory_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_DIRECTORY", 0)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    descriptors: list[int] = []
+    try:
+        current = os.open(repository_root.resolve(strict=True), directory_flags)
+        descriptors.append(current)
+        for part in parts[:-1]:
+            current = os.open(part, directory_flags | nofollow, dir_fd=current)
+            descriptors.append(current)
+        file_descriptor = os.open(parts[-1], os.O_RDONLY | nofollow, dir_fd=current)
+        descriptors.append(file_descriptor)
+        opened = os.fstat(file_descriptor)
+        if not stat.S_ISREG(opened.st_mode):
+            raise KODFCError("CARD_PROFILE_INVALID: profile report는 일반 파일이어야 합니다.")
+        if opened.st_size > max_bytes:
+            raise KODFCError(
+                f"CARD_PROFILE_TOO_LARGE: profile report는 {max_bytes}바이트를 초과할 수 없습니다."
+            )
+        payload = bytearray()
+        while len(payload) <= max_bytes:
+            chunk = os.read(file_descriptor, min(1024 * 1024, max_bytes + 1 - len(payload)))
+            if not chunk:
+                break
+            payload.extend(chunk)
+        finished = os.fstat(file_descriptor)
+        opened_state = (
+            opened.st_dev,
+            opened.st_ino,
+            opened.st_mode,
+            opened.st_size,
+            opened.st_mtime_ns,
+        )
+        finished_state = (
+            finished.st_dev,
+            finished.st_ino,
+            finished.st_mode,
+            finished.st_size,
+            finished.st_mtime_ns,
+        )
+        if opened_state != finished_state:
+            raise KODFCError("CARD_PROFILE_INVALID: profile report가 읽는 중 변경되었습니다.")
+        if len(payload) > max_bytes:
+            raise KODFCError(
+                f"CARD_PROFILE_TOO_LARGE: profile report는 {max_bytes}바이트를 초과할 수 없습니다."
+            )
+        return bytes(payload).decode("utf-8")
+    except KODFCError:
+        raise
+    except (OSError, UnicodeDecodeError) as error:
+        raise KODFCError(
+            "CARD_PROFILE_INVALID: profile report를 안전한 UTF-8 일반 파일로 읽을 수 없습니다."
+        ) from error
+    finally:
+        for descriptor in reversed(descriptors):
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
 
 
 def default_card_path(repository_root: Path, entry: CatalogEntry) -> Path:

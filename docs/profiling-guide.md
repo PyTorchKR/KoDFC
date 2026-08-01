@@ -156,6 +156,23 @@ JSON/YAML에 실제 라벨을 포함할 수 있으므로 공개 보고서에는 
 잘못되면 `PROFILE_DATASET_ID_INVALID` 오류로 실행을 중단합니다. 지정한 ID는 JSON·YAML·
 Markdown과 재현 명령에 함께 기록됩니다.
 
+저장소에 기여할 공개용 JSON/YAML report는 같은 dataset ID의
+`reports/profiles/<dataset-id>/` 아래에 두고 새 카드 초안에 연결할 수 있습니다.
+
+```bash
+uv run kodfc card init \
+  --repository-root . \
+  --dataset-id <dataset-id> \
+  --reviewer <human-reviewer> \
+  --profile-report reports/profiles/<dataset-id>/profile.json
+```
+
+명령은 report의 스키마·집계 불변식, dataset ID, 실행 환경, 열·라벨
+`sha256` 모드와 no-follow 저장소 경로를 검증합니다. 초안은 실제 로컬
+집계를 연결했음을 반영해 `review.level: local_profile`로 생성되지만,
+사람 검토 전이므로 `review.status: draft`를 유지합니다. 자동 연결은 실제
+데이터 승인, 결과 해석, 로드맵 수량을 대신하지 않습니다.
+
 프로파일러는 같은 권한의 다른 프로세스가 출력 디렉터리를 동시에 `rename`하는 상황에서도
 기존 파일을 교체하지 않는 no-clobber 게시를 사용합니다. 다만 그런 프로세스는 새 출력이
 생성될 디렉터리 자체를 이동할 수 있으므로, 출력 위치까지 신뢰 경계를 넘어 보장해야 하는

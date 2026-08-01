@@ -52,11 +52,21 @@ fixture를 통과한 구현은 **승인 후보**일 뿐이며 실제 사람 reco
 - maintainer reviewer·owner와 다른 participant의 identity·역할
 - `external_to_maintainers` 관계와 `clean_room` scenario, 한 개 이상의 task
 - OS·architecture·Python·설치 방법과 clean checkout 환경
-- 실제 실행 command, 결과, exit code와 요약
+- 고정 튜토리얼·합성 input의 저장소 경로와 SHA-256
+- catalog·profile report·Fitness Card 출력의 안전한 상대경로와 SHA-256
+- `catalog_collect` → `catalog_validate` → `profile` → `catalog_link_card` →
+  `card_init` → `card_validate` 순서의 실제 command, 결과, exit code와 요약
 - 각 finding의 disposition과 설명; finding이 없었다면 빈 배열
 - 사람 reviewer·owner, 검토 시각과 공개 evidence URL
 
-`passed` command는 exit code 0, `failed`는 0이 아닌 exit code여야 합니다. participant,
+session 수량으로 인정할 workflow의 여섯 command는 모두 exit code 0이어야 합니다.
+명령은 허용된 `kodfc` 접두사와 정확한 순서를 사용하고 `--dataset-id`를
+workflow와 일치시켜야 합니다. shell 연산자, 명령 치환, 상위 경로와 `uv run`으로
+설치본 실행을 대체하는 기록은 거부합니다. 고정 문서와 input SHA는 현재
+저장소 파일을 no-follow로 다시 읽어 대조합니다. 실제 절차와 종료 코드 표는
+[clean-room 튜토리얼](end-to-end-tutorial.md)에 있습니다.
+
+participant,
 reviewer와 owner에 bot·automation·Codex 같은 자동화 식별자를 사용할 수 없습니다. 스키마의
 `relationship` 선언만으로 독립성을 인증하지 않으므로 evidence URL과 실제 session 기록을 PR에서
 확인해야 합니다.

@@ -64,5 +64,9 @@
 - 배포 snapshot에서 repository status·acceptance audit·program evidence status를
   재실행하는 CI gate
 - 실제 owner·URL·tag를 미지정으로 유지하는 릴리스·제한·유지보수·보안 정책 골격
+- 수집 초안에 카드 경로를 no-clobber로 연결하고 공개용 profile report를
+  `draft` Fitness Card에 보수적으로 연결하는 CLI
+- 합성 input으로 collect → validate → profile → card 연결을 실행하는
+  clean-room 튜토리얼과 완전 workflow·artifact SHA를 요구하는 외부 session 검증
 - 테스트, 문서, GitHub 기여 템플릿
 - `v0.1` 지원 범위, 월별 acceptance gate와 `v0.2` 이후 범위 명확화

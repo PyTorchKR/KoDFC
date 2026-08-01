@@ -41,6 +41,21 @@ uv run kodfc catalog collect-nia-aihub \
 --existing-catalog catalog/datasets.jsonl
 ```
 
+수집 초안에 Fitness Card 경로를 연결할 때는 입력을 제자리에서 바꾸지
+않는 `link-card`를 사용합니다.
+
+```bash
+uv run kodfc catalog link-card /tmp/collected.jsonl \
+  --dataset-id aihub-999999930 \
+  --card-path cards/aihub/aihub-999999930.yaml \
+  --output /tmp/linked.jsonl
+```
+
+`card_path`는 `cards/<source-id>/<dataset-id>.yaml` 형식이어야 하며 출력이 이미
+있으면 덮어쓰지 않습니다. 명령은 출처·이용 조건·상태·사람 검토 필드를
+추론하거나 승격하지 않습니다. 전체 연결 예제는
+[clean-room 튜토리얼](end-to-end-tutorial.md)을 참고하세요.
+
 한 레코드라도 실패하면 기본적으로 결과를 생성하지 않습니다. 성공한 항목만 별도로
 검토하려는 경우에만 `--allow-partial`을 사용합니다. 부분 결과의 오류 코드와 레코드
 번호는 표준 오류로 출력되지만 원시 레코드 값은 출력하지 않습니다.

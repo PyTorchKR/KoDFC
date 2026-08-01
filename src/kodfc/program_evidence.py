@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -196,7 +197,11 @@ def validate_program_evidence(repository_root: Path) -> ProgramEvidenceReport:
         path=EXTERNAL_SESSION_PATH,
         schema_name="external-user-session",
         identity_field="session_id",
-        semantic_validator=_validate_external_session,
+        semantic_validator=lambda record, location: _validate_external_session(
+            repository_root,
+            record,
+            location,
+        ),
         semantic_key_factory=_external_session_semantic_key,
         semantic_key_label="외부 사용자 session 핵심 증거",
     )
@@ -494,6 +499,7 @@ def _validate_adapter_record(
 
 
 def _validate_external_session(
+    repository_root: Path,
     record: Mapping[str, Any],
     location: str,
 ) -> list[ValidationIssue]:
@@ -546,6 +552,7 @@ def _validate_external_session(
         allow_not_run=False,
         issues=issues,
     )
+    _validate_cleanroom_workflow(repository_root, record, location=location, issues=issues)
     finding_ids: set[str] = set()
     for index, finding_object in enumerate(cast(list[object], record["findings"])):
         finding = cast(Mapping[str, Any], finding_object)
@@ -565,6 +572,258 @@ def _validate_external_session(
                 issues=issues,
             )
     return issues
+
+
+_CLEANROOM_OPERATIONS: Final = (
+    "catalog_collect",
+    "catalog_validate",
+    "profile",
+    "catalog_link_card",
+    "card_init",
+    "card_validate",
+)
+_COMMAND_PREFIXES: Final[dict[str, tuple[str, ...]]] = {
+    "catalog_collect": ("kodfc", "catalog", "collect-nia-aihub"),
+    "catalog_validate": ("kodfc", "catalog", "validate"),
+    "profile": ("kodfc", "profile"),
+    "catalog_link_card": ("kodfc", "catalog", "link-card"),
+    "card_init": ("kodfc", "card", "init"),
+    "card_validate": ("kodfc", "card", "validate"),
+}
+_REQUIRED_COMMAND_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
+    "catalog_collect": ("--collected-at", "--output"),
+    "catalog_validate": (),
+    "profile": ("--allowed-root", "--dataset-id", "--output-format", "--output"),
+    "catalog_link_card": ("--dataset-id", "--card-path", "--output"),
+    "card_init": ("--repository-root", "--dataset-id", "--reviewer", "--profile-report"),
+    "card_validate": (),
+}
+_FORBIDDEN_CLEANROOM_OPTIONS: Final = frozenset(
+    {
+        "--allow-partial",
+        "--force",
+        "--include-column-names",
+        "--include-label-values",
+    }
+)
+_UNSAFE_COMMAND_TEXT: Final = re.compile(r"[;|&><`$\r\n]")
+
+
+def _validate_cleanroom_workflow(
+    repository_root: Path,
+    record: Mapping[str, Any],
+    *,
+    location: str,
+    issues: list[ValidationIssue],
+) -> None:
+    workflow = cast(Mapping[str, Any], record["workflow"])
+    tutorial = cast(Mapping[str, Any], workflow["tutorial"])
+    input_artifact = cast(Mapping[str, Any], workflow["input"])
+    outputs = cast(Mapping[str, Any], workflow["outputs"])
+
+    _validate_committed_workflow_artifact(
+        repository_root,
+        tutorial,
+        expected_path="docs/end-to-end-tutorial.md",
+        location=f"{location}:workflow.tutorial",
+        issues=issues,
+    )
+    input_path = input_artifact.get("path")
+    input_parts = _safe_relative_parts(input_path) if isinstance(input_path, str) else None
+    if (
+        input_parts is None
+        or input_parts[:2] != ("examples", "end-to-end")
+        or ".synthetic." not in input_parts[-1]
+    ):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:workflow.input.path",
+                message=(
+                    "clean-room 입력은 examples/end-to-end/ 아래의 .synthetic. "
+                    "고정 fixture여야 합니다."
+                ),
+            )
+        )
+    elif isinstance(input_path, str):
+        _validate_committed_workflow_artifact(
+            repository_root,
+            input_artifact,
+            expected_path=input_path,
+            location=f"{location}:workflow.input",
+            issues=issues,
+        )
+
+    output_rules = {
+        "catalog": ({".jsonl"}, ("catalog",)),
+        "profile_report": ({".json", ".yaml", ".yml"}, ("reports", "profiles")),
+        "fitness_card": ({".json", ".yaml", ".yml"}, ("cards",)),
+    }
+    output_paths: list[str] = []
+    for name, (suffixes, output_prefix) in output_rules.items():
+        artifact = cast(Mapping[str, Any], outputs[name])
+        path_value = artifact.get("path")
+        parts = _safe_relative_parts(path_value) if isinstance(path_value, str) else None
+        valid = (
+            parts is not None and PurePosixPath(cast(str, path_value)).suffix.casefold() in suffixes
+        )
+        if valid and output_prefix is not None and parts is not None:
+            valid = parts[: len(output_prefix)] == output_prefix
+        if not valid:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:workflow.outputs.{name}.path",
+                    message=f"{name} 출력은 허용된 저장소 상대경로와 확장자를 사용해야 합니다.",
+                )
+            )
+        elif isinstance(path_value, str):
+            output_paths.append(path_value)
+    if len(output_paths) != len(set(output_paths)):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:workflow.outputs",
+                message="clean-room 출력 artifact 경로는 서로 달라야 합니다.",
+            )
+        )
+
+    dataset_id = cast(str, workflow["dataset_id"])
+    expected_profile_prefix = f"reports/profiles/{dataset_id}/"
+    expected_card_prefix = "cards/"
+    profile_path = cast(Mapping[str, Any], outputs["profile_report"])["path"]
+    card_path = cast(Mapping[str, Any], outputs["fitness_card"])["path"]
+    if isinstance(profile_path, str) and not profile_path.startswith(expected_profile_prefix):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:workflow.outputs.profile_report.path",
+                message="profile report 경로의 dataset 디렉터리가 workflow.dataset_id와 다릅니다.",
+            )
+        )
+    if isinstance(card_path, str) and (
+        not card_path.startswith(expected_card_prefix)
+        or PurePosixPath(card_path).stem != dataset_id
+    ):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:workflow.outputs.fitness_card.path",
+                message="Fitness Card 파일명이 workflow.dataset_id와 다릅니다.",
+            )
+        )
+
+    commands = cast(list[Mapping[str, Any]], record["commands"])
+    operations = tuple(cast(str, command["operation"]) for command in commands)
+    if operations != _CLEANROOM_OPERATIONS:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:commands",
+                message=(
+                    "clean-room command는 catalog_collect → catalog_validate → profile → "
+                    "catalog_link_card → card_init → card_validate 순서로 각각 한 번 "
+                    "실행해야 합니다."
+                ),
+            )
+        )
+    for index, command in enumerate(commands):
+        operation = cast(str, command["operation"])
+        raw = cast(str, command["command"])
+        if command["status"] != "passed" or command["exit_code"] != 0:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:commands.{index}.status",
+                    message=(
+                        "인정할 clean-room workflow의 모든 command는 종료 코드 0으로 "
+                        "통과해야 합니다."
+                    ),
+                )
+            )
+        tokens = _safe_command_tokens(raw)
+        command_prefix = _COMMAND_PREFIXES.get(operation)
+        if (
+            tokens is None
+            or command_prefix is None
+            or tuple(tokens[: len(command_prefix)]) != command_prefix
+        ):
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:commands.{index}.command",
+                    message=f"{operation} command가 허용된 kodfc CLI 형식과 일치하지 않습니다.",
+                )
+            )
+            continue
+        missing_options = [
+            option
+            for option in _REQUIRED_COMMAND_OPTIONS[operation]
+            if _command_option(tokens, option) is None
+        ]
+        forbidden_options = sorted(_FORBIDDEN_CLEANROOM_OPTIONS.intersection(tokens))
+        if missing_options or forbidden_options:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:commands.{index}.command",
+                    message=(
+                        f"{operation} command의 필수 옵션이 누락되었거나 "
+                        "clean-room에서 금지된 공개·덮어쓰기 옵션이 있습니다."
+                    ),
+                )
+            )
+        if operation in {"profile", "card_init", "catalog_link_card"}:
+            recorded_dataset = _command_option(tokens, "--dataset-id")
+            if recorded_dataset != dataset_id:
+                issues.append(
+                    ValidationIssue(
+                        location=f"{location}:commands.{index}.command",
+                        message=(
+                            f"{operation} command의 --dataset-id가 workflow.dataset_id와 다릅니다."
+                        ),
+                    )
+                )
+
+
+def _validate_committed_workflow_artifact(
+    repository_root: Path,
+    artifact: Mapping[str, Any],
+    *,
+    expected_path: str,
+    location: str,
+    issues: list[ValidationIssue],
+) -> None:
+    _, payload, read_issue = _read_repository_file(
+        repository_root,
+        expected_path,
+        max_bytes=MAX_ARTIFACT_BYTES,
+    )
+    if read_issue is not None or payload is None:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.path",
+                message="clean-room 고정 artifact를 저장소에서 안전하게 확인할 수 없습니다.",
+            )
+        )
+        return
+    if hashlib.sha256(payload).hexdigest() != artifact.get("sha256"):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.sha256",
+                message="기록한 SHA-256이 현재 저장소 artifact와 일치하지 않습니다.",
+            )
+        )
+
+
+def _safe_command_tokens(command: str) -> list[str] | None:
+    if _UNSAFE_COMMAND_TEXT.search(command) or "../" in command or command.startswith("../"):
+        return None
+    try:
+        tokens = shlex.split(command, posix=True)
+    except ValueError:
+        return None
+    if not tokens or any(token in {".", ".."} for token in tokens):
+        return None
+    return tokens
+
+
+def _command_option(tokens: list[str], name: str) -> str | None:
+    matches = [index for index, token in enumerate(tokens) if token == name]
+    if len(matches) != 1 or matches[0] + 1 >= len(tokens):
+        return None
+    return tokens[matches[0] + 1]
 
 
 def _validate_monthly_gate(

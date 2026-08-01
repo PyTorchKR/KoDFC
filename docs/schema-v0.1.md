@@ -156,6 +156,11 @@ acceptance와 별도 스키마를 사용합니다.
 무효화하고, monthly gate 한 행이라도 무효면 최신 gate 월·수량은 제공하지 않습니다. 자세한
 규칙은 [지원 프로그램 증거 문서](program-evidence.md)를 참고하세요.
 
+`external-user-session`은 단일 임의 command를 성공 세션으로 세지 않습니다.
+저장소에 고정된 튜토리얼·합성 input SHA와
+`collect → validate → profile → catalog link → card init → card validate` 순서,
+출력 catalog·report·card 경로와 SHA를 모두 요구합니다.
+
 ## 버전 관리
 
 `schema_version`은 현재 `0.1.0`입니다. 기존 필드를 제거하거나 의미를 바꾸는 변경은
@@ -232,6 +237,18 @@ catalog·card·profile·acceptance 문서 형식은 바뀌지 않습니다. 파�
 새 ledger를 추가하면 schema 형식뿐 아니라 로컬 Git tag·remote, 고정 remote matrix SHA,
 `dist/` 세 파일과 재다운로드 checksum, 독립 사람 승인이라는 보수적 의미 제약을 모두
 통과해야 합니다. 자세한 규칙은 [게시 릴리스 증거](release-evidence.md)를 참고하세요.
+
+### External session clean-room workflow 호환성
+
+2026-08-01부터 `external-user-session` v0.1의 `workflow`와 command `operation`이
+필수입니다. 이는 실제 ledger가 없는 개발 단계에서 임의 한 명령을 외부
+사용성 gate로 잘못 세지 않도록 수락 계약을 구체화한 변경입니다.
+
+이전 스키마 초안으로 작성한 session JSON은 새 검증기에서 거부됩니다.
+공개된 외부 session record는 아직 없었으므로 자동 마이그레이션하거나 가상
+증거를 추가하지 않습니다. 실제 외부 사용자가
+[clean-room 튜토리얼](end-to-end-tutorial.md)을 새 환경에서 완료한 뒤 실제
+명령·산출물 SHA·사람 검토를 기록해야 합니다.
 
 ## 의미 검증
 

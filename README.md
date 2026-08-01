@@ -23,6 +23,8 @@ KODFC는 데이터셋에 단일 점수나 순위를 부여하지 않습니다. �
 - 저장된 AIHub 고정 snapshot을 읽는 전용 offline adapter와 CLI
 - NIA가 공공데이터포털에 공개한 AIHub 데이터셋 정보 CSV의 고정 형식 offline adapter
 - 검증된 카탈로그 항목에서 사람이 검토할 Fitness Card 초안을 만드는 CLI
+- 카탈로그에 카드 경로를 no-clobber로 연결하고 공개용 profile report를
+  카드 초안에 보수적으로 연결하는 clean-room workflow
 - 중복 ID, 분류체계 참조, 카드 경로·ID와 근거 참조를 확인하는 의미 검증
 - 출처·모달리티·태스크·검색어 기반 카탈로그 검색
 - JSONL·CSV·TSV·TXT를 읽기 전용으로 분석하는 결정적 로컬 프로파일러
@@ -82,10 +84,11 @@ kodfc schema show pytorch-run-report
 kodfc catalog collect <metadata.json|csv> --config <mapping.yaml> --collected-at YYYY-MM-DD
 kodfc catalog collect-aihub <snapshot.json|csv> --format <json|csv> --collected-at YYYY-MM-DD
 kodfc catalog collect-nia-aihub <official.csv> --collected-at YYYY-MM-DD [--encoding utf-8-sig|cp949]
+kodfc catalog link-card <catalog.jsonl> --dataset-id <id> --card-path <path> --output <new.jsonl>
 kodfc catalog validate <catalog.jsonl>
 kodfc catalog search <catalog.jsonl> [filters]
 kodfc card validate <card.yaml>
-kodfc card init --repository-root <path> --dataset-id <id> --reviewer <name>
+kodfc card init --repository-root <path> --dataset-id <id> --reviewer <name> [--profile-report <path>]
 kodfc profile <input> --allowed-root <path> [limits/output options]
 kodfc repository status --repository-root <path>
 kodfc repository audit --repository-root <path>
@@ -194,7 +197,10 @@ uv run kodfc profile sample.csv \
 ```
 
 설정 형식과 안전 경계는 [수집 가이드](docs/collection-guide.md)와
-[프로파일링 가이드](docs/profiling-guide.md)를 참고하세요.
+[프로파일링 가이드](docs/profiling-guide.md)를 참고하세요. 처음부터 연결된
+합성 예제를 실행하려면
+[collect → validate → profile → card 클린룸 튜토리얼](docs/end-to-end-tutorial.md)을
+따르세요.
 
 ## 데이터 이용 원칙
 

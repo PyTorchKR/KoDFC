@@ -30,6 +30,10 @@ ID만 바꾼 같은 승인이나 session은 별도 수량이 아닙니다. adapt
 artifact 지문과 session의 날짜·정규화 participant·commit·review URL을 의미 중복 키로
 검사합니다. monthly gate 파일에 무효 행이 하나라도 있으면 최신 gate 월·수량은 `null`로
 보고하며 부분적으로 유효한 행을 교차 수량 근거로 사용하지 않습니다.
+외부 session은 단일 임의 command로 인정하지 않으며, 고정된
+[clean-room 튜토리얼](../../docs/end-to-end-tutorial.md)과 합성 input SHA,
+collect·validate·profile·catalog link·card init·card validate 명령 전체와 출력
+artifact SHA를 모두 요구합니다.
 
 릴리스 record는 실제 `v0.1.0` 같은 로컬 tag와 commit, 일치하는 HTTPS Git remote,
 `remote-ci-matrix.json` 지문, 재다운로드한 `dist/`의 wheel·sdist·`SHA256SUMS`, release owner와

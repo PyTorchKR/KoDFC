@@ -55,6 +55,8 @@ _REQUIRED_SDIST_FILES = frozenset(
         "catalog/sources.yaml",
         "catalog/taxonomy.yaml",
         "docs/program-evidence.md",
+        "docs/end-to-end-tutorial.md",
+        "examples/end-to-end/nia-aihub-catalog.synthetic.csv",
         "examples/pytorch/README.md",
         "evidence/program/README.md",
         "docs/known-limitations.md",
@@ -77,6 +79,7 @@ _REQUIRED_WHEEL_FILES = frozenset(
     {
         "kodfc/__init__.py",
         "kodfc/cli.py",
+        "kodfc/catalog_links.py",
         "kodfc/execution_evidence.py",
         "kodfc/mcp_server.py",
         "kodfc/program_evidence.py",
