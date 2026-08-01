@@ -1019,8 +1019,11 @@ def _parse_cleanroom_command(
             if index + 1 >= len(remainder):
                 return None, f"옵션 {token}의 값이 없습니다."
             value = remainder[index + 1]
-            if value.startswith("--"):
-                return None, f"옵션 {token}의 값이 없습니다."
+            negative_seed = (
+                token == "--seed" and re.fullmatch(r"-[0-9]+", value) is not None and int(value) < 0
+            )
+            if value.startswith("-") and not negative_seed:
+                return None, f"옵션 {token}의 값으로 help나 다른 옵션을 사용할 수 없습니다."
             options[token] = value
             index += 2
             continue

@@ -669,6 +669,16 @@ def test_external_session_rejects_unscoped_or_shell_commands(
             "kodfc profile /etc/passwd --allowed-root / --dataset-id aihub-999999930 "
             "--output-format json --output reports/profiles/aihub-999999930/profile.json"
         ),
+        (
+            "kodfc profile catalog.synthetic.csv --allowed-root input "
+            "--dataset-id aihub-999999930 --output-format json "
+            "--output reports/profiles/aihub-999999930/profile.json --label-column -h"
+        ),
+        (
+            "kodfc profile catalog.synthetic.csv --allowed-root input "
+            "--dataset-id aihub-999999930 --output-format json "
+            "--output reports/profiles/aihub-999999930/profile.json --seed --help"
+        ),
     ],
 )
 def test_external_session_rejects_help_unknown_duplicate_missing_and_absolute_arguments(
@@ -683,6 +693,20 @@ def test_external_session_rejects_help_unknown_duplicate_missing_and_absolute_ar
 
     assert not report.is_valid
     assert report.external_user_sessions.accepted_count == 0
+
+
+def test_cleanroom_command_parser_allows_only_a_negative_integer_as_dash_prefixed_value() -> None:
+    command = (
+        "kodfc profile catalog.synthetic.csv --allowed-root input "
+        "--dataset-id aihub-999999930 --output-format json "
+        "--output reports/profiles/aihub-999999930/profile.json --seed -17"
+    )
+
+    parsed, error = evidence_module._parse_cleanroom_command("profile", command)
+
+    assert error is None
+    assert parsed is not None
+    assert parsed.options["--seed"] == "-17"
 
 
 @pytest.mark.parametrize(
