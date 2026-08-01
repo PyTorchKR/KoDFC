@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, cast
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult, unquote, urlsplit
 
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -397,6 +397,9 @@ def _validated_reference(
         or parsed.scheme.casefold() != "https"
         or parsed.query
         or parsed.fragment
+        or unquote(parsed.path) != parsed.path
+        or "//" in parsed.path
+        or "\\" in parsed.path
         or _is_reserved_host(hostname)
         or _is_generic_path(parsed.path)
     ):
@@ -447,9 +450,8 @@ def _check_repository_reference(
     if repository_path.endswith(".git"):
         repository_path = repository_path[:-4]
     if (
-        reference.hostname is None
-        or repository.hostname is None
-        or reference.hostname.casefold().rstrip(".") != repository.hostname.casefold().rstrip(".")
+        _reference_authority(reference) is None
+        or _reference_authority(reference) != _reference_authority(repository)
         or not reference.path.startswith(f"{repository_path}/")
     ):
         issues.append(
@@ -493,10 +495,20 @@ def _is_repository_path(path: str) -> bool:
 
 
 def _reference_identity(reference: SplitResult) -> str:
-    hostname = (reference.hostname or "").casefold().rstrip(".")
-    port = reference.port
-    authority = hostname if port in {None, 443} else f"{hostname}:{port}"
+    authority = _reference_authority(reference) or ""
     return f"https://{authority}{reference.path.rstrip('/')}"
+
+
+def _reference_authority(reference: SplitResult) -> str | None:
+    hostname = reference.hostname
+    if hostname is None:
+        return None
+    normalized_hostname = hostname.casefold().rstrip(".")
+    try:
+        port = reference.port
+    except ValueError:
+        return None
+    return normalized_hostname if port in {None, 443} else f"{normalized_hostname}:{port}"
 
 
 def _is_human_identity(value: object) -> bool:

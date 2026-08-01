@@ -105,7 +105,10 @@ def test_matrix_rejects_incomplete_or_unlinked_cells(tmp_path: Path, mutation: s
         ("repository_url", "https://example.com/owner/repository"),
         ("repository_url", "http://github.com/pytorchkr/KoDFC"),
         ("repository_url", "https://127.0.0.1/pytorchkr/KoDFC"),
+        ("repository_url", "https://github.com/%6fwner/project"),
+        ("repository_url", "https://github.com/pytorchkr//KoDFC"),
         ("ci_url", "https://github.com/pytorchkr/KoDFC/actions/runs/101"),
+        ("ci_url", "https://github.com:444/pytorchkr/KoDFC/actions/runs/101/job/1001"),
         ("ci_url", "https://github.com/example-owner/KoDFC/actions/runs/101/job/1001"),
         (
             "ci_url",
