@@ -172,6 +172,7 @@ def test_ci_workflow_runs_every_canonical_quality_command() -> None:
 
     for command in REQUIRED_QUALITY_COMMANDS.values():
         assert command in workflow
+    assert "uv run kodfc evidence remote-ci --repository-root ." in workflow
 
 
 @pytest.mark.parametrize(

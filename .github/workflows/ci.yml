@@ -57,6 +57,7 @@ jobs:
         run: |
           uv run kodfc repository audit --repository-root .
           uv run kodfc evidence status --repository-root .
+          uv run kodfc evidence remote-ci --repository-root .
 
       - name: 배포 아티팩트 빌드
         run: uv build --no-build-isolation --offline
