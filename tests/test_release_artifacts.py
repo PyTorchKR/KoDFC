@@ -26,6 +26,14 @@ main = release_artifacts.main
 verify_checksums = release_artifacts.verify_checksums
 write_checksums = release_artifacts.write_checksums
 
+INTEGRATED_SDIST_REQUIRED = {
+    "docs/program-evidence.md",
+    "evidence/program/README.md",
+    "schemas/adapter-approval-record.schema.json",
+    "schemas/external-user-session.schema.json",
+    "schemas/monthly-gate-manifest.schema.json",
+    "schemas/pytorch-run-report.schema.json",
+}
 SDIST_REQUIRED = {
     "CHANGELOG.md",
     "README.md",
@@ -49,6 +57,15 @@ SDIST_REQUIRED = {
     "schemas/profile-report.schema.json",
     "scripts/release_artifacts.py",
     "scripts/smoke_installed_mcp.py",
+} | INTEGRATED_SDIST_REQUIRED
+INTEGRATED_WHEEL_REQUIRED = {
+    "kodfc/execution_evidence.py",
+    "kodfc/program_evidence.py",
+    "kodfc/pytorch_run_invariants.py",
+    "kodfc/schemas/adapter-approval-record.schema.json",
+    "kodfc/schemas/external-user-session.schema.json",
+    "kodfc/schemas/monthly-gate-manifest.schema.json",
+    "kodfc/schemas/pytorch-run-report.schema.json",
 }
 WHEEL_REQUIRED = {
     "kodfc/__init__.py",
@@ -62,7 +79,7 @@ WHEEL_REQUIRED = {
     "kodfc-0.1.0.dist-info/RECORD",
     "kodfc-0.1.0.dist-info/WHEEL",
     "kodfc-0.1.0.dist-info/entry_points.txt",
-}
+} | INTEGRATED_WHEEL_REQUIRED
 
 
 def _write_dist_artifacts(dist_dir: Path) -> tuple[Path, Path]:
@@ -200,6 +217,22 @@ def test_checksum_writer_rejects_artifact_symlink(tmp_path: Path) -> None:
         write_checksums(dist_dir)
 
 
+def test_checksum_writer_rejects_oversized_physical_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dist_dir = tmp_path / "dist"
+    wheel, sdist = _write_dist_artifacts(dist_dir)
+    wheel.write_bytes(wheel.read_bytes() + b"trailing bytes")
+    monkeypatch.setattr(
+        release_artifacts,
+        "MAX_ARCHIVE_PHYSICAL_BYTES",
+        sdist.stat().st_size,
+    )
+
+    with pytest.raises(ReleaseArtifactError, match="실제 크기"):
+        write_checksums(dist_dir)
+
+
 def test_sdist_inspection_and_safe_extraction(tmp_path: Path) -> None:
     sdist = tmp_path / "kodfc-0.1.0.tar.gz"
     _write_sdist(sdist)
@@ -215,6 +248,17 @@ def test_sdist_inspection_and_safe_extraction(tmp_path: Path) -> None:
 def test_sdist_inspection_rejects_missing_package_content(tmp_path: Path) -> None:
     sdist = tmp_path / "kodfc-0.1.0.tar.gz"
     _write_sdist(sdist, omit=frozenset({"reports/README.md"}))
+
+    with pytest.raises(ReleaseArtifactError, match="sdist 필수 파일"):
+        inspect_sdist(sdist)
+
+
+@pytest.mark.parametrize("required_path", sorted(INTEGRATED_SDIST_REQUIRED))
+def test_sdist_inspection_requires_integrated_evidence_content(
+    tmp_path: Path, required_path: str
+) -> None:
+    sdist = tmp_path / "kodfc-0.1.0.tar.gz"
+    _write_sdist(sdist, omit=frozenset({required_path}))
 
     with pytest.raises(ReleaseArtifactError, match="sdist 필수 파일"):
         inspect_sdist(sdist)
@@ -249,6 +293,73 @@ def test_sdist_inspection_rejects_link_and_duplicate_members(tmp_path: Path) -> 
         inspect_sdist(duplicate_sdist)
 
 
+def test_sdist_inspection_rejects_physical_trailing_data_over_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdist = tmp_path / "kodfc-0.1.0.tar.gz"
+    _write_sdist(sdist)
+    original_size = sdist.stat().st_size
+    with sdist.open("ab") as stream:
+        stream.write(b"trailing-data-that-is-not-a-member")
+    monkeypatch.setattr(release_artifacts, "MAX_ARCHIVE_PHYSICAL_BYTES", original_size)
+
+    with pytest.raises(ReleaseArtifactError, match="실제 크기"):
+        inspect_sdist(sdist)
+
+
+def test_sdist_inspection_rechecks_physical_size_after_safe_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdist = tmp_path / "kodfc-0.1.0.tar.gz"
+    _write_sdist(sdist)
+    monkeypatch.setattr(release_artifacts, "_precheck_archive_path", lambda _: None)
+    monkeypatch.setattr(
+        release_artifacts,
+        "MAX_ARCHIVE_PHYSICAL_BYTES",
+        sdist.stat().st_size - 1,
+    )
+
+    with pytest.raises(ReleaseArtifactError, match="실제 크기"):
+        inspect_sdist(sdist)
+
+
+def test_sdist_inspection_rejects_casefold_directory_collision(tmp_path: Path) -> None:
+    sdist = tmp_path / "kodfc-0.1.0.tar.gz"
+    first, first_content = _tar_entry("kodfc-0.1.0/CaseDir/first.txt")
+    second, second_content = _tar_entry("kodfc-0.1.0/casedir/second.txt")
+    _write_sdist(
+        sdist,
+        extra_entries=((first, first_content), (second, second_content)),
+    )
+
+    with pytest.raises(ReleaseArtifactError, match="대소문자 비구분"):
+        inspect_sdist(sdist)
+
+
+def test_sdist_extraction_ignores_member_modes_and_uses_fixed_safe_modes(
+    tmp_path: Path,
+) -> None:
+    sdist = tmp_path / "kodfc-0.1.0.tar.gz"
+    directory = tarfile.TarInfo("kodfc-0.1.0/mode-dir")
+    directory.type = tarfile.DIRTYPE
+    directory.mode = 0o777
+    executable, content = _tar_entry("kodfc-0.1.0/mode-dir/executable.sh")
+    executable.mode = 0o777
+    extract_to = tmp_path / "unpacked"
+    _write_sdist(
+        sdist,
+        extra_entries=((directory, None), (executable, content)),
+    )
+
+    extracted_root = inspect_sdist(sdist, extract_to=extract_to)
+
+    assert extracted_root is not None
+    assert stat.S_IMODE(extract_to.stat().st_mode) == 0o755
+    assert stat.S_IMODE(extracted_root.stat().st_mode) == 0o755
+    assert stat.S_IMODE((extracted_root / "mode-dir").stat().st_mode) == 0o755
+    assert stat.S_IMODE((extracted_root / "mode-dir" / "executable.sh").stat().st_mode) == 0o644
+
+
 def test_wheel_inspection_checks_package_schemas_and_metadata(tmp_path: Path) -> None:
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir()
@@ -265,6 +376,20 @@ def test_wheel_inspection_rejects_missing_schema(tmp_path: Path) -> None:
     dist_dir.mkdir()
     wheel = dist_dir / "kodfc-0.1.0-py3-none-any.whl"
     _write_wheel(wheel, omit=frozenset({"kodfc/schemas/profile-report.schema.json"}))
+    (dist_dir / "kodfc-0.1.0.tar.gz").write_bytes(b"sdist placeholder")
+
+    with pytest.raises(ReleaseArtifactError, match="wheel 필수 파일"):
+        inspect_wheels(dist_dir)
+
+
+@pytest.mark.parametrize("required_path", sorted(INTEGRATED_WHEEL_REQUIRED))
+def test_wheel_inspection_requires_integrated_evidence_content(
+    tmp_path: Path, required_path: str
+) -> None:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    wheel = dist_dir / "kodfc-0.1.0-py3-none-any.whl"
+    _write_wheel(wheel, omit=frozenset({required_path}))
     (dist_dir / "kodfc-0.1.0.tar.gz").write_bytes(b"sdist placeholder")
 
     with pytest.raises(ReleaseArtifactError, match="wheel 필수 파일"):
@@ -309,6 +434,56 @@ def test_wheel_inspection_rejects_duplicate_member(tmp_path: Path) -> None:
     (dist_dir / "kodfc-0.1.0.tar.gz").write_bytes(b"sdist placeholder")
 
     with pytest.raises(ReleaseArtifactError, match="중복 경로"):
+        inspect_wheels(dist_dir)
+
+
+def test_wheel_inspection_rejects_physical_trailing_data_over_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    wheel = dist_dir / "kodfc-0.1.0-py3-none-any.whl"
+    _write_wheel(wheel)
+    original_size = wheel.stat().st_size
+    with wheel.open("ab") as stream:
+        stream.write(b"trailing-data-after-central-directory")
+    (dist_dir / "kodfc-0.1.0.tar.gz").write_bytes(b"sdist placeholder")
+    monkeypatch.setattr(release_artifacts, "MAX_ARCHIVE_PHYSICAL_BYTES", original_size)
+
+    with pytest.raises(ReleaseArtifactError, match="실제 크기"):
+        inspect_wheels(dist_dir)
+
+
+def test_wheel_inspection_rechecks_physical_size_after_safe_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wheel = tmp_path / "kodfc-0.1.0-py3-none-any.whl"
+    _write_wheel(wheel)
+    monkeypatch.setattr(release_artifacts, "_precheck_archive_path", lambda _: None)
+    monkeypatch.setattr(
+        release_artifacts,
+        "MAX_ARCHIVE_PHYSICAL_BYTES",
+        wheel.stat().st_size - 1,
+    )
+
+    with pytest.raises(ReleaseArtifactError, match="실제 크기"):
+        release_artifacts._inspect_wheel_file(wheel)
+
+
+def test_wheel_inspection_rejects_casefold_directory_collision(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    wheel = dist_dir / "kodfc-0.1.0-py3-none-any.whl"
+    _write_wheel(
+        wheel,
+        extra_entries=(
+            ("kodfc/CaseDir/first.py", b"first"),
+            ("kodfc/casedir/second.py", b"second"),
+        ),
+    )
+    (dist_dir / "kodfc-0.1.0.tar.gz").write_bytes(b"sdist placeholder")
+
+    with pytest.raises(ReleaseArtifactError, match="대소문자 비구분"):
         inspect_wheels(dist_dir)
 
 

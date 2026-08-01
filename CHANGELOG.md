@@ -46,6 +46,7 @@
 - `reports/`의 비데이터 placeholder 구조와 sdist 포함 정책
 - wheel·sdist를 모두 포함하는 결정적 `SHA256SUMS` 생성과 엄격 검증 스크립트
 - 중복·경로 이탈·링크·변조를 거부하는 wheel·sdist 내용 검사와 sdist 안전 추출
+- 물리 아카이브 512 MiB 상한, casefold 경로 충돌 거부와 고정 안전 추출 권한
 - 배포 snapshot에서 repository status·acceptance audit·program evidence status를
   재실행하는 CI gate
 - 실제 owner·URL·tag를 미지정으로 유지하는 릴리스·제한·유지보수·보안 정책 골격

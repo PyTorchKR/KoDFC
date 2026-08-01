@@ -67,9 +67,11 @@ uv run --frozen python scripts/release_artifacts.py wheel inspect --dist-dir dis
 
 ## 4. sdist를 안전하게 검사하고 저장소 검증 재실행
 
-검사기는 절대경로, `..`, 중복 경로, 링크·장치 멤버, 과도한 멤버 크기를 거부한 뒤 새
-디렉터리에 일반 파일만 추출합니다. `reports/README.md`, schema, examples, scripts,
-cards, catalog와 acceptance ledger가 sdist에 있어야 합니다.
+검사기는 절대경로, `..`, 중복·casefold 충돌 경로, 링크·장치 멤버, 과도한 멤버 크기와
+512 MiB를 넘는 물리 아카이브를 거부한 뒤 새 디렉터리에 일반 파일만 추출합니다. archive의
+권한은 적용하지 않고 디렉터리 `0755`, 파일 `0644`로 고정합니다. `reports/README.md`,
+program·execution evidence 파일, schema, examples, scripts, cards, catalog와 acceptance
+ledger가 sdist에 있어야 합니다.
 
 ```bash
 SDIST_ROOT="$(uv run --frozen python scripts/release_artifacts.py sdist inspect \

@@ -28,7 +28,10 @@ MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 20_000
 MAX_ARCHIVE_FILE_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_TOTAL_BYTES = 256 * 1024 * 1024
+MAX_ARCHIVE_PHYSICAL_BYTES = 512 * 1024 * 1024
 COPY_CHUNK_BYTES = 1024 * 1024
+EXTRACT_DIRECTORY_MODE = 0o755
+EXTRACT_FILE_MODE = 0o644
 
 _DIGEST_LINE = re.compile(r"(?P<digest>[0-9a-f]{64})  (?P<name>[A-Za-z0-9][A-Za-z0-9._+!-]*)")
 _WHEEL_NAME = re.compile(
@@ -51,15 +54,21 @@ _REQUIRED_SDIST_FILES = frozenset(
         "catalog/datasets.jsonl",
         "catalog/sources.yaml",
         "catalog/taxonomy.yaml",
+        "docs/program-evidence.md",
         "examples/pytorch/README.md",
+        "evidence/program/README.md",
         "docs/known-limitations.md",
         "docs/maintenance-security-policy.md",
         "docs/release-checklist.md",
         "reports/README.md",
         "schemas/acceptance-record.schema.json",
+        "schemas/adapter-approval-record.schema.json",
         "schemas/dataset-catalog.schema.json",
+        "schemas/external-user-session.schema.json",
         "schemas/fitness-card.schema.json",
+        "schemas/monthly-gate-manifest.schema.json",
         "schemas/profile-report.schema.json",
+        "schemas/pytorch-run-report.schema.json",
         "scripts/release_artifacts.py",
         "scripts/smoke_installed_mcp.py",
     }
@@ -68,11 +77,18 @@ _REQUIRED_WHEEL_FILES = frozenset(
     {
         "kodfc/__init__.py",
         "kodfc/cli.py",
+        "kodfc/execution_evidence.py",
         "kodfc/mcp_server.py",
+        "kodfc/program_evidence.py",
+        "kodfc/pytorch_run_invariants.py",
         "kodfc/schemas/acceptance-record.schema.json",
+        "kodfc/schemas/adapter-approval-record.schema.json",
         "kodfc/schemas/dataset-catalog.schema.json",
+        "kodfc/schemas/external-user-session.schema.json",
         "kodfc/schemas/fitness-card.schema.json",
+        "kodfc/schemas/monthly-gate-manifest.schema.json",
         "kodfc/schemas/profile-report.schema.json",
+        "kodfc/schemas/pytorch-run-report.schema.json",
     }
 )
 
@@ -122,6 +138,25 @@ def _require_directory(path: Path) -> Path:
     return path
 
 
+def _require_archive_physical_size(status: os.stat_result, filename: str) -> None:
+    if status.st_size <= 0 or status.st_size > MAX_ARCHIVE_PHYSICAL_BYTES:
+        raise ReleaseArtifactError(
+            f"압축 아티팩트 실제 크기가 허용 범위를 벗어났습니다: {filename}"
+        )
+
+
+def _precheck_archive_path(path: Path) -> None:
+    try:
+        status = path.lstat()
+    except OSError as error:
+        raise ReleaseArtifactError(
+            f"압축 아티팩트 상태를 확인할 수 없습니다: {path.name}"
+        ) from error
+    if not stat.S_ISREG(status.st_mode) or path.is_symlink():
+        raise ReleaseArtifactError(f"압축 아티팩트는 일반 파일이어야 합니다: {path.name}")
+    _require_archive_physical_size(status, path.name)
+
+
 def _artifact_kind_and_version(filename: str) -> tuple[str, str]:
     wheel_match = _WHEEL_NAME.fullmatch(filename)
     if wheel_match is not None:
@@ -169,8 +204,7 @@ def _discover_artifacts(dist_dir: Path) -> tuple[Path, ...]:
             ) from error
         if not stat.S_ISREG(child_status.st_mode) or child.is_symlink():
             raise ReleaseArtifactError(f"아티팩트는 일반 파일이어야 합니다: {child.name}")
-        if child_status.st_size <= 0:
-            raise ReleaseArtifactError(f"빈 아티팩트는 허용되지 않습니다: {child.name}")
+        _require_archive_physical_size(child_status, child.name)
         artifacts.append(child)
         kinds.add(kind)
         versions.add(version)
@@ -186,7 +220,8 @@ def _discover_artifacts(dist_dir: Path) -> tuple[Path, ...]:
 
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
-    with _open_regular_file(path) as (stream, _):
+    with _open_regular_file(path) as (stream, status):
+        _require_archive_physical_size(status, path.name)
         while chunk := stream.read(COPY_CHUNK_BYTES):
             digest.update(chunk)
     return digest.hexdigest()
@@ -297,6 +332,18 @@ def _safe_archive_name(raw_name: str, *, directory: bool) -> tuple[str, ...]:
 
 
 def _validate_tree(entries: dict[str, bool]) -> None:
+    casefold_paths: dict[str, str] = {}
+    for path in entries:
+        segments = path.split("/")
+        for index in range(1, len(segments) + 1):
+            prefix = "/".join(segments[:index])
+            folded = prefix.casefold()
+            previous = casefold_paths.setdefault(folded, prefix)
+            if previous != prefix:
+                raise ReleaseArtifactError(
+                    f"대소문자 비구분 파일시스템에서 충돌하는 아카이브 경로: {previous}, {prefix}"
+                )
+
     file_paths = {path for path, is_directory in entries.items() if not is_directory}
     for path in entries:
         segments = path.split("/")
@@ -352,22 +399,74 @@ def _inspect_tar_members(
     return root, tuple(members)
 
 
-def _copy_tar_file(archive: tarfile.TarFile, member: tarfile.TarInfo, target: Path) -> None:
+@contextmanager
+def _open_safe_directory_chain(base: Path, segments: tuple[str, ...]) -> Iterator[int]:
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_DIRECTORY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(base, flags)
+    except OSError as error:
+        raise ReleaseArtifactError(f"추출 디렉터리를 안전하게 열 수 없습니다: {base}") from error
+
+    try:
+        for segment in segments:
+            try:
+                os.mkdir(segment, EXTRACT_DIRECTORY_MODE, dir_fd=descriptor)
+            except FileExistsError:
+                pass
+            try:
+                child_descriptor = os.open(segment, flags, dir_fd=descriptor)
+            except OSError as error:
+                raise ReleaseArtifactError(
+                    f"추출 경로의 디렉터리가 안전하지 않습니다: {segment}"
+                ) from error
+            child_status = os.fstat(child_descriptor)
+            if not stat.S_ISDIR(child_status.st_mode):
+                os.close(child_descriptor)
+                raise ReleaseArtifactError("추출 경로에 디렉터리가 아닌 항목이 있습니다")
+            os.fchmod(child_descriptor, EXTRACT_DIRECTORY_MODE)
+            os.close(descriptor)
+            descriptor = child_descriptor
+        status = os.fstat(descriptor)
+        if not stat.S_ISDIR(status.st_mode):
+            raise ReleaseArtifactError("추출 경로에 디렉터리가 아닌 항목이 있습니다")
+        os.fchmod(descriptor, EXTRACT_DIRECTORY_MODE)
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+def _copy_tar_file(
+    archive: tarfile.TarFile,
+    member: tarfile.TarInfo,
+    *,
+    filename: str,
+    parent_descriptor: int,
+) -> None:
     source = archive.extractfile(member)
     if source is None:
         raise ReleaseArtifactError(f"sdist 파일을 읽을 수 없습니다: {member.name}")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(target, flags, 0o644)
+        descriptor = os.open(
+            filename,
+            flags,
+            EXTRACT_FILE_MODE,
+            dir_fd=parent_descriptor,
+        )
     except OSError as error:
         raise ReleaseArtifactError(
             f"sdist 파일을 안전하게 만들 수 없습니다: {member.name}"
         ) from error
 
     written = 0
+    descriptor_open = True
     try:
-        with os.fdopen(descriptor, "wb") as destination:
+        os.fchmod(descriptor, EXTRACT_FILE_MODE)
+        destination_stream = os.fdopen(descriptor, "wb")
+        descriptor_open = False
+        with destination_stream as destination:
             while chunk := source.read(COPY_CHUNK_BYTES):
                 written += len(chunk)
                 if written > member.size:
@@ -376,6 +475,8 @@ def _copy_tar_file(archive: tarfile.TarFile, member: tarfile.TarInfo, target: Pa
         if written != member.size:
             raise ReleaseArtifactError(f"sdist 멤버 크기가 선언과 다릅니다: {member.name}")
     finally:
+        if descriptor_open:
+            os.close(descriptor)
         source.close()
 
 
@@ -389,18 +490,26 @@ def _extract_validated_sdist(
     if extract_to.exists() or extract_to.is_symlink():
         raise ReleaseArtifactError(f"추출 대상은 존재하지 않아야 합니다: {extract_to}")
     try:
-        extract_to.mkdir(parents=True, exist_ok=False)
+        extract_to.mkdir(parents=True, exist_ok=False, mode=EXTRACT_DIRECTORY_MODE)
     except OSError as error:
         raise ReleaseArtifactError(f"추출 디렉터리를 만들 수 없습니다: {extract_to}") from error
 
+    with _open_safe_directory_chain(extract_to, ()):
+        pass
+
     for member in sorted(members, key=lambda item: (item.name.count("/"), item.name)):
         segments = _safe_archive_name(member.name, directory=member.isdir())
-        target = extract_to.joinpath(*segments)
         if member.isdir():
-            target.mkdir(parents=True, exist_ok=True)
+            with _open_safe_directory_chain(extract_to, segments):
+                pass
             continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        _copy_tar_file(archive, member, target)
+        with _open_safe_directory_chain(extract_to, segments[:-1]) as parent_descriptor:
+            _copy_tar_file(
+                archive,
+                member,
+                filename=segments[-1],
+                parent_descriptor=parent_descriptor,
+            )
     return extract_to / root
 
 
@@ -411,7 +520,9 @@ def inspect_sdist(sdist_path: Path, *, extract_to: Path | None = None) -> Path |
     if kind != "sdist":
         raise ReleaseArtifactError(f"sdist 파일명이 아닙니다: {sdist_path.name}")
 
-    with _open_regular_file(sdist_path) as (stream, _):
+    _precheck_archive_path(sdist_path)
+    with _open_regular_file(sdist_path) as (stream, status):
+        _require_archive_physical_size(status, sdist_path.name)
         try:
             with tarfile.open(fileobj=stream, mode="r:gz") as archive:
                 root, members = _inspect_tar_members(archive, expected_version=version)
@@ -431,7 +542,9 @@ def _inspect_wheel_file(wheel_path: Path) -> None:
     if kind != "wheel":
         raise ReleaseArtifactError(f"wheel 파일명이 아닙니다: {wheel_path.name}")
 
-    with _open_regular_file(wheel_path) as (stream, _):
+    _precheck_archive_path(wheel_path)
+    with _open_regular_file(wheel_path) as (stream, status):
+        _require_archive_physical_size(status, wheel_path.name)
         try:
             with zipfile.ZipFile(stream) as archive:
                 infos = archive.infolist()
