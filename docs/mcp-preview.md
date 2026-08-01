@@ -50,7 +50,8 @@ KODFC_REPOSITORY_ROOT=/absolute/path/to/KoDFC uv run kodfc-mcp
 
 `get_schema`는 `catalog`, `fitness-card`, `profile-report`, `pytorch-run-report`,
 `acceptance-record`, `adapter-approval-record`, `external-user-session`,
-`monthly-gate-manifest`를 지원합니다.
+`monthly-gate-manifest`,
+`release-publication-record`를 지원합니다.
 acceptance record는 tool로 조회할 수 있지만 별도 MCP resource URI는 제공하지 않습니다.
 program evidence 스키마도 tool로만 조회할 수 있고 증거 ledger나 status는 MCP에 노출하지
 않습니다.

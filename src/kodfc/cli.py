@@ -554,7 +554,7 @@ def _build_parser() -> argparse.ArgumentParser:
     evidence_commands = evidence.add_subparsers(dest="evidence_command", required=True)
     evidence_status = evidence_commands.add_parser(
         "status",
-        help="고정 경로의 adapter·외부 사용자·월별 gate 증거 확인",
+        help="고정 경로의 adapter·외부 사용자·월별 gate·게시 릴리스 증거 확인",
     )
     _add_repository_root(evidence_status)
     evidence_status.set_defaults(handler=_evidence_status)

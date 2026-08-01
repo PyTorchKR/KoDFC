@@ -1,9 +1,9 @@
 # 지원 프로그램 실행 증거
 
 이 디렉터리는 로드맵 수량을 사람이 확인할 수 있게 만드는 **승인 결과**만 보관합니다.
-현재 저장소에는 실제 adapter 승인, 외부 사용자 검증 session, 월별 gate manifest가 없으므로
-세 JSONL 파일을 만들지 않았고 인정 수량은 모두 0입니다. 계획, 합성 테스트 결과나 자동 생성
-식별자를 실제 승인으로 기록하지 않습니다.
+현재 저장소에는 실제 adapter 승인, 외부 사용자 검증 session, 월별 gate manifest와 게시
+릴리스가 없으므로 네 JSONL 파일을 만들지 않았고 인정 수량은 모두 0입니다. 계획, 합성 테스트
+결과나 자동 생성 식별자를 실제 승인으로 기록하지 않습니다.
 
 고정 파일명은 다음과 같습니다.
 
@@ -12,9 +12,10 @@
 | `adapter-approvals.jsonl` | `adapter-approval-record` | 공식 snapshot과 구현 지문을 사람이 승인한 adapter |
 | `external-user-sessions.jsonl` | `external-user-session` | maintainer와 구별되는 사용자의 clean-room 검증 |
 | `monthly-gates.jsonl` | `monthly-gate-manifest` | 월별 owner·명령 결과·누적 인정 수량 |
+| `release-publications.jsonl` | `release-publication-record` | 같은 commit의 tag·matrix·배포 파일·독립 승인 |
 
 실제 근거가 생긴 뒤 해당 파일을 만들고 한 줄에 JSON 객체 하나를 기록합니다. 파일 경로나
-대체 ledger를 CLI 인자로 지정할 수 없습니다. 작성 후 다음 명령으로 세 파일을 함께 검사합니다.
+대체 ledger를 CLI 인자로 지정할 수 없습니다. 작성 후 다음 명령으로 네 파일을 함께 검사합니다.
 
 ```bash
 uv run kodfc evidence status --repository-root .
@@ -29,6 +30,12 @@ ID만 바꾼 같은 승인이나 session은 별도 수량이 아닙니다. adapt
 artifact 지문과 session의 날짜·정규화 participant·commit·review URL을 의미 중복 키로
 검사합니다. monthly gate 파일에 무효 행이 하나라도 있으면 최신 gate 월·수량은 `null`로
 보고하며 부분적으로 유효한 행을 교차 수량 근거로 사용하지 않습니다.
+
+릴리스 record는 실제 `v0.1.0` 같은 로컬 tag와 commit, 일치하는 HTTPS Git remote,
+`remote-ci-matrix.json` 지문, 재다운로드한 `dist/`의 wheel·sdist·`SHA256SUMS`, release owner와
+별도 사람 reviewer가 모두 준비된 뒤에만 작성합니다. URL 또는 파일 metadata 선언만으로는
+게시 릴리스 수량에 포함되지 않습니다. 자세한 규칙은
+[게시 릴리스 증거 문서](../../docs/release-evidence.md)를 참고하세요.
 
 자세한 필드, 사람 검토 조건, 월별 누적 수량 규칙과 안전 경계는
 [지원 프로그램 증거 문서](../../docs/program-evidence.md)를 참고하세요.

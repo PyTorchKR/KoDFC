@@ -18,6 +18,7 @@ SCHEMA_FILES: Final[dict[str, str]] = {
     "adapter-approval-record": "adapter-approval-record.schema.json",
     "external-user-session": "external-user-session.schema.json",
     "monthly-gate-manifest": "monthly-gate-manifest.schema.json",
+    "release-publication-record": "release-publication-record.schema.json",
 }
 
 

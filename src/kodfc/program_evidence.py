@@ -20,6 +20,8 @@ from jsonschema import Draft202012Validator, FormatChecker
 from kodfc.acceptance import looks_automated_reviewer
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import canonical_public_url, validate_public_url
+from kodfc.release_evidence import RELEASE_PUBLICATION_PATH, ReleaseEvidenceReport
+from kodfc.release_evidence import validate_release_evidence as validate_release_publications
 from kodfc.schema_store import load_schema
 from kodfc.validation import ValidationIssue
 
@@ -102,11 +104,12 @@ class EvidenceFileReport:
 
 @dataclass(frozen=True, slots=True)
 class ProgramEvidenceReport:
-    """세 실행 증거 파일과 파일 사이 불변식의 통합 결과."""
+    """지원 프로그램 실행 증거 파일과 파일 사이 불변식의 통합 결과."""
 
     adapter_approvals: EvidenceFileReport
     external_user_sessions: EvidenceFileReport
     monthly_gates: EvidenceFileReport
+    release_publications: ReleaseEvidenceReport
     latest_gate_month: str | None
     latest_gate_accepted_counts: Mapping[str, int] | None
     cross_file_issues: tuple[ValidationIssue, ...]
@@ -119,6 +122,7 @@ class ProgramEvidenceReport:
             self.adapter_approvals.is_valid
             and self.external_user_sessions.is_valid
             and self.monthly_gates.is_valid
+            and self.release_publications.is_valid
             and not self.cross_file_issues
         )
 
@@ -135,12 +139,15 @@ class ProgramEvidenceReport:
                 "adapter_approvals": ADAPTER_APPROVAL_PATH,
                 "external_user_sessions": EXTERNAL_SESSION_PATH,
                 "monthly_gates": MONTHLY_GATE_PATH,
+                "release_publications": RELEASE_PUBLICATION_PATH,
             },
             "accepted_counts": {
                 "official_provider_adapters": self.adapter_approvals.accepted_count,
                 "external_user_sessions": self.external_user_sessions.accepted_count,
                 "monthly_gates": self.monthly_gates.accepted_count,
+                "published_releases": self.release_publications.accepted_count,
             },
+            "release_ready": self.release_publications.is_ready,
             "latest_gate_month": self.latest_gate_month,
             "latest_gate_accepted_counts": (
                 dict(sorted(self.latest_gate_accepted_counts.items()))
@@ -151,6 +158,7 @@ class ProgramEvidenceReport:
                 "adapter_approvals": self.adapter_approvals.as_dict(),
                 "external_user_sessions": self.external_user_sessions.as_dict(),
                 "monthly_gates": self.monthly_gates.as_dict(),
+                "release_publications": self.release_publications.as_dict(),
             },
             "cross_file_issue_count": len(cross_file_issues),
             "cross_file_issues": [
@@ -168,7 +176,7 @@ class _ParsedFile:
 
 
 def validate_program_evidence(repository_root: Path) -> ProgramEvidenceReport:
-    """고정 경로의 adapter·외부 session·월별 gate 증거를 읽기 전용 검증한다."""
+    """고정 경로의 adapter·session·gate·release 증거를 읽기 전용 검증한다."""
 
     adapters = _load_jsonl_records(
         repository_root,
@@ -200,6 +208,7 @@ def validate_program_evidence(repository_root: Path) -> ProgramEvidenceReport:
         semantic_validator=_validate_monthly_gate,
         sequence_validator=_validate_gate_sequence,
     )
+    releases = validate_release_publications(repository_root)
 
     latest_gate = (
         max(gates.records, key=lambda record: cast(str, record["month"]))
@@ -216,6 +225,7 @@ def validate_program_evidence(repository_root: Path) -> ProgramEvidenceReport:
         adapter_approvals=adapters.report,
         external_user_sessions=sessions.report,
         monthly_gates=gates.report,
+        release_publications=releases,
         latest_gate_month=(cast(str, latest_gate["month"]) if latest_gate is not None else None),
         latest_gate_accepted_counts=(
             cast(Mapping[str, int], latest_gate["accepted_counts"])

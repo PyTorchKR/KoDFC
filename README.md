@@ -30,7 +30,7 @@ KODFC는 데이터셋에 단일 점수나 순위를 부여하지 않습니다. �
 - 경로 탈출과 심볼릭 링크 이탈을 차단하는 읽기 전용 Repository API
 - 구조 상태와 카탈로그·카드·profile·PyTorch 목표 인정/제외 근거를 분리하고,
   고정 JSONL 승인 레코드를 실제 값과 대조하는 acceptance audit
-- 공식 adapter 승인·외부 사용자 session·월별 누적 gate를 고정 JSONL에서 검증하는
+- 공식 adapter 승인·외부 사용자 session·월별 누적 gate·게시 릴리스를 고정 JSONL에서 검증하는
   읽기 전용 program evidence status
 - 데이터셋 검색·조회, 카드·상태·스키마·분류체계 조회용 MCP 실험판
 - 이슈와 Pull Request를 통한 커뮤니티 데이터셋 등록·검토 절차
@@ -74,6 +74,7 @@ kodfc schema show acceptance-record
 kodfc schema show adapter-approval-record
 kodfc schema show external-user-session
 kodfc schema show monthly-gate-manifest
+kodfc schema show release-publication-record
 kodfc schema show catalog
 kodfc schema show fitness-card
 kodfc schema show profile-report
@@ -103,7 +104,7 @@ CLI의 출력과 오류 메시지는 한글을 기본으로 하며, 명령어·�
 ```text
 .
 ├── acceptance/              # 사람 검토·owner 승인 JSONL 레코드
-├── evidence/program/        # adapter·외부 session·월별 gate 실행 증거
+├── evidence/program/        # adapter·외부 session·월별 gate·게시 릴리스 증거
 ├── catalog/                 # 데이터셋 목록, 출처, 분류체계
 ├── cards/                   # 출처별 Fitness Card
 ├── reports/                 # 공개 검토 전에는 비어 있는 집계 보고서 구조

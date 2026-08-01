@@ -15,6 +15,7 @@ def test_available_schemas_are_stable() -> None:
         "adapter-approval-record",
         "external-user-session",
         "monthly-gate-manifest",
+        "release-publication-record",
     )
 
 

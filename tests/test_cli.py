@@ -197,7 +197,9 @@ def test_evidence_status_reports_empty_fixed_ledgers(
         "external_user_sessions": 0,
         "monthly_gates": 0,
         "official_provider_adapters": 0,
+        "published_releases": 0,
     }
+    assert status["release_ready"] is False
 
 
 def test_repository_search(

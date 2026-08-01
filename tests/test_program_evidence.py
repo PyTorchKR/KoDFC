@@ -191,7 +191,9 @@ def test_missing_fixed_evidence_files_are_valid_zero_counts(tmp_path: Path) -> N
         "official_provider_adapters": 0,
         "external_user_sessions": 0,
         "monthly_gates": 0,
+        "published_releases": 0,
     }
+    assert not report.release_publications.is_ready
 
 
 def test_complete_records_validate_artifact_hashes_and_counts(

@@ -139,16 +139,17 @@ KODFC 검토 범위를 나타냅니다.
 
 ## 지원 프로그램 실행 증거
 
-로드맵의 공식 adapter, 외부 사용자 검증과 월별 gate는 카탈로그·카드 acceptance와 별도
-스키마를 사용합니다.
+로드맵의 공식 adapter, 외부 사용자 검증, 월별 gate와 게시 릴리스는 카탈로그·카드
+acceptance와 별도 스키마를 사용합니다.
 
 | 스키마 이름 | 고정 파일 | 한 행의 의미 |
 |---|---|---|
 | `adapter-approval-record` | `evidence/program/adapter-approvals.jsonl` | snapshot·fixture·구현 SHA와 사람 승인 |
 | `external-user-session` | `evidence/program/external-user-sessions.jsonl` | 독립 participant의 clean-room 검증 |
 | `monthly-gate-manifest` | `evidence/program/monthly-gates.jsonl` | clean commit의 owner·명령 결과·누적 수량 |
+| `release-publication-record` | `evidence/program/release-publications.jsonl` | 게시 tag·artifact·matrix·독립 승인 |
 
-세 파일은 선택적이며, 없으면 0건입니다. `kodfc evidence status --repository-root .`는 고정
+네 파일은 선택적이며, 없으면 0건입니다. `kodfc evidence status --repository-root .`는 고정
 경로만 no-follow 방식으로 읽고 schema, 사람 identity, URL, artifact SHA와 월별 비감소를 함께
 검사합니다. 공식 adapter와 외부 session은 실제 record가 없으면 코드나 계획이 존재해도 목표
 수량에 포함되지 않습니다. ID만 바꾼 adapter·session 의미 증거 복제는 ledger 전체를
@@ -214,6 +215,23 @@ Fitness Card, profile report와 acceptance record 문서의 필드·의미는 �
 저장소가 새 검증기를 도입해도 가짜 승인 record를 채울 필요가 없습니다. ledger를 추가한 뒤에는
 중복 키·깊이·경로·파일 형식·SHA·사람 identity·인증 query·월별 누적 수량이라는 추가 의미
 제약을 통과해야 합니다.
+
+### 게시 릴리스 증거 추가 호환성
+
+2026-08-01부터 `release-publication-record` v0.1 스키마와 고정
+`evidence/program/release-publications.jsonl` 검증이 추가되었습니다. 기존 세 program ledger와
+catalog·card·profile·acceptance 문서 형식은 바뀌지 않습니다. 파일 부재는 유효한 게시 릴리스
+0건이므로 이전 저장소에 record를 채울 필요가 없습니다.
+
+`kodfc schema list`와 MCP `get_schema`의 이름은 일곱 개에서 여덟 개로 늘었습니다.
+`kodfc evidence status`의 `paths`, `files`, `accepted_counts`에는 각각
+`release_publications`, `release_publications`, `published_releases`가 추가되고 최상위
+`release_ready`가 추가됩니다. 출력 객체의 키 집합이나 schema 목록 길이를 고정한 소비자는 새
+키·이름을 허용해야 합니다. 기존 키의 의미와 값은 바뀌지 않습니다.
+
+새 ledger를 추가하면 schema 형식뿐 아니라 로컬 Git tag·remote, 고정 remote matrix SHA,
+`dist/` 세 파일과 재다운로드 checksum, 독립 사람 승인이라는 보수적 의미 제약을 모두
+통과해야 합니다. 자세한 규칙은 [게시 릴리스 증거](release-evidence.md)를 참고하세요.
 
 ## 의미 검증
 

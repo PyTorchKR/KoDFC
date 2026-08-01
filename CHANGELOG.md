@@ -31,6 +31,10 @@
   `kodfc evidence status`와 세 versioned JSON Schema
 - program evidence의 artifact SHA-256·사람 identity·인증 query·누적 수량 교차 검증과
   symlink·FIFO·oversize·중복 키·깊이·rename 경합 방어
+- 게시 릴리스 tag·commit·HTTPS URL·remote matrix·wheel/sdist/SHA256SUMS·재다운로드 checksum·
+  독립 사람 승인을 한 record로 묶고 실제 로컬 Git·artifact 상태와 대조하는 release evidence
+- release ledger·matrix·artifact의 symlink·FIFO·hardlink·oversize·unsafe path·중복/대소문자
+  키와 filename 충돌 방어, 실제 record가 없을 때 명시적인 0건·미준비 보고
 - profile 보고서의 안전 경로·크기·schema·dataset·실행환경·fingerprint 중복과 공개 해시 모드 audit
 - 카드 반환 전 local profile·PyTorch 저장소 상대경로 의미 검증과 계획 artifact 존재 검사
 - 외부 profile report에 생성기와 동일한 집계·샘플링·중복 교차 불변식 적용

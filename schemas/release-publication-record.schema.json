@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.1/release-publication-record.schema.json",
+  "title": "KODFC Release Publication Record v0.1",
+  "description": "게시 릴리스의 Git tag, 원격 URL, 배포 파일, remote CI matrix와 독립 승인을 한 레코드로 묶습니다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "tag",
+    "commit_sha",
+    "repository_url",
+    "tag_url",
+    "release_url",
+    "remote_matrix",
+    "artifacts",
+    "published_at",
+    "redownload_verification",
+    "approval"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri-reference"
+    },
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "tag": {
+      "type": "string",
+      "pattern": "^v(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+      "maxLength": 128
+    },
+    "commit_sha": {
+      "$ref": "#/$defs/commit_sha"
+    },
+    "repository_url": {
+      "$ref": "#/$defs/public_url"
+    },
+    "tag_url": {
+      "$ref": "#/$defs/public_url"
+    },
+    "release_url": {
+      "$ref": "#/$defs/public_url"
+    },
+    "remote_matrix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "commit_sha"
+      ],
+      "properties": {
+        "path": {
+          "const": "evidence/program/remote-ci-matrix.json"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "commit_sha": {
+          "$ref": "#/$defs/commit_sha"
+        }
+      }
+    },
+    "artifacts": {
+      "$ref": "#/$defs/artifact_set"
+    },
+    "published_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "redownload_verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verified_at",
+        "artifacts"
+      ],
+      "properties": {
+        "verified_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "artifacts": {
+          "$ref": "#/$defs/artifact_set"
+        }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner",
+        "reviewer",
+        "approved_at",
+        "pull_request_url"
+      ],
+      "properties": {
+        "owner": {
+          "$ref": "#/$defs/identity"
+        },
+        "reviewer": {
+          "$ref": "#/$defs/identity"
+        },
+        "approved_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "pull_request_url": {
+          "$ref": "#/$defs/public_url"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "commit_sha": {
+      "type": "string",
+      "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "identity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "public_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 4096
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "filename",
+        "sha256",
+        "size_bytes"
+      ],
+      "properties": {
+        "filename": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,254}$"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 536870912
+        }
+      }
+    },
+    "artifact_set": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "wheel",
+        "sdist",
+        "checksums"
+      ],
+      "properties": {
+        "wheel": {
+          "$ref": "#/$defs/artifact"
+        },
+        "sdist": {
+          "$ref": "#/$defs/artifact"
+        },
+        "checksums": {
+          "$ref": "#/$defs/artifact"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,1196 @@
+"""게시 릴리스 증거를 로컬 Git·artifact 상태와 대조해 검증한다."""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import stat
+import subprocess
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+from typing import Any, Final, cast
+from urllib.parse import SplitResult, unquote, urlsplit, urlunsplit
+
+from jsonschema import Draft202012Validator, FormatChecker
+
+from kodfc.acceptance import looks_automated_reviewer
+from kodfc.collectors.models import NormalizationError
+from kodfc.collectors.urls import canonical_public_url, validate_public_url
+from kodfc.schema_store import load_schema
+from kodfc.validation import ValidationIssue
+
+RELEASE_PUBLICATION_PATH: Final = "evidence/program/release-publications.jsonl"
+REMOTE_CI_MATRIX_PATH: Final = "evidence/program/remote-ci-matrix.json"
+
+MAX_RELEASE_LEDGER_BYTES: Final = 2 * 1024 * 1024
+MAX_REMOTE_MATRIX_BYTES: Final = 2 * 1024 * 1024
+MAX_RELEASE_ARTIFACT_BYTES: Final = 512 * 1024 * 1024
+MAX_CHECKSUM_FILE_BYTES: Final = 64 * 1024
+MAX_RELEASE_RECORDS: Final = 100
+MAX_DOCUMENT_DEPTH: Final = 32
+MAX_PATH_DEPTH: Final = 32
+MAX_GIT_OUTPUT_BYTES: Final = 1024 * 1024
+
+_PATH_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,254}$")
+_HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_AUTOMATION_IDENTITY_TOKENS: Final = frozenset(
+    {
+        "agent",
+        "assistant",
+        "bot",
+        "chatgpt",
+        "ci",
+        "claude",
+        "codex",
+        "copilot",
+        "dependabot",
+        "gemini",
+        "gpt",
+        "llm",
+        "renovate",
+    }
+)
+_RESERVED_HOSTS: Final = frozenset(
+    {
+        "example.com",
+        "example.net",
+        "example.org",
+        "localhost",
+    }
+)
+_RESERVED_HOST_SUFFIXES: Final = (".example", ".invalid", ".localhost", ".test")
+_PLACEHOLDER_PATH_PARTS: Final = frozenset(
+    {
+        "changeme",
+        "example",
+        "example-org",
+        "example-repo",
+        "organization",
+        "owner",
+        "placeholder",
+        "repo",
+        "your-org",
+        "your-repo",
+    }
+)
+_ARTIFACT_KINDS: Final = ("wheel", "sdist", "checksums")
+_EXPECTED_MATRIX_CELLS: Final = frozenset(
+    {
+        ("linux", "3.12"),
+        ("linux", "3.13"),
+        ("macos", "3.12"),
+        ("macos", "3.13"),
+    }
+)
+
+
+class _UnsafeJSONError(ValueError):
+    """JSON 키 중복이나 대소문자 충돌을 나타낸다."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseEvidenceReport:
+    """고정 게시 릴리스 ledger의 검증 결과."""
+
+    path: str
+    present: bool
+    checked_items: int
+    record_count: int
+    validated_tags: tuple[str, ...]
+    validated_commits: tuple[str, ...]
+    issues: tuple[ValidationIssue, ...]
+
+    @property
+    def is_valid(self) -> bool:
+        """파일 전체에 문제가 없으면 참이다."""
+
+        return not self.issues
+
+    @property
+    def accepted_count(self) -> int:
+        """ledger 전체가 유효할 때만 게시 릴리스 수를 인정한다."""
+
+        return self.record_count if self.is_valid else 0
+
+    @property
+    def accepted_tags(self) -> tuple[str, ...]:
+        """인정 가능한 게시 tag를 결정적 순서로 반환한다."""
+
+        return self.validated_tags if self.is_valid else ()
+
+    @property
+    def accepted_commits(self) -> tuple[str, ...]:
+        """인정 가능한 게시 commit을 결정적 순서로 반환한다."""
+
+        return self.validated_commits if self.is_valid else ()
+
+    @property
+    def is_ready(self) -> bool:
+        """v0.1 게시 릴리스 목표 1건을 충족했는지 반환한다."""
+
+        return self.accepted_count >= 1
+
+    def as_dict(self) -> dict[str, object]:
+        """경로·비밀 값을 노출하지 않는 결정적 보고서를 반환한다."""
+
+        issues = sorted(self.issues, key=lambda issue: (issue.location, issue.message))
+        return {
+            "path": self.path,
+            "present": self.present,
+            "checked_items": self.checked_items,
+            "record_count": self.record_count,
+            "accepted_count": self.accepted_count,
+            "accepted_tags": list(self.accepted_tags),
+            "accepted_commits": list(self.accepted_commits),
+            "target_count": 1,
+            "is_ready": self.is_ready,
+            "issue_count": len(issues),
+            "is_valid": not issues,
+            "issues": [{"location": issue.location, "message": issue.message} for issue in issues],
+        }
+
+
+def validate_release_evidence(repository_root: Path) -> ReleaseEvidenceReport:
+    """고정 JSONL의 게시 릴리스를 실제 로컬 Git·artifact 상태와 대조한다."""
+
+    present, payload, read_issue = _read_repository_file(
+        repository_root,
+        RELEASE_PUBLICATION_PATH,
+        max_bytes=MAX_RELEASE_LEDGER_BYTES,
+    )
+    if read_issue is not None:
+        return ReleaseEvidenceReport(
+            RELEASE_PUBLICATION_PATH,
+            present,
+            0,
+            0,
+            (),
+            (),
+            (read_issue,),
+        )
+    if payload is None:
+        return ReleaseEvidenceReport(
+            RELEASE_PUBLICATION_PATH,
+            False,
+            0,
+            0,
+            (),
+            (),
+            (),
+        )
+    try:
+        content = payload.decode("utf-8")
+    except UnicodeDecodeError:
+        return ReleaseEvidenceReport(
+            RELEASE_PUBLICATION_PATH,
+            True,
+            0,
+            0,
+            (),
+            (),
+            (
+                ValidationIssue(
+                    location=RELEASE_PUBLICATION_PATH,
+                    message="릴리스 증거 파일은 유효한 UTF-8이어야 합니다.",
+                ),
+            ),
+        )
+
+    validator = Draft202012Validator(
+        load_schema("release-publication-record"),
+        format_checker=FormatChecker(),
+    )
+    issues: list[ValidationIssue] = []
+    accepted: list[tuple[str, str]] = []
+    seen_tags: dict[str, int] = {}
+    seen_commits: dict[str, int] = {}
+    checked_items = 0
+    for line_number, line in enumerate(content.splitlines(), start=1):
+        if not line.strip():
+            continue
+        checked_items += 1
+        location = f"{RELEASE_PUBLICATION_PATH}:line {line_number}"
+        if checked_items > MAX_RELEASE_RECORDS:
+            issues.append(
+                ValidationIssue(
+                    location=location,
+                    message=f"릴리스 증거는 최대 {MAX_RELEASE_RECORDS}개 record만 허용합니다.",
+                )
+            )
+            break
+        try:
+            instance = json.loads(line, object_pairs_hook=_unique_json_object)
+            _ensure_document_depth(instance)
+        except (_UnsafeJSONError, ValueError, RecursionError, json.JSONDecodeError) as error:
+            issues.append(
+                ValidationIssue(
+                    location=location,
+                    message=f"릴리스 증거 JSON을 안전하게 해석할 수 없습니다: {error}",
+                )
+            )
+            continue
+
+        schema_errors = sorted(
+            validator.iter_errors(instance),
+            key=lambda error: tuple(str(part) for part in error.absolute_path),
+        )
+        for schema_error in schema_errors:
+            subpath = ".".join(str(part) for part in schema_error.absolute_path) or "$"
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:{subpath}",
+                    message=(
+                        "release-publication-record 스키마의 "
+                        f"{schema_error.validator!s} 제약을 통과하지 못했습니다."
+                    ),
+                )
+            )
+        if schema_errors or not isinstance(instance, dict):
+            continue
+
+        record = cast(dict[str, Any], instance)
+        tag = cast(str, record["tag"])
+        commit_sha = cast(str, record["commit_sha"])
+        duplicate = False
+        tag_key = tag.casefold()
+        if tag_key in seen_tags:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:tag",
+                    message=(f"tag가 line {seen_tags[tag_key]}과 대소문자 기준으로 중복됩니다."),
+                )
+            )
+            duplicate = True
+        else:
+            seen_tags[tag_key] = line_number
+        if commit_sha in seen_commits:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:commit_sha",
+                    message=(
+                        f"게시 commit이 line {seen_commits[commit_sha]}과 중복됩니다. "
+                        "record를 복제해 릴리스 수량을 늘릴 수 없습니다."
+                    ),
+                )
+            )
+            duplicate = True
+        else:
+            seen_commits[commit_sha] = line_number
+        if duplicate:
+            continue
+
+        semantic_issues = _validate_release_record(repository_root, record, location)
+        issues.extend(semantic_issues)
+        if not semantic_issues:
+            accepted.append((tag, commit_sha))
+
+    accepted.sort()
+    return ReleaseEvidenceReport(
+        path=RELEASE_PUBLICATION_PATH,
+        present=True,
+        checked_items=checked_items,
+        record_count=len(accepted),
+        validated_tags=tuple(tag for tag, _ in accepted),
+        validated_commits=tuple(commit for _, commit in accepted),
+        issues=tuple(issues),
+    )
+
+
+def _validate_release_record(
+    repository_root: Path,
+    record: Mapping[str, Any],
+    location: str,
+) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+    tag = cast(str, record["tag"])
+    commit_sha = cast(str, record["commit_sha"])
+
+    repository_parts = _check_release_url(
+        record["repository_url"],
+        location=f"{location}:repository_url",
+        kind="repository",
+        tag=tag,
+        issues=issues,
+    )
+    for field, kind in (("tag_url", "tag"), ("release_url", "release")):
+        candidate_parts = _check_release_url(
+            record[field],
+            location=f"{location}:{field}",
+            kind=kind,
+            tag=tag,
+            issues=issues,
+        )
+        if repository_parts is not None and candidate_parts is not None:
+            _check_url_belongs_to_repository(
+                repository_parts,
+                candidate_parts,
+                location=f"{location}:{field}",
+                kind=kind,
+                tag=tag,
+                issues=issues,
+            )
+
+    approval = cast(Mapping[str, Any], record["approval"])
+    _check_human(approval["owner"], location=f"{location}:approval.owner", issues=issues)
+    _check_human(
+        approval["reviewer"],
+        location=f"{location}:approval.reviewer",
+        issues=issues,
+    )
+    if _normalized_identity(approval["owner"]) == _normalized_identity(approval["reviewer"]):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:approval.reviewer",
+                message="릴리스 reviewer는 release owner와 다른 사람이어야 합니다.",
+            )
+        )
+    approval_url = _check_release_url(
+        approval["pull_request_url"],
+        location=f"{location}:approval.pull_request_url",
+        kind="review",
+        tag=tag,
+        issues=issues,
+    )
+    if approval_url is not None:
+        path_parts = _decoded_path_parts(approval_url)
+        if not any(part in {"pull", "pull-requests", "merge_requests"} for part in path_parts):
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:approval.pull_request_url",
+                    message="독립 승인 근거는 pull request 또는 merge request URL이어야 합니다.",
+                )
+            )
+
+    published_at = _parse_timestamp(cast(str, record["published_at"]))
+    approved_at = _parse_timestamp(cast(str, approval["approved_at"]))
+    redownload = cast(Mapping[str, Any], record["redownload_verification"])
+    verified_at = _parse_timestamp(cast(str, redownload["verified_at"]))
+    if published_at is None:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:published_at",
+                message="published_at을 timezone이 있는 RFC 3339 시각으로 해석할 수 없습니다.",
+            )
+        )
+    if approved_at is None:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:approval.approved_at",
+                message="approved_at을 timezone이 있는 RFC 3339 시각으로 해석할 수 없습니다.",
+            )
+        )
+    if verified_at is None:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:redownload_verification.verified_at",
+                message="verified_at을 timezone이 있는 RFC 3339 시각으로 해석할 수 없습니다.",
+            )
+        )
+    if published_at is not None and approved_at is not None and approved_at > published_at:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:approval.approved_at",
+                message="릴리스 승인은 게시 시각보다 늦을 수 없습니다.",
+            )
+        )
+    if published_at is not None and verified_at is not None and verified_at < published_at:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:redownload_verification.verified_at",
+                message="재다운로드 검증 시각은 게시 시각보다 빠를 수 없습니다.",
+            )
+        )
+
+    artifacts = cast(Mapping[str, Mapping[str, Any]], record["artifacts"])
+    redownload_artifacts = cast(
+        Mapping[str, Mapping[str, Any]],
+        redownload["artifacts"],
+    )
+    _validate_artifacts(
+        repository_root,
+        tag=tag,
+        artifacts=artifacts,
+        redownload_artifacts=redownload_artifacts,
+        location=location,
+        issues=issues,
+    )
+    _validate_remote_matrix_reference(
+        repository_root,
+        cast(Mapping[str, Any], record["remote_matrix"]),
+        commit_sha=commit_sha,
+        repository_url=cast(str, record["repository_url"]),
+        location=f"{location}:remote_matrix",
+        issues=issues,
+    )
+    _validate_local_git_state(
+        repository_root,
+        tag=tag,
+        commit_sha=commit_sha,
+        repository_url=cast(str, record["repository_url"]),
+        location=location,
+        issues=issues,
+    )
+    return issues
+
+
+def _validate_artifacts(
+    repository_root: Path,
+    *,
+    tag: str,
+    artifacts: Mapping[str, Mapping[str, Any]],
+    redownload_artifacts: Mapping[str, Mapping[str, Any]],
+    location: str,
+    issues: list[ValidationIssue],
+) -> None:
+    names = [cast(str, artifacts[kind]["filename"]) for kind in _ARTIFACT_KINDS]
+    if len({name.casefold() for name in names}) != len(names):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:artifacts",
+                message="배포 artifact filename은 대소문자를 무시해도 서로 달라야 합니다.",
+            )
+        )
+
+    version = tag[1:]
+    expected_names = {
+        "wheel": f"kodfc-{version}-py3-none-any.whl",
+        "sdist": f"kodfc-{version}.tar.gz",
+        "checksums": "SHA256SUMS",
+    }
+    payloads: dict[str, bytes] = {}
+    for kind in _ARTIFACT_KINDS:
+        artifact = artifacts[kind]
+        redownload_artifact = redownload_artifacts[kind]
+        if dict(artifact) != dict(redownload_artifact):
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:redownload_verification.artifacts.{kind}",
+                    message="재다운로드 artifact의 filename·SHA-256·size가 게시 기록과 다릅니다.",
+                )
+            )
+        filename = cast(str, artifact["filename"])
+        if filename != expected_names[kind] or _safe_filename(filename) is None:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:artifacts.{kind}.filename",
+                    message=(
+                        f"{kind} filename은 tag와 일치하는 고정 이름 "
+                        f"{expected_names[kind]!r}이어야 합니다."
+                    ),
+                )
+            )
+            continue
+        relative_path = f"dist/{filename}"
+        present, payload, read_issue = _read_repository_file(
+            repository_root,
+            relative_path,
+            max_bytes=(
+                MAX_CHECKSUM_FILE_BYTES if kind == "checksums" else MAX_RELEASE_ARTIFACT_BYTES
+            ),
+        )
+        if read_issue is not None:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:artifacts.{kind}",
+                    message=f"로컬 배포 artifact를 안전하게 읽을 수 없습니다: {read_issue.message}",
+                )
+            )
+            continue
+        if not present or payload is None:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:artifacts.{kind}",
+                    message="레코드와 대조할 로컬 dist artifact가 존재하지 않습니다.",
+                )
+            )
+            continue
+        payloads[kind] = payload
+        actual_sha256 = hashlib.sha256(payload).hexdigest()
+        if actual_sha256 != artifact["sha256"]:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:artifacts.{kind}.sha256",
+                    message="기록한 SHA-256이 로컬 dist artifact와 일치하지 않습니다.",
+                )
+            )
+        if len(payload) != artifact["size_bytes"]:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:artifacts.{kind}.size_bytes",
+                    message="기록한 size_bytes가 로컬 dist artifact와 일치하지 않습니다.",
+                )
+            )
+
+    if all(kind in payloads for kind in _ARTIFACT_KINDS):
+        _validate_checksum_manifest(
+            payloads["checksums"],
+            artifacts,
+            location=f"{location}:artifacts.checksums",
+            issues=issues,
+        )
+
+
+def _validate_checksum_manifest(
+    payload: bytes,
+    artifacts: Mapping[str, Mapping[str, Any]],
+    *,
+    location: str,
+    issues: list[ValidationIssue],
+) -> None:
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError:
+        issues.append(
+            ValidationIssue(location=location, message="SHA256SUMS는 UTF-8 텍스트여야 합니다.")
+        )
+        return
+    parsed: dict[str, str] = {}
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        match = re.fullmatch(r"([0-9a-f]{64}) [ *]([^\r\n]+)", line)
+        if match is None:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:line {line_number}",
+                    message="SHA256SUMS 행은 lowercase SHA-256과 안전한 filename이어야 합니다.",
+                )
+            )
+            continue
+        digest, filename = match.groups()
+        if _safe_filename(filename) is None:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:line {line_number}",
+                    message="SHA256SUMS에 디렉터리나 안전하지 않은 filename을 쓸 수 없습니다.",
+                )
+            )
+            continue
+        key = filename.casefold()
+        if key in {name.casefold() for name in parsed}:
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:line {line_number}",
+                    message="SHA256SUMS filename이 중복되거나 대소문자 충돌합니다.",
+                )
+            )
+            continue
+        parsed[filename] = digest
+
+    expected = {
+        cast(str, artifacts[kind]["filename"]): cast(str, artifacts[kind]["sha256"])
+        for kind in ("wheel", "sdist")
+    }
+    if parsed != expected:
+        issues.append(
+            ValidationIssue(
+                location=location,
+                message="SHA256SUMS는 wheel과 sdist의 정확한 filename·SHA-256 두 행이어야 합니다.",
+            )
+        )
+
+
+def _validate_remote_matrix_reference(
+    repository_root: Path,
+    reference: Mapping[str, Any],
+    *,
+    commit_sha: str,
+    repository_url: str,
+    location: str,
+    issues: list[ValidationIssue],
+) -> None:
+    if reference["path"] != REMOTE_CI_MATRIX_PATH:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.path",
+                message="remote matrix 고정 경로가 아닙니다.",
+            )
+        )
+        return
+    if reference["commit_sha"] != commit_sha:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.commit_sha",
+                message="remote matrix reference와 릴리스 commit SHA가 다릅니다.",
+            )
+        )
+    present, payload, read_issue = _read_repository_file(
+        repository_root,
+        REMOTE_CI_MATRIX_PATH,
+        max_bytes=MAX_REMOTE_MATRIX_BYTES,
+    )
+    if read_issue is not None:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.path",
+                message=f"remote matrix 증거를 안전하게 읽을 수 없습니다: {read_issue.message}",
+            )
+        )
+        return
+    if not present or payload is None:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.path",
+                message="참조한 remote matrix 고정 증거 파일이 존재하지 않습니다.",
+            )
+        )
+        return
+    if hashlib.sha256(payload).hexdigest() != reference["sha256"]:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.sha256",
+                message="remote matrix 파일 SHA-256이 reference와 일치하지 않습니다.",
+            )
+        )
+    try:
+        matrix = json.loads(payload, object_pairs_hook=_unique_json_object)
+        _ensure_document_depth(matrix)
+    except (_UnsafeJSONError, ValueError, RecursionError, json.JSONDecodeError) as error:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.path",
+                message=f"remote matrix JSON을 안전하게 해석할 수 없습니다: {error}",
+            )
+        )
+        return
+    if not isinstance(matrix, dict):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.path",
+                message="remote matrix 증거의 최상위 값은 객체여야 합니다.",
+            )
+        )
+        return
+    matrix_mapping = cast(Mapping[str, Any], matrix)
+    if matrix_mapping.get("commit_sha") != commit_sha:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.commit_sha",
+                message="remote matrix 파일과 릴리스 commit SHA가 다릅니다.",
+            )
+        )
+    matrix_repository = matrix_mapping.get("repository_url")
+    if not isinstance(matrix_repository, str) or not _same_repository_url(
+        matrix_repository,
+        repository_url,
+    ):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.path",
+                message="remote matrix의 repository URL이 릴리스 저장소와 다릅니다.",
+            )
+        )
+    cells = matrix_mapping.get("cells")
+    observed: set[tuple[str, str]] = set()
+    if isinstance(cells, list):
+        for index, cell_object in enumerate(cells):
+            if not isinstance(cell_object, dict):
+                continue
+            cell = cast(Mapping[str, Any], cell_object)
+            key = (str(cell.get("os", "")).casefold(), str(cell.get("python", "")))
+            if key in observed:
+                issues.append(
+                    ValidationIssue(
+                        location=f"{location}.path:cells.{index}",
+                        message="remote matrix cell이 중복됩니다.",
+                    )
+                )
+            observed.add(key)
+            if cell.get("commit_sha") != commit_sha or cell.get("status") != "passed":
+                issues.append(
+                    ValidationIssue(
+                        location=f"{location}.path:cells.{index}",
+                        message="모든 remote matrix cell은 같은 commit에서 passed여야 합니다.",
+                    )
+                )
+            ci_url = cell.get("ci_url")
+            _check_release_url(
+                ci_url,
+                location=f"{location}.path:cells.{index}.ci_url",
+                kind="ci",
+                tag="",
+                issues=issues,
+            )
+            checks = cell.get("checks")
+            if not isinstance(checks, (list, dict)) or not checks:
+                issues.append(
+                    ValidationIssue(
+                        location=f"{location}.path:cells.{index}.checks",
+                        message="remote matrix cell에는 한 개 이상의 실행 check가 필요합니다.",
+                    )
+                )
+    if observed != set(_EXPECTED_MATRIX_CELLS):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}.path:cells",
+                message="remote matrix는 Linux/macOS x Python 3.12/3.13 네 cell이어야 합니다.",
+            )
+        )
+
+
+def _validate_local_git_state(
+    repository_root: Path,
+    *,
+    tag: str,
+    commit_sha: str,
+    repository_url: str,
+    location: str,
+    issues: list[ValidationIssue],
+) -> None:
+    peeled = _git_output(
+        repository_root,
+        ("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"),
+    )
+    if peeled is None or peeled.strip() != commit_sha:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:tag",
+                message="로컬 Git tag가 존재하지 않거나 기록한 commit을 가리키지 않습니다.",
+            )
+        )
+
+    remote_output = _git_output(
+        repository_root,
+        ("config", "--local", "--get-regexp", r"^remote\..*\.url$"),
+        allowed_return_codes=frozenset({0, 1}),
+    )
+    remote_urls: list[str] = []
+    if remote_output is not None:
+        for line in remote_output.splitlines():
+            _, separator, value = line.partition(" ")
+            if separator and value:
+                remote_urls.append(value)
+    if not any(_same_repository_url(remote_url, repository_url) for remote_url in remote_urls):
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:repository_url",
+                message="기록한 HTTPS repository URL과 일치하는 로컬 Git remote가 없습니다.",
+            )
+        )
+
+
+def _git_output(
+    repository_root: Path,
+    arguments: tuple[str, ...],
+    *,
+    allowed_return_codes: frozenset[int] = frozenset({0}),
+) -> str | None:
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("GIT_") and key not in {"SSH_ASKPASS", "GIT_ASKPASS"}
+    }
+    environment.update(
+        {
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+            "LC_ALL": "C",
+        }
+    )
+    try:
+        completed = subprocess.run(
+            ("git", "--no-optional-locks", "-C", os.fspath(repository_root), *arguments),
+            check=False,
+            capture_output=True,
+            env=environment,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if (
+        completed.returncode not in allowed_return_codes
+        or len(completed.stdout) > MAX_GIT_OUTPUT_BYTES
+    ):
+        return None
+    try:
+        return completed.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _check_release_url(
+    value: object,
+    *,
+    location: str,
+    kind: str,
+    tag: str,
+    issues: list[ValidationIssue],
+) -> SplitResult | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        validate_public_url(value, field=location)
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        if (
+            value != value.strip()
+            or parsed.scheme.casefold() != "https"
+            or hostname is None
+            or parsed.fragment
+            or parsed.query
+            or "//" in parsed.path
+            or _is_reserved_hostname(hostname)
+        ):
+            raise ValueError
+        path_parts = _decoded_path_parts(parsed)
+        if any(
+            part in {"", ".", ".."}
+            or "/" in part
+            or "\\" in part
+            or part.casefold() in _PLACEHOLDER_PATH_PARTS
+            for part in path_parts
+        ):
+            raise ValueError
+        if kind == "repository" and len(path_parts) < 2:
+            raise ValueError
+    except (NormalizationError, UnicodeError, ValueError):
+        issues.append(
+            ValidationIssue(
+                location=location,
+                message=(
+                    "릴리스 근거 URL은 credential·query·fragment·예시/예약 주소가 없는 "
+                    "공개 HTTPS URL이어야 합니다."
+                ),
+            )
+        )
+        return None
+    return parsed
+
+
+def _check_url_belongs_to_repository(
+    repository: SplitResult,
+    candidate: SplitResult,
+    *,
+    location: str,
+    kind: str,
+    tag: str,
+    issues: list[ValidationIssue],
+) -> None:
+    repository_parts = _decoded_path_parts(repository)
+    candidate_parts = _decoded_path_parts(candidate)
+    same_host = _normalized_origin(repository) == _normalized_origin(candidate)
+    remainder = candidate_parts[len(repository_parts) :]
+    belongs = (
+        same_host
+        and candidate_parts[: len(repository_parts)] == repository_parts
+        and len(candidate_parts) > len(repository_parts)
+        and candidate_parts[-1] == tag
+    )
+    if kind == "tag":
+        belongs = belongs and any(part in {"tag", "tags", "tree"} for part in remainder[:-1])
+    elif kind == "release":
+        belongs = belongs and "releases" in remainder[:-1]
+    if not belongs:
+        issues.append(
+            ValidationIssue(
+                location=location,
+                message=f"{kind} URL은 repository 아래에서 정확한 tag를 가리켜야 합니다.",
+            )
+        )
+
+
+def _same_repository_url(left: str, right: str) -> bool:
+    left_normalized = _normalized_repository_url(left)
+    right_normalized = _normalized_repository_url(right)
+    return left_normalized is not None and left_normalized == right_normalized
+
+
+def _normalized_repository_url(value: str) -> str | None:
+    try:
+        parsed = urlsplit(value.strip())
+        if parsed.scheme.casefold() != "https" or parsed.hostname is None:
+            return None
+        canonical = canonical_public_url(value, field="repository_url")
+        parts = urlsplit(canonical)
+        if parts.query or parts.fragment or _is_reserved_hostname(cast(str, parts.hostname)):
+            return None
+        path = parts.path.rstrip("/")
+        if path.casefold().endswith(".git"):
+            path = path[:-4]
+        return urlunsplit(("https", parts.netloc.casefold(), path, "", ""))
+    except (NormalizationError, UnicodeError, ValueError):
+        return None
+
+
+def _is_reserved_hostname(hostname: str) -> bool:
+    normalized = hostname.rstrip(".").casefold()
+    if (
+        normalized in _RESERVED_HOSTS
+        or any(normalized.endswith(suffix) for suffix in _RESERVED_HOST_SUFFIXES)
+        or "." not in normalized
+    ):
+        return True
+    try:
+        address = ipaddress.ip_address(normalized)
+    except ValueError:
+        return False
+    return not address.is_global
+
+
+def _decoded_path_parts(parsed: SplitResult) -> tuple[str, ...]:
+    return tuple(unquote(part) for part in parsed.path.split("/") if part)
+
+
+def _normalized_origin(parsed: SplitResult) -> tuple[str, int] | None:
+    hostname = parsed.hostname
+    if hostname is None:
+        return None
+    try:
+        normalized_hostname = hostname.encode("idna").decode("ascii").casefold()
+        port = parsed.port or 443
+    except (UnicodeError, ValueError):
+        return None
+    return normalized_hostname, port
+
+
+def _check_human(value: object, *, location: str, issues: list[ValidationIssue]) -> None:
+    if (
+        not isinstance(value, str)
+        or not value
+        or value != value.strip()
+        or looks_automated_reviewer(value)
+        or bool(set(re.findall(r"[a-z0-9]+", value.casefold())) & _AUTOMATION_IDENTITY_TOKENS)
+    ):
+        issues.append(
+            ValidationIssue(
+                location=location,
+                message="빈 값이나 자동화 식별자는 릴리스 사람 승인 주체로 사용할 수 없습니다.",
+            )
+        )
+
+
+def _normalized_identity(value: object) -> str | None:
+    return value.strip().casefold() if isinstance(value, str) and value.strip() else None
+
+
+def _parse_timestamp(value: str) -> datetime | None:
+    normalized = value.strip()
+    if normalized.endswith(("Z", "z")):
+        normalized = f"{normalized[:-1]}+00:00"
+    if len(normalized) > 10 and normalized[10] == "t":
+        normalized = f"{normalized[:10]}T{normalized[11:]}"
+    try:
+        result = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    return result if result.tzinfo is not None else None
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    seen_casefold: dict[str, str] = {}
+    for key, value in pairs:
+        folded = key.casefold()
+        if key in result:
+            raise _UnsafeJSONError("중복 JSON 키가 있습니다.")
+        if folded in seen_casefold:
+            raise _UnsafeJSONError("대소문자만 다른 JSON 키가 충돌합니다.")
+        seen_casefold[folded] = key
+        result[key] = value
+    return result
+
+
+def _ensure_document_depth(value: object) -> None:
+    stack: list[tuple[object, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > MAX_DOCUMENT_DEPTH:
+            raise ValueError(f"문서 중첩 깊이는 {MAX_DOCUMENT_DEPTH}단계를 초과할 수 없습니다.")
+        if isinstance(current, dict):
+            stack.extend((child, depth + 1) for child in current.values())
+        elif isinstance(current, list):
+            stack.extend((child, depth + 1) for child in current)
+
+
+def _safe_filename(value: str) -> str | None:
+    if (
+        not value
+        or len(value) > 255
+        or "\\" in value
+        or "/" in value
+        or any(ord(character) < 32 for character in value)
+        or not _PATH_COMPONENT.fullmatch(value)
+    ):
+        return None
+    return value
+
+
+def _safe_relative_parts(value: str) -> tuple[str, ...] | None:
+    if (
+        not value
+        or len(value) > 4096
+        or "\\" in value
+        or "?" in value
+        or "#" in value
+        or any(ord(character) < 32 for character in value)
+    ):
+        return None
+    candidate = PurePosixPath(value)
+    parts = candidate.parts
+    if (
+        candidate.is_absolute()
+        or candidate.as_posix() != value
+        or not 1 <= len(parts) <= MAX_PATH_DEPTH
+        or any(part in {"", ".", ".."} or not _PATH_COMPONENT.fullmatch(part) for part in parts)
+    ):
+        return None
+    return tuple(parts)
+
+
+def _read_repository_file(
+    repository_root: Path,
+    relative_path: str,
+    *,
+    max_bytes: int,
+) -> tuple[bool, bytes | None, ValidationIssue | None]:
+    """저장소 파일을 no-follow descriptor로 읽고 hardlink·rename 경합을 거부한다."""
+
+    parts = _safe_relative_parts(relative_path)
+    if parts is None:
+        return (
+            False,
+            None,
+            ValidationIssue(location=relative_path, message="안전하지 않은 저장소 상대경로입니다."),
+        )
+
+    root_descriptor = -1
+    directory_descriptors: list[int] = []
+    file_descriptor = -1
+    present = False
+    try:
+        root_initial = repository_root.lstat()
+        root_descriptor = os.open(repository_root, _secure_open_flags(directory=True))
+        root_opened = os.fstat(root_descriptor)
+        if not stat.S_ISDIR(root_opened.st_mode) or _identity(root_initial) != _identity(
+            root_opened
+        ):
+            raise OSError("저장소 루트가 여는 중 변경되었습니다.")
+
+        parent_descriptor = root_descriptor
+        directory_chain: list[tuple[int, str, os.stat_result]] = []
+        for component in parts[:-1]:
+            try:
+                descriptor = os.open(
+                    component,
+                    _secure_open_flags(directory=True),
+                    dir_fd=parent_descriptor,
+                )
+            except FileNotFoundError:
+                return False, None, None
+            opened = os.fstat(descriptor)
+            if not stat.S_ISDIR(opened.st_mode):
+                os.close(descriptor)
+                raise OSError("고정 경로의 중간 구성요소가 디렉터리가 아닙니다.")
+            directory_descriptors.append(descriptor)
+            directory_chain.append((parent_descriptor, component, opened))
+            parent_descriptor = descriptor
+
+        try:
+            file_descriptor = os.open(
+                parts[-1],
+                _secure_open_flags(),
+                dir_fd=parent_descriptor,
+            )
+        except FileNotFoundError:
+            return False, None, None
+        present = True
+        before = os.fstat(file_descriptor)
+        if not stat.S_ISREG(before.st_mode):
+            raise OSError("고정 증거 경로는 일반 파일이어야 합니다.")
+        if before.st_nlink != 1:
+            raise OSError("고정 증거와 artifact는 hardlink일 수 없습니다.")
+        if before.st_size > max_bytes:
+            raise OSError(f"파일이 {max_bytes}바이트 한도를 초과합니다.")
+
+        chunks: list[bytes] = []
+        total_bytes = 0
+        while total_bytes <= max_bytes:
+            chunk = os.read(file_descriptor, min(64 * 1024, max_bytes + 1 - total_bytes))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total_bytes += len(chunk)
+        if total_bytes > max_bytes:
+            raise OSError(f"파일이 {max_bytes}바이트 한도를 초과합니다.")
+        after = os.fstat(file_descriptor)
+        if _identity(before) != _identity(after):
+            raise OSError("파일이 읽는 중 변경되었습니다.")
+
+        current_descriptor = os.open(
+            parts[-1],
+            _secure_open_flags(),
+            dir_fd=parent_descriptor,
+        )
+        try:
+            if _identity(after) != _identity(os.fstat(current_descriptor)):
+                raise OSError("고정 파일 경로가 읽는 중 교체되었습니다.")
+        finally:
+            os.close(current_descriptor)
+
+        for parent, component, expected in directory_chain:
+            current_directory = os.open(
+                component,
+                _secure_open_flags(directory=True),
+                dir_fd=parent,
+            )
+            try:
+                if _identity(expected) != _identity(os.fstat(current_directory)):
+                    raise OSError("고정 디렉터리 경로가 읽는 중 교체되었습니다.")
+            finally:
+                os.close(current_directory)
+        if _identity(root_opened) != _identity(repository_root.lstat()):
+            raise OSError("저장소 루트가 읽는 중 교체되었습니다.")
+        return True, b"".join(chunks), None
+    except OSError as error:
+        return (
+            present,
+            None,
+            ValidationIssue(
+                location=relative_path,
+                message=f"고정 경로를 안전하게 읽을 수 없습니다: {_safe_os_error_message(error)}",
+            ),
+        )
+    finally:
+        if file_descriptor >= 0:
+            os.close(file_descriptor)
+        for descriptor in reversed(directory_descriptors):
+            os.close(descriptor)
+        if root_descriptor >= 0:
+            os.close(root_descriptor)
+
+
+def _secure_open_flags(*, directory: bool = False) -> int:
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    directory_flag = getattr(os, "O_DIRECTORY", None)
+    non_block = getattr(os, "O_NONBLOCK", None)
+    if (
+        not isinstance(no_follow, int)
+        or not isinstance(directory_flag, int)
+        or not isinstance(non_block, int)
+        or os.open not in os.supports_dir_fd
+    ):
+        raise OSError("안전한 descriptor 기반 파일 열기를 지원하지 않는 환경입니다.")
+    flags = os.O_RDONLY | no_follow | getattr(os, "O_CLOEXEC", 0)
+    return flags | directory_flag if directory else flags | non_block
+
+
+def _safe_os_error_message(error: OSError) -> str:
+    if error.filename is not None or error.filename2 is not None:
+        return error.strerror or "운영체제 경로 검사가 실패했습니다."
+    return str(error)
+
+
+def _identity(status_result: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
+    return (
+        status_result.st_dev,
+        status_result.st_ino,
+        status_result.st_nlink,
+        status_result.st_mode,
+        status_result.st_size,
+        status_result.st_mtime_ns,
+        status_result.st_ctime_ns,
+    )

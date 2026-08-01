@@ -1,28 +1,29 @@
 # 지원 프로그램 실행 증거
 
-`kodfc evidence status`는 로드맵의 adapter 승인, 외부 사용자 검증과 월별 gate를 코드 존재나
-계획 문구에서 추정하지 않고 고정된 저장소 증거로 확인합니다. 이 기능은 증거를 생성하거나
-외부 서비스에서 가져오지 않는 읽기 전용 validator입니다.
+`kodfc evidence status`는 로드맵의 adapter 승인, 외부 사용자 검증, 월별 gate와 게시 릴리스를
+코드 존재나 계획 문구에서 추정하지 않고 고정된 저장소 증거로 확인합니다. 이 기능은 증거를
+생성하거나 외부 서비스에서 가져오지 않는 읽기 전용 validator입니다.
 
 ## 고정 경로와 현재 상태
 
-저장 위치는 다음 세 JSONL 파일로 고정됩니다.
+저장 위치는 다음 네 JSONL 파일로 고정됩니다.
 
 - `evidence/program/adapter-approvals.jsonl`
 - `evidence/program/external-user-sessions.jsonl`
 - `evidence/program/monthly-gates.jsonl`
+- `evidence/program/release-publications.jsonl`
 
-파일이 없으면 오류가 아니라 증거 0건입니다. 현재 저장소에는 세 파일 모두 없으므로 adapter
-승인 0건, 외부 사용자 session 0건, monthly gate 0건으로 보고합니다. README나 `.gitkeep`은
-레코드가 아니며 수량에 포함하지 않습니다.
+파일이 없으면 오류가 아니라 증거 0건입니다. 현재 저장소에는 네 파일 모두 없으므로 adapter
+승인 0건, 외부 사용자 session 0건, monthly gate 0건, 게시 릴리스 0건으로 보고합니다.
+README나 `.gitkeep`은 레코드가 아니며 수량에 포함하지 않습니다.
 
 ```bash
 uv run kodfc evidence status --repository-root .
 ```
 
-명령은 세 파일별 존재 여부, 검사 행 수, 유효 레코드 수, 최신 gate 월·누적 수량, 제외 문제와
-통합 `is_valid`를 JSON으로 출력합니다. 파일 한 곳에 문제가 있으면 그 파일의 모든 레코드
-`accepted_count`는 0입니다.
+명령은 네 파일별 존재 여부, 검사 행 수, 유효 레코드 수, 최신 gate 월·누적 수량, 릴리스
+준비 여부, 제외 문제와 통합 `is_valid`를 JSON으로 출력합니다. 파일 한 곳에 문제가 있으면 그
+파일의 모든 레코드 `accepted_count`는 0입니다.
 
 ## Adapter 승인 record
 
@@ -85,14 +86,24 @@ manifest 중 한 행이라도 스키마·의미·누적 검사를 통과하지 �
 `latest_gate_accepted_counts`는 모두 `null`이고, 그 행들을 adapter·session 교차 수량 검사의
 입력으로도 사용하지 않습니다.
 
+## 게시 릴리스 record
+
+`schemas/release-publication-record.schema.json`은 tag·commit·HTTPS repository/tag/release URL,
+remote CI matrix 지문, wheel·sdist·`SHA256SUMS`의 filename·SHA-256·크기, 게시 및 재다운로드
+시각·재검증 값, release owner와 독립 reviewer 승인을 한 행으로 묶습니다. 선언한 record만으로
+수량을 인정하지 않고 동일한 로컬 Git tag·remote와 `dist/` artifact가 실제로 존재하고 정확히
+일치해야 합니다. 자세한 형식과 운영 절차는 [게시 릴리스 증거](release-evidence.md)를
+참고하세요.
+
 ## 안전 경계
 
 - CLI는 `--repository-root`만 받고 ledger나 artifact의 임의 경로를 받지 않습니다.
-- 고정 JSONL과 adapter artifact는 descriptor 기반 no-follow 방식으로 읽습니다.
+- 고정 JSONL, remote matrix와 로컬 artifact는 descriptor 기반 no-follow 방식으로 읽습니다.
 - symlink, FIFO와 다른 비일반 파일, 8 MiB를 넘는 ledger, 16 MiB를 넘는 artifact를 거부합니다.
 - 파일과 상위 디렉터리를 다시 열어 inode·크기·수정 시각을 대조하므로 읽는 중 rename 교체를
   인정하지 않습니다.
-- JSON 중복 키와 32단계를 넘는 중첩, 중복 ID·month, ID만 바꾼 의미 증거 복제를 거부합니다.
+- JSON 중복 키와 32단계를 넘는 중첩, 중복 ID·month·release commit, ID만 바꾼 의미 증거
+  복제를 거부합니다. 릴리스 증거는 대소문자 키·filename 충돌과 hardlink도 거부합니다.
 - 외부 URL은 fetch하지 않으며 userinfo와 token·key·signature 등 인증정보성 query key를
   거부합니다.
 - 출력에는 저장소 절대경로, URL query 값이나 파일 내용이 포함되지 않습니다.
