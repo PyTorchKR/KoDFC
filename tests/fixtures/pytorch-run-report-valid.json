@@ -4,6 +4,7 @@
   "run_scope": "synthetic_fixture",
   "executed_at": "2026-08-01T09:00:00+09:00",
   "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "repository_url": "https://github.com/pytorchkr/KoDFC",
   "environment": {
     "python_implementation": "CPython",
     "python_version": "3.12.11",
@@ -24,7 +25,7 @@
     "hostname_included": false,
     "environment_variables_included": false,
     "stdout_included": false,
-    "label_values": "not_present"
+    "label_values": "synthetic"
   },
   "authorization": {
     "confirmed": false,
@@ -43,20 +44,20 @@
     }
   },
   "label_mapping": {
-    "name_mode": "plain",
+    "name_mode": "sha256",
     "tasks": [
       {
         "task": "classification",
         "labels": [
           {
-            "name": "negative",
-            "expected_value": 0,
-            "observed_values": [0, 1]
+            "name": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expected_value": "opaque:label-1",
+            "observed_values": ["opaque:label-1", "opaque:label-2"]
           },
           {
-            "name": "positive",
-            "expected_value": 1,
-            "observed_values": [0, 1]
+            "name": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "expected_value": "opaque:label-2",
+            "observed_values": ["opaque:label-1", "opaque:label-2"]
           }
         ]
       }

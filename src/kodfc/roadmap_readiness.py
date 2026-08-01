@@ -268,7 +268,20 @@ def _actual_evidence_sets(
     intermediate_profile_ids = tuple(sorted(set(fitness_ids) & set(profile_execution_ids)))
     final_intersections = cast(Mapping[str, Any], audit_payload.get("final_goal_intersections", {}))
     final_profile_ids = _accepted_ids(final_intersections.get("profile_cards"))
-    pytorch_ids = _accepted_ids(final_intersections.get("pytorch_cpu_examples"))
+    raw_pytorch_ids = _accepted_ids(final_intersections.get("pytorch_cpu_examples"))
+    pytorch_source_commits = _string_mapping(acceptance.get("pytorch_execution_source_commits"))
+    pytorch_repository_urls = _string_mapping(acceptance.get("pytorch_execution_repository_urls"))
+    pytorch_ids = _attested_pytorch_ids(
+        raw_pytorch_ids,
+        source_commits=pytorch_source_commits,
+        repository_urls=pytorch_repository_urls,
+        latest_manifest_commit=program.latest_gate_commit_sha,
+        remote_ci=remote_ci,
+    )
+    final_pytorch_ids = _final_pytorch_target_ids(
+        pytorch_ids,
+        latest_manifest_month=program.latest_gate_month,
+    )
     large_profile_ids = _accepted_ids(final_intersections.get("large_profile_executions"))
     adapter_ids = program.accepted_adapter_ids
     session_ids = program.accepted_session_ids
@@ -299,8 +312,11 @@ def _actual_evidence_sets(
             "repository audit final profile evidence intersection",
         ),
         "cpu_execution_intersections": (
-            pytorch_ids,
-            "repository audit final CPU execution intersection",
+            final_pytorch_ids,
+            (
+                "repository audit final CPU execution intersection ∩ source commit ∩ "
+                "latest manifest ∩ remote CI repository"
+            ),
         ),
         "adapter_approvals": (adapter_ids, "validated adapter approval ledger"),
         "external_user_sessions": (session_ids, "validated external session ledger"),
@@ -474,6 +490,51 @@ def _accepted_ids(value: object) -> tuple[str, ...]:
     if not isinstance(ids, Sequence) or isinstance(ids, (str, bytes)):
         return ()
     return tuple(sorted(item for item in ids if isinstance(item, str)))
+
+
+def _string_mapping(value: object) -> dict[str, str]:
+    if not isinstance(value, Mapping):
+        return {}
+    return {
+        key: item for key, item in value.items() if isinstance(key, str) and isinstance(item, str)
+    }
+
+
+def _attested_pytorch_ids(
+    candidate_ids: Sequence[str],
+    *,
+    source_commits: Mapping[str, str],
+    repository_urls: Mapping[str, str],
+    latest_manifest_commit: str | None,
+    remote_ci: RemoteCiMatrixReport,
+) -> tuple[str, ...]:
+    attested_commit = (
+        remote_ci.accepted_commit_sha
+        if remote_ci.accepted_count == 1
+        and remote_ci.accepted_commit_sha is not None
+        and remote_ci.accepted_commit_sha == latest_manifest_commit
+        else None
+    )
+    return tuple(
+        sorted(
+            dataset_id
+            for dataset_id in candidate_ids
+            if attested_commit is not None
+            and source_commits.get(dataset_id) == attested_commit
+            and remote_ci.accepted_repository_url is not None
+            and repository_urls.get(dataset_id) == remote_ci.accepted_repository_url
+        )
+    )
+
+
+def _final_pytorch_target_ids(
+    attested_ids: Sequence[str],
+    *,
+    latest_manifest_month: str | None,
+) -> tuple[str, ...]:
+    if latest_manifest_month != ROADMAP_MONTHS[-1]:
+        return ()
+    return tuple(sorted(attested_ids))
 
 
 def _card_is_published(service: DatasetCatalogService, dataset_id: str) -> bool:

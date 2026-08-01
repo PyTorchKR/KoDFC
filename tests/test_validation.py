@@ -253,7 +253,11 @@ def test_pytorch_run_report_rejects_unsafe_or_inconsistent_evidence(
         ("label_not_observed", "label_mapping.tasks.0.labels.0.observed_values"),
         ("label_check_false", "checks.label_mapping_verified"),
         ("short_commit", "commit_sha"),
+        ("zero_commit", "commit_sha"),
         ("generic_ci_run", "ci_reference"),
+        ("cross_repository_ci", "ci_reference"),
+        ("cross_repository_pull_request", "authorization.approval_reference"),
+        ("plain_authorized_labels", "redaction.label_values"),
     ],
 )
 def test_pytorch_run_report_rejects_unlinked_authorization_and_label_contract(
@@ -262,7 +266,12 @@ def test_pytorch_run_report_rejects_unlinked_authorization_and_label_contract(
     expected_location: str,
 ) -> None:
     document = json.loads((FIXTURES / "pytorch-run-report-valid.json").read_text(encoding="utf-8"))
-    if mutation in {"authorization_fingerprint", "generic_pull_request"}:
+    if mutation in {
+        "authorization_fingerprint",
+        "generic_pull_request",
+        "cross_repository_pull_request",
+        "plain_authorized_labels",
+    }:
         document["run_scope"] = "authorized_local_sample"
         document["authorization"] = {
             "confirmed": True,
@@ -270,6 +279,7 @@ def test_pytorch_run_report_rejects_unlinked_authorization_and_label_contract(
             "approval_reference": "https://github.com/pytorchkr/KoDFC/pull/321",
             "input_fingerprint": document["input"]["fingerprint"],
         }
+        document["redaction"]["label_values"] = "redacted"
     if mutation == "authorization_fingerprint":
         document["authorization"]["input_fingerprint"] = "sha256:" + "9" * 64
     elif mutation == "generic_pull_request":
@@ -282,8 +292,23 @@ def test_pytorch_run_report_rejects_unlinked_authorization_and_label_contract(
         document["checks"]["label_mapping_verified"] = False
     elif mutation == "short_commit":
         document["commit_sha"] = "abc123"
+    elif mutation == "zero_commit":
+        document["commit_sha"] = "0" * 40
     elif mutation == "generic_ci_run":
         document["ci_reference"] = "https://github.com/example/project/actions/runs/42"
+    elif mutation == "cross_repository_ci":
+        document["ci_reference"] = "https://github.com/another-org/another-repo/actions/runs/42"
+    elif mutation == "cross_repository_pull_request":
+        document["authorization"]["approval_reference"] = (
+            "https://github.com/another-org/another-repo/pull/321"
+        )
+    elif mutation == "plain_authorized_labels":
+        document["redaction"]["label_values"] = "not_present"
+        document["label_mapping"]["name_mode"] = "plain"
+        label = document["label_mapping"]["tasks"][0]["labels"][0]
+        label["name"] = "private-class-name"
+        label["expected_value"] = "private-label-value"
+        label["observed_values"] = ["private-label-value"]
     path = tmp_path / "run.json"
     path.write_text(json.dumps(document), encoding="utf-8")
 
@@ -291,6 +316,32 @@ def test_pytorch_run_report_rejects_unlinked_authorization_and_label_contract(
 
     assert not report.is_valid
     assert any(issue.location == expected_location for issue in report.issues)
+
+
+@pytest.mark.parametrize("raw_value", [7, True, None, "opaque:PRIVATE-CODE"])
+def test_authorized_pytorch_report_rejects_raw_or_semantic_label_scalars(
+    tmp_path: Path,
+    raw_value: object,
+) -> None:
+    document = json.loads((FIXTURES / "pytorch-run-report-valid.json").read_text(encoding="utf-8"))
+    document["run_scope"] = "authorized_local_sample"
+    document["redaction"]["label_values"] = "redacted"
+    document["authorization"] = {
+        "confirmed": True,
+        "approving_authority": "human-data-owner",
+        "approval_reference": "https://github.com/pytorchkr/KoDFC/pull/321",
+        "input_fingerprint": document["input"]["fingerprint"],
+    }
+    label = document["label_mapping"]["tasks"][0]["labels"][0]
+    label["expected_value"] = raw_value
+    label["observed_values"] = [raw_value]
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    report = validate_pytorch_run_report_file(path)
+
+    assert not report.is_valid
+    assert any(issue.location == "label_mapping.tasks.0.labels.0" for issue in report.issues)
 
 
 def test_valid_card_fixture() -> None:

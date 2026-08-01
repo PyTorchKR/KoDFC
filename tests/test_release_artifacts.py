@@ -40,6 +40,8 @@ INTEGRATED_SDIST_REQUIRED = {
     "src/kodfc/release_evidence.py",
     "src/kodfc/remote_ci.py",
     "src/kodfc/roadmap_readiness.py",
+    "src/kodfc/git_evidence.py",
+    "src/kodfc/json_safety.py",
 }
 SDIST_REQUIRED = {
     "CHANGELOG.md",
@@ -68,6 +70,8 @@ SDIST_REQUIRED = {
 } | INTEGRATED_SDIST_REQUIRED
 INTEGRATED_WHEEL_REQUIRED = {
     "kodfc/execution_evidence.py",
+    "kodfc/git_evidence.py",
+    "kodfc/json_safety.py",
     "kodfc/program_evidence.py",
     "kodfc/pytorch_run_invariants.py",
     "kodfc/release_artifacts.py",

@@ -44,6 +44,7 @@ from kodfc.execution_evidence import (
     ExecutionEvidenceReport,
     audit_execution_evidence,
 )
+from kodfc.git_evidence import LocalGitEvidence
 from kodfc.schema_store import available_schemas, load_schema
 from kodfc.validation import (
     MAX_CARD_BYTES,
@@ -181,6 +182,12 @@ class RepositoryAuditReport:
                     self.execution_evidence.large_profile_execution.as_dict()
                 ),
                 "pytorch_execution": self.execution_evidence.pytorch_execution.as_dict(),
+                "pytorch_execution_source_commits": dict(
+                    self.execution_evidence.pytorch_source_commits
+                ),
+                "pytorch_execution_repository_urls": dict(
+                    self.execution_evidence.pytorch_repository_urls
+                ),
             },
             "final_goal_intersections": {
                 "profile_cards": self.execution_evidence.final_profile_cards.as_dict(),
@@ -646,6 +653,7 @@ class DatasetCatalogService:
             artifacts=artifact_report,
             fitness_cards=fitness_card_report,
             read_text=self._read_audit_artifact,
+            git_evidence=LocalGitEvidence(self.root),
         )
         return RepositoryAuditReport(
             structural_status=structural_status,

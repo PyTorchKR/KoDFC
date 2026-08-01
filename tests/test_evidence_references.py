@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from kodfc.evidence_references import is_ci_run_reference, is_pull_request_reference
+from kodfc.evidence_references import (
+    canonical_repository_reference,
+    is_ci_run_reference,
+    is_pull_request_reference,
+    is_repository_reference,
+    reference_matches_repository,
+)
 
 
 @pytest.mark.parametrize(
@@ -55,3 +61,57 @@ def test_ci_reference_accepts_host_independent_ci_run_paths(value: str) -> None:
 )
 def test_ci_reference_rejects_non_run_or_generic_urls(value: str) -> None:
     assert not is_ci_run_reference(value)
+
+
+def test_repository_reference_links_pr_and_ci_to_one_project() -> None:
+    repository = "https://github.com/pytorchkr/KoDFC.git"
+
+    assert is_repository_reference(repository)
+    assert canonical_repository_reference(repository) == "https://github.com/pytorchkr/KoDFC"
+    assert reference_matches_repository(
+        "https://github.com/pytorchkr/KoDFC/pull/321",
+        repository,
+        kind="pull_request",
+    )
+    assert reference_matches_repository(
+        "https://github.com/pytorchkr/KoDFC/actions/runs/1001",
+        repository,
+        kind="ci_run",
+    )
+    assert not reference_matches_repository(
+        "https://docs.company.dev/pytorchkr/KoDFC/ci/runs/1001",
+        repository,
+        kind="ci_run",
+    )
+    assert not reference_matches_repository(
+        "https://github.com:8443/pytorchkr/KoDFC/actions/runs/1001",
+        repository,
+        kind="ci_run",
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://github.com/pytorchkr/%4boDFC/pull/321",
+        "https://github.com/pytorchkr//KoDFC/pull/321",
+        "https://github.com/pytorchkr/../KoDFC/pull/321",
+        "https://github.com/pytorchkr\\KoDFC/pull/321",
+    ],
+)
+def test_evidence_reference_rejects_ambiguous_paths(value: str) -> None:
+    assert not is_pull_request_reference(value)
+
+
+@pytest.mark.parametrize(
+    "repository",
+    [
+        "https://github.com/owner/project",
+        "https://github.com/owner/project/",
+        "https://github.com/owner/project.git",
+        "https://github.com/example-owner/repository",
+        "https://example.com/pytorchkr/KoDFC",
+    ],
+)
+def test_repository_reference_rejects_exact_generic_projects(repository: str) -> None:
+    assert not is_repository_reference(repository)

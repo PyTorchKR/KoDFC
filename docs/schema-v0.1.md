@@ -344,12 +344,32 @@ request URL과 승인 입력 fingerprint를 구조화해 기록합니다. 모든
 SHA, task별 label mapping과 `label_mapping_verified: true`를 기록합니다. `pytorch_execution`
 ledger의 각 run도 같은 commit SHA를 필수로 기록합니다.
 
+2026-08-01 보안 호환성 변경으로 `pytorch-run-report`와 `pytorch_execution.assertions`에는
+`repository_url`이 필수입니다. commit SHA는 all-zero 값을 허용하지 않으며, repository audit는
+문자열 일치만 보지 않고 해당 SHA가 로컬 Git commit object인지 확인합니다. 실행 보고서의
+Dataset/DataLoader digest는 현재 파일뿐 아니라 그 commit의 같은 경로 blob digest와도
+일치해야 합니다. `.git` metadata가 없는 sdist·wheel 추출본은 구조 검증을 계속 수행하지만
+PyTorch 실행 acceptance는 보수적으로 0건입니다.
+
+PR과 CI URL은 선언한 `repository_url`과 origin 및 repository 경로가 같아야 합니다. 두 run의
+시각은 RFC 3339 문자열 자체가 아니라 UTC instant로 비교하므로 offset 표기만 다른 같은
+instant는 재현 실행 두 건으로 인정하지 않습니다. 승인 데이터 run의 label 이름은 SHA-256
+식별자여야 하며, 모든 label scalar는 `sha256:<64 hex>` 또는 비의미 순번 alias인
+`opaque:label-<positive integer>` 문자열만 허용합니다. `redaction.label_values`도 `redacted`
+또는 `sha256`이어야 합니다. 합성 run은 `redaction.label_values: synthetic`으로 합성 값임을
+명시할 수 있지만, acceptance의 두 run은 여전히 같은 label mapping을 사용해야 합니다.
+
 이 필드들은 2026-08-01 이전의 실험적인 실행 증거 형식에는 없었던 필수 필드입니다. 이전
 `pytorch-run-report`와 `pytorch_execution` 레코드는 자동 보정하지 않으며, 실제 승인·commit·
 label mapping 근거를 다시 확인해 새 필드를 작성해야 합니다. 기존 `catalog`, `fitness_card`,
 profile report 문서에는 영향을 주지 않습니다. 실행 보고서나 acceptance 레코드가 없으면
 기존 저장소의 구조 검증과 `catalog`/`fitness_card` 판정은 유지되고 새 실행 및 최종 목표
 수량만 0입니다.
+
+기존 실험 실행 레코드에 새 repository·Git·redaction 근거를 추정해 자동 보정하지 않습니다.
+보존된 실행과 Git/CI/PR 근거를 다시 확인해 새 필드를 작성해야 합니다. acceptance·program·
+release·remote CI JSON parser는 `NaN`, `Infinity`, `-Infinity`와 유한 범위를 넘는 지수 값을
+거부하며, YAML 카드·profile parser도 비유한 수치를 거부합니다.
 
 2026-08-01부터 모든 `profile_execution` run에도 `resource_usage.duration_seconds`,
 `peak_memory_bytes`, `temporary_disk_bytes`가 필수이며, 별도 `large_profile_execution`

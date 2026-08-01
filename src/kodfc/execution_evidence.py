@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import PurePosixPath
 from typing import Any, Final, Literal, cast
 
@@ -20,7 +21,13 @@ from kodfc.acceptance import (
 from kodfc.acceptance_records import AcceptanceRecordRegistry
 from kodfc.artifact_audit import ArtifactAuditReport, ArtifactTextSnapshot, AuditableCard
 from kodfc.artifact_paths import inspect_artifact_path
-from kodfc.evidence_references import is_ci_run_reference, is_pull_request_reference
+from kodfc.evidence_references import (
+    canonical_repository_reference,
+    is_ci_run_reference,
+    is_pull_request_reference,
+    reference_matches_repository,
+)
+from kodfc.git_evidence import LocalGitEvidence
 from kodfc.timestamps import parse_rfc3339
 from kodfc.validation import (
     MAX_PROFILE_REPORT_BYTES,
@@ -96,6 +103,8 @@ class ExecutionEvidenceReport:
     final_profile_cards: FinalGoalIntersection
     final_large_profile_executions: FinalGoalIntersection
     final_pytorch_cpu_examples: FinalGoalIntersection
+    pytorch_source_commits: tuple[tuple[str, str], ...]
+    pytorch_repository_urls: tuple[tuple[str, str], ...]
 
     def as_dict(self) -> dict[str, object]:
         """Repository audit에 포함할 결정적 JSON 형태를 반환한다."""
@@ -109,6 +118,8 @@ class ExecutionEvidenceReport:
                 "large_profile_executions": self.final_large_profile_executions.as_dict(),
                 "pytorch_cpu_examples": self.final_pytorch_cpu_examples.as_dict(),
             },
+            "pytorch_source_commits": dict(self.pytorch_source_commits),
+            "pytorch_repository_urls": dict(self.pytorch_repository_urls),
         }
 
 
@@ -139,12 +150,25 @@ class _PytorchInspection:
     scopes_valid: bool = False
     authorization_valid: bool = False
     ci_matches: bool = False
+    distinct_run_instants: bool = False
+    repository_linked: bool = False
     commit_linked: bool = False
+    git_commit_exists: bool = False
+    commit_artifact_digests_match: bool = False
     card_status_valid: bool = False
     card_environment_matches: bool = False
     card_artifacts_match: bool = False
     artifact_digests_match: bool = False
     label_mapping_valid: bool = False
+    source_commit_sha: str | None = None
+    repository_url: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _PytorchAssessment:
+    decision: AcceptanceDecision
+    source_commit_sha: str | None
+    repository_url: str | None
 
 
 def audit_execution_evidence(
@@ -154,6 +178,7 @@ def audit_execution_evidence(
     artifacts: ArtifactAuditReport,
     fitness_cards: AcceptanceCategoryReport,
     read_text: ArtifactTextReader,
+    git_evidence: LocalGitEvidence,
 ) -> ExecutionEvidenceReport:
     """고정 ledger가 참조한 실행 보고서만 안전하게 읽어 목표 근거를 판정한다."""
 
@@ -188,19 +213,36 @@ def audit_execution_evidence(
         )
         for dataset_id in records.dataset_ids_for_scope("large_profile_execution")
     )
-    pytorch_decisions = tuple(
+    pytorch_assessments = tuple(
         _assess_pytorch_execution(
             dataset_id,
             card=card_index.get(dataset_id),
             records=records,
             static_accepted=dataset_id in pytorch_static_ids,
             read_text=read_text,
+            git_evidence=git_evidence,
         )
         for dataset_id in records.dataset_ids_for_scope("pytorch_execution")
     )
     profile_report = AcceptanceCategoryReport.from_decisions(profile_decisions)
     large_profile_report = AcceptanceCategoryReport.from_decisions(large_profile_decisions)
-    pytorch_report = AcceptanceCategoryReport.from_decisions(pytorch_decisions)
+    pytorch_report = AcceptanceCategoryReport.from_decisions(
+        tuple(assessment.decision for assessment in pytorch_assessments)
+    )
+    pytorch_source_commits = tuple(
+        sorted(
+            (assessment.decision.item_id, assessment.source_commit_sha)
+            for assessment in pytorch_assessments
+            if assessment.decision.accepted and assessment.source_commit_sha is not None
+        )
+    )
+    pytorch_repository_urls = tuple(
+        sorted(
+            (assessment.decision.item_id, assessment.repository_url)
+            for assessment in pytorch_assessments
+            if assessment.decision.accepted and assessment.repository_url is not None
+        )
+    )
     published_ids = tuple(
         sorted(
             card.dataset_id
@@ -222,6 +264,8 @@ def audit_execution_evidence(
         profile_execution=profile_report,
         large_profile_execution=large_profile_report,
         pytorch_execution=pytorch_report,
+        pytorch_source_commits=pytorch_source_commits,
+        pytorch_repository_urls=pytorch_repository_urls,
         final_profile_cards=FinalGoalIntersection(
             target_count=PROFILE_TARGET_COUNT,
             component_ids=(
@@ -397,10 +441,12 @@ def _inspect_profile_record(
     assertions = cast(Mapping[str, Any], record["assertions"])
     runs = cast(Sequence[Mapping[str, Any]], assertions["runs"])
     reviewed_at = date.fromisoformat(cast(str, assertions["reviewed_at"]))
+    run_instants = tuple(_utc_instant(run.get("executed_at")) for run in runs)
     inspection.two_runs = (
         len(runs) == 2
         and len({cast(str, run["report_path"]) for run in runs}) == 2
-        and len({cast(str, run["executed_at"]) for run in runs}) == 2
+        and all(instant is not None for instant in run_instants)
+        and len(set(run_instants)) == 2
     )
     if not inspection.two_runs:
         return ("profile 실행은 서로 다른 경로와 시각의 정확히 두 run이어야 합니다.",)
@@ -444,11 +490,7 @@ def _inspect_profile_record(
 
     resource_usages = [run.get("resource_usage") for run in runs]
     inspection.resource_usage_recorded = all(
-        isinstance(resource_usage, Mapping)
-        and all(
-            field in resource_usage
-            for field in ("duration_seconds", "peak_memory_bytes", "temporary_disk_bytes")
-        )
+        isinstance(resource_usage, Mapping) and _resource_usage_is_finite(resource_usage)
         for resource_usage in resource_usages
     )
     inspection.resource_usage_within_limits = inspection.resource_usage_recorded and all(
@@ -561,14 +603,41 @@ def _large_profile_resource_usage_within_limits(resource_usage: Mapping[str, Any
     return (
         isinstance(duration, (int, float))
         and not isinstance(duration, bool)
+        and math.isfinite(duration)
+        and duration >= 0
         and duration <= LARGE_PROFILE_MAX_DURATION_SECONDS
         and isinstance(peak_memory, int)
         and not isinstance(peak_memory, bool)
+        and peak_memory >= 0
         and peak_memory <= LARGE_PROFILE_MAX_RESOURCE_BYTES
         and isinstance(temporary_disk, int)
         and not isinstance(temporary_disk, bool)
+        and temporary_disk >= 0
         and temporary_disk <= LARGE_PROFILE_MAX_RESOURCE_BYTES
     )
+
+
+def _resource_usage_is_finite(resource_usage: Mapping[str, Any]) -> bool:
+    duration = resource_usage.get("duration_seconds")
+    peak_memory = resource_usage.get("peak_memory_bytes")
+    temporary_disk = resource_usage.get("temporary_disk_bytes")
+    return (
+        isinstance(duration, (int, float))
+        and not isinstance(duration, bool)
+        and math.isfinite(duration)
+        and duration >= 0
+        and isinstance(peak_memory, int)
+        and not isinstance(peak_memory, bool)
+        and peak_memory >= 0
+        and isinstance(temporary_disk, int)
+        and not isinstance(temporary_disk, bool)
+        and temporary_disk >= 0
+    )
+
+
+def _utc_instant(value: object) -> datetime | None:
+    parsed = parse_rfc3339(value)
+    return parsed.astimezone(UTC) if parsed is not None else None
 
 
 def _assess_pytorch_execution(
@@ -578,7 +647,8 @@ def _assess_pytorch_execution(
     records: AcceptanceRecordRegistry,
     static_accepted: bool,
     read_text: ArtifactTextReader,
-) -> AcceptanceDecision:
+    git_evidence: LocalGitEvidence,
+) -> _PytorchAssessment:
     inspection = _PytorchInspection()
 
     def verify(record: Mapping[str, Any]) -> Sequence[str]:
@@ -587,6 +657,7 @@ def _assess_pytorch_execution(
             card=card,
             inspection=inspection,
             read_text=read_text,
+            git_evidence=git_evidence,
         )
 
     approval_verified = records.execution_verified(
@@ -650,10 +721,28 @@ def _assess_pytorch_execution(
             "CI URL 선언이 보고서와 일치하지 않거나 안전한 공개 URL이 아닙니다.",
         ),
         _boolean_check(
+            "PYTORCH_EXECUTION_DISTINCT_INSTANTS",
+            inspection.distinct_run_instants,
+            "두 run이 서로 다른 UTC instant에 실행되었습니다.",
+            "표현만 다르고 같은 UTC instant이거나 실행 시각을 확인할 수 없습니다.",
+        ),
+        _boolean_check(
+            "PYTORCH_EXECUTION_REPOSITORY_LINK",
+            inspection.repository_linked,
+            "실행·CI·승인 PR이 선언된 같은 repository에 연결됩니다.",
+            "실행·CI·승인 PR이 하나의 검증된 repository에 연결되지 않습니다.",
+        ),
+        _boolean_check(
             "PYTORCH_EXECUTION_COMMIT_LINK",
             inspection.commit_linked,
             "두 run의 ledger·report가 같은 40자 source commit SHA를 가리킵니다.",
             "두 run의 ledger·report commit SHA가 서로 일치하지 않습니다.",
+        ),
+        _boolean_check(
+            "PYTORCH_EXECUTION_GIT_COMMIT",
+            inspection.git_commit_exists,
+            "source commit이 실제 로컬 Git commit object입니다.",
+            "source commit을 실제 로컬 Git commit object로 확인할 수 없습니다.",
         ),
         _boolean_check(
             "PYTORCH_EXECUTION_CARD_STATUS",
@@ -680,6 +769,12 @@ def _assess_pytorch_execution(
             "source artifact SHA-256이 보고서 선언과 일치하지 않습니다.",
         ),
         _boolean_check(
+            "PYTORCH_EXECUTION_COMMIT_ARTIFACT_DIGESTS",
+            inspection.commit_artifact_digests_match,
+            "실행 artifact SHA-256이 source commit의 Git blob과 일치합니다.",
+            "실행 artifact SHA-256이 source commit의 Git blob과 일치하지 않습니다.",
+        ),
+        _boolean_check(
             "PYTORCH_EXECUTION_LABEL_MAPPING",
             inspection.label_mapping_valid,
             "두 run의 label mapping이 서로 같고 카드의 모든 supported task를 검증했습니다.",
@@ -692,7 +787,12 @@ def _assess_pytorch_execution(
             "PyTorch artifact의 정적 감사를 통과하지 못했습니다.",
         ),
     )
-    return AcceptanceDecision(item_id=dataset_id, checks=checks)
+    decision = AcceptanceDecision(item_id=dataset_id, checks=checks)
+    return _PytorchAssessment(
+        decision=decision,
+        source_commit_sha=inspection.source_commit_sha if decision.accepted else None,
+        repository_url=inspection.repository_url if decision.accepted else None,
+    )
 
 
 def _inspect_pytorch_record(
@@ -701,11 +801,13 @@ def _inspect_pytorch_record(
     card: AuditableCard | None,
     inspection: _PytorchInspection,
     read_text: ArtifactTextReader,
+    git_evidence: LocalGitEvidence,
 ) -> tuple[str, ...]:
     dataset_id = cast(str, record["dataset_id"])
     assertions = cast(Mapping[str, Any], record["assertions"])
     runs = cast(Sequence[Mapping[str, Any]], assertions["runs"])
     reviewed_at = date.fromisoformat(cast(str, assertions["reviewed_at"]))
+    declared_repository_url = canonical_repository_reference(assertions.get("repository_url"))
     inspection.two_runs = (
         len(runs) == 2 and len({cast(str, run["report_path"]) for run in runs}) == 2
     )
@@ -759,21 +861,33 @@ def _inspect_pytorch_record(
     ci_checks: list[bool] = []
     authorization_checks: list[bool] = []
     commit_values: list[str] = []
+    run_instants: list[datetime | None] = []
+    report_repository_urls: list[str | None] = []
     for run, snapshot, document in zip(runs, stable_snapshots, documents, strict=True):
         executed_at = parse_rfc3339(document["executed_at"])
+        run_instants.append(_utc_instant(document["executed_at"]))
         ci_reference = cast(str, run["ci_reference"])
         ledger_commit = cast(str, run["commit_sha"])
         report_commit = cast(str, document["commit_sha"])
+        report_repository_url = canonical_repository_reference(document.get("repository_url"))
+        report_repository_urls.append(report_repository_url)
         commit_values.extend((ledger_commit, report_commit))
         report_metadata_matches = report_metadata_matches and all(
             (
                 cast(str, run["report_sha256"]) == _sha256(snapshot.content),
                 document.get("dataset_id") == dataset_id,
                 executed_at is not None and executed_at.date() <= reviewed_at,
+                report_repository_url == declared_repository_url,
             )
         )
         ci_checks.append(
-            is_ci_run_reference(ci_reference) and ci_reference == document.get("ci_reference")
+            is_ci_run_reference(ci_reference)
+            and ci_reference == document.get("ci_reference")
+            and reference_matches_repository(
+                ci_reference,
+                declared_repository_url,
+                kind="ci_run",
+            )
         )
 
         authorization = cast(Mapping[str, Any], document["authorization"])
@@ -784,6 +898,11 @@ def _inspect_pytorch_record(
                 and authorization.get("approving_authority") == approving_owner
                 and authorization.get("approval_reference") == approval_reference
                 and is_pull_request_reference(authorization.get("approval_reference"))
+                and reference_matches_repository(
+                    authorization.get("approval_reference"),
+                    declared_repository_url,
+                    kind="pull_request",
+                )
                 and authorization.get("input_fingerprint") == input_document.get("fingerprint")
             )
         else:
@@ -796,12 +915,31 @@ def _inspect_pytorch_record(
     inspection.metadata_matches = report_metadata_matches
     report_ci_references = [cast(str, document["ci_reference"]) for document in documents]
     inspection.ci_matches = all(ci_checks) and len(set(report_ci_references)) == 2
+    inspection.distinct_run_instants = (
+        len(run_instants) == 2
+        and all(instant is not None for instant in run_instants)
+        and len(set(run_instants)) == 2
+    )
+    inspection.repository_linked = (
+        declared_repository_url is not None
+        and all(value == declared_repository_url for value in report_repository_urls)
+        and all(ci_checks)
+        and reference_matches_repository(
+            approval_reference,
+            declared_repository_url,
+            kind="pull_request",
+        )
+    )
+    inspection.repository_url = declared_repository_url if inspection.repository_linked else None
     inspection.authorization_valid = (
         all(authorization_checks)
         and is_pull_request_reference(approval_reference)
         and isinstance(approving_owner, str)
     )
-    inspection.commit_linked = len(set(commit_values)) == 1
+    inspection.commit_linked = len(commit_values) == 4 and len(set(commit_values)) == 1
+    if inspection.commit_linked:
+        inspection.source_commit_sha = commit_values[0]
+        inspection.git_commit_exists = git_evidence.commit_exists(commit_values[0])
     scopes = {document.get("run_scope") for document in documents}
     inspection.scopes_valid = "synthetic_fixture" in scopes and bool(scopes & AUTHORIZED_RUN_SCOPES)
 
@@ -826,6 +964,7 @@ def _inspect_pytorch_record(
     )
 
     inspection.artifact_digests_match = False
+    inspection.commit_artifact_digests_match = False
     if inspection.card_artifacts_match:
         artifact_snapshots: dict[str, ArtifactTextSnapshot] = {}
         artifacts_stable = True
@@ -856,6 +995,22 @@ def _inspect_pytorch_record(
                 for declared in declared_artifacts
                 for kind in ("dataset", "dataloader")
             )
+            if inspection.git_commit_exists and inspection.source_commit_sha is not None:
+                committed_digests = {
+                    kind: git_evidence.blob_sha256(
+                        inspection.source_commit_sha,
+                        card_artifact_paths[kind],
+                        max_bytes=MAX_EXECUTION_ARTIFACT_BYTES,
+                    )
+                    for kind in ("dataset", "dataloader")
+                }
+                inspection.commit_artifact_digests_match = all(
+                    committed_digests[kind] is not None
+                    and cast(Mapping[str, Any], declared[kind]).get("sha256")
+                    == committed_digests[kind]
+                    for declared in declared_artifacts
+                    for kind in ("dataset", "dataloader")
+                )
 
     issues: list[str] = []
     if not report_metadata_matches:
@@ -864,6 +1019,10 @@ def _inspect_pytorch_record(
         )
     if not inspection.ci_matches:
         issues.append("PyTorch run report의 공개 CI URL이 ledger 선언과 일치하지 않습니다.")
+    if not inspection.distinct_run_instants:
+        issues.append("PyTorch run 두 건은 서로 다른 UTC 실행 instant여야 합니다.")
+    if not inspection.repository_linked:
+        issues.append("PyTorch 실행·CI·승인 PR이 같은 repository에 연결되지 않습니다.")
     if not inspection.scopes_valid:
         issues.append(
             "synthetic_fixture와 승인된 로컬 표본 또는 전체 데이터 실행이 모두 필요합니다."
@@ -874,6 +1033,8 @@ def _inspect_pytorch_record(
         )
     if not inspection.commit_linked:
         issues.append("두 run의 ledger와 report가 같은 source commit SHA를 가리키지 않습니다.")
+    if not inspection.git_commit_exists:
+        issues.append("source commit을 실제 로컬 Git commit object로 확인할 수 없습니다.")
     if not inspection.card_status_valid:
         issues.append(
             "현재 카드의 pytorch.status가 loader_verified 또는 baseline_verified가 아닙니다."
@@ -888,6 +1049,8 @@ def _inspect_pytorch_record(
         )
     if not inspection.artifact_digests_match:
         issues.append("실행 보고서의 Dataset/DataLoader SHA-256이 현재 source와 일치하지 않습니다.")
+    if not inspection.commit_artifact_digests_match:
+        issues.append("실행 artifact SHA-256이 source commit의 Git blob과 일치하지 않습니다.")
     if not inspection.label_mapping_valid:
         issues.append("두 run의 label mapping이 카드 supported task 계약과 일치하지 않습니다.")
     return tuple(issues)

@@ -364,7 +364,7 @@
         },
         "commit_sha": {
           "type": "string",
-          "pattern": "^[a-f0-9]{40}$"
+          "pattern": "^(?!0{40}$)[a-f0-9]{40}$"
         }
       }
     },
@@ -374,6 +374,7 @@
       "required": [
         "reviewer",
         "reviewed_at",
+        "repository_url",
         "runs"
       ],
       "properties": {
@@ -383,6 +384,11 @@
         "reviewed_at": {
           "type": "string",
           "format": "date"
+        },
+        "repository_url": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2048
         },
         "runs": {
           "type": "array",

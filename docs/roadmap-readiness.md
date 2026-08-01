@@ -59,6 +59,11 @@ URL 형식과 프로젝트 일치는 로컬에서 검사하지만 URL을 열어 
 검증된 `v0.1.0` release publication이 추가로 필요합니다. release validator가 포함되지 않은
 설치본에서는 release 수량을 보수적으로 0으로 둡니다.
 
+CPU PyTorch ID는 repository audit가 노출한 dataset별 source commit과 repository URL이
+검증된 원격 matrix 및 최신 manifest의 commit·repository와 모두 같을 때만 월별 gate 입력으로
+인정합니다. 아홉 최종 목표의 CPU 2건은 이 교집합에 더해 최신 manifest가 11월 최종
+snapshot일 때만 인정합니다.
+
 월별 누적 최소값은 로드맵과 동일합니다.
 
 | gate | catalog | card | 실제 profile | CPU 예제 | adapter | 외부 session | 대용량 profile |

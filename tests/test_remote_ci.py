@@ -40,6 +40,7 @@ def test_missing_remote_matrix_is_valid_zero_evidence(tmp_path: Path) -> None:
     assert report.accepted_count == 0
     assert report.as_dict()["present"] is False
     assert report.accepted_commit_sha is None
+    assert report.accepted_repository_url is None
     assert report.file_sha256 is None
 
 
@@ -53,6 +54,7 @@ def test_exact_four_cell_matrix_is_accepted_and_fingerprinted(tmp_path: Path) ->
     assert first.is_valid
     assert first.accepted_count == 1
     assert first.accepted_commit_sha == "a" * 40
+    assert first.accepted_repository_url == "https://github.com/pytorchkr/KoDFC"
     assert first.file_sha256 is not None
     assert len(first.file_sha256) == 64
     assert first.file_sha256 == hashlib.sha256(target.read_bytes()).hexdigest()
@@ -96,6 +98,7 @@ def test_matrix_rejects_incomplete_or_unlinked_cells(tmp_path: Path, mutation: s
     assert not report.is_valid
     assert report.accepted_count == 0
     assert report.accepted_commit_sha is None
+    assert report.accepted_repository_url is None
     assert report.file_sha256 is None
 
 

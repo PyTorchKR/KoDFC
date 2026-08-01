@@ -11,6 +11,7 @@
     "run_scope",
     "executed_at",
     "commit_sha",
+    "repository_url",
     "environment",
     "device",
     "input",
@@ -44,7 +45,12 @@
     },
     "commit_sha": {
       "type": "string",
-      "pattern": "^[a-f0-9]{40}$"
+      "pattern": "^(?!0{40}$)[a-f0-9]{40}$"
+    },
+    "repository_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048
     },
     "environment": {
       "$ref": "#/$defs/execution_environment"
@@ -107,7 +113,8 @@
           "enum": [
             "not_present",
             "redacted",
-            "sha256"
+            "sha256",
+            "synthetic"
           ]
         }
       }

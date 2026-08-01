@@ -9,9 +9,16 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from kodfc.artifact_paths import inspect_artifact_path
-from kodfc.evidence_references import is_ci_run_reference, is_pull_request_reference
+from kodfc.evidence_references import (
+    is_ci_run_reference,
+    is_pull_request_reference,
+    is_repository_reference,
+    reference_matches_repository,
+)
 
-_HASHED_LABEL_NAME = re.compile(r"^sha256:[a-f0-9]{16}$")
+_HASHED_LABEL = re.compile(r"^sha256:[a-f0-9]{64}$")
+_OPAQUE_LABEL = re.compile(r"^opaque:label-[1-9][0-9]{0,9}$")
+_AUTHORIZED_RUN_SCOPES = frozenset({"authorized_local_sample", "authorized_full_dataset"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +99,14 @@ def validate_pytorch_run_report_invariants(
                 )
             )
 
+    repository_url = report["repository_url"]
+    if not is_repository_reference(repository_url):
+        issues.append(
+            _issue(
+                "repository_url",
+                "repository_url은 실제 owner/repository의 query 없는 HTTPS URL이어야 합니다.",
+            )
+        )
     if not is_ci_run_reference(report["ci_reference"]):
         issues.append(
             _issue(
@@ -99,8 +114,15 @@ def validate_pytorch_run_report_invariants(
                 "CI 근거는 민감한 query를 포함하지 않는 공개 HTTPS URL이어야 합니다.",
             )
         )
+    elif not reference_matches_repository(report["ci_reference"], repository_url, kind="ci_run"):
+        issues.append(
+            _issue(
+                "ci_reference",
+                "CI 근거는 선언한 repository와 같은 프로젝트를 가리켜야 합니다.",
+            )
+        )
     authorization = cast(Mapping[str, Any], report["authorization"])
-    if report["run_scope"] in {"authorized_local_sample", "authorized_full_dataset"}:
+    if report["run_scope"] in _AUTHORIZED_RUN_SCOPES:
         if authorization["input_fingerprint"] != input_document["fingerprint"]:
             issues.append(
                 _issue(
@@ -115,13 +137,31 @@ def validate_pytorch_run_report_invariants(
                     "승인 근거는 실제 pull 또는 merge request 형태의 공개 HTTPS URL이어야 합니다.",
                 )
             )
+        elif not reference_matches_repository(
+            authorization["approval_reference"], repository_url, kind="pull_request"
+        ):
+            issues.append(
+                _issue(
+                    "authorization.approval_reference",
+                    "승인 PR은 선언한 repository와 같은 프로젝트를 가리켜야 합니다.",
+                )
+            )
 
-    issues.extend(_validate_label_mapping(cast(Mapping[str, Any], report["label_mapping"])))
+    issues.extend(
+        _validate_label_mapping(
+            cast(Mapping[str, Any], report["label_mapping"]),
+            run_scope=cast(str, report["run_scope"]),
+            redaction=cast(Mapping[str, Any], report["redaction"]),
+        )
+    )
     return tuple(issues)
 
 
 def _validate_label_mapping(
     label_mapping: Mapping[str, Any],
+    *,
+    run_scope: str,
+    redaction: Mapping[str, Any],
 ) -> tuple[PytorchRunInvariantIssue, ...]:
     issues: list[PytorchRunInvariantIssue] = []
     name_mode = cast(str, label_mapping["name_mode"])
@@ -129,6 +169,30 @@ def _validate_label_mapping(
     task_names = [cast(str, task["task"]) for task in tasks]
     if len(task_names) != len(set(task_names)):
         issues.append(_issue("label_mapping.tasks", "label mapping task는 중복될 수 없습니다."))
+
+    label_value_mode = redaction.get("label_values")
+    authorized = run_scope in _AUTHORIZED_RUN_SCOPES
+    if run_scope == "synthetic_fixture" and label_value_mode != "synthetic":
+        issues.append(
+            _issue(
+                "redaction.label_values",
+                "synthetic_fixture의 label mapping은 synthetic 값임을 명시해야 합니다.",
+            )
+        )
+    if authorized and label_value_mode not in {"redacted", "sha256"}:
+        issues.append(
+            _issue(
+                "redaction.label_values",
+                "승인 데이터 label mapping은 redacted 또는 sha256 표현만 허용합니다.",
+            )
+        )
+    if authorized and name_mode != "sha256":
+        issues.append(
+            _issue(
+                "label_mapping.name_mode",
+                "승인 데이터의 label 이름은 sha256 공개 식별자여야 합니다.",
+            )
+        )
 
     for task_index, task in enumerate(tasks):
         labels = cast(Sequence[Mapping[str, Any]], task["labels"])
@@ -150,13 +214,25 @@ def _validate_label_mapping(
             )
         for label_index, label in enumerate(labels):
             name = cast(str, label["name"])
-            if name_mode == "sha256" and _HASHED_LABEL_NAME.fullmatch(name) is None:
+            if name_mode == "sha256" and _HASHED_LABEL.fullmatch(name) is None:
                 issues.append(
                     _issue(
                         f"label_mapping.tasks.{task_index}.labels.{label_index}.name",
                         "sha256 name_mode의 label 이름은 공개 해시 식별자여야 합니다.",
                     )
                 )
+            if authorized:
+                protected_values = (label["expected_value"], *label["observed_values"])
+                if not all(
+                    _is_protected_label_scalar(value, mode=cast(str, label_value_mode))
+                    for value in protected_values
+                ):
+                    issues.append(
+                        _issue(
+                            f"label_mapping.tasks.{task_index}.labels.{label_index}",
+                            "승인 데이터 label 값의 원문 문자열은 허용되지 않습니다.",
+                        )
+                    )
             observed = cast(Sequence[object], label["observed_values"])
             observed_keys = {_json_scalar_key(value) for value in observed}
             if _json_scalar_key(label["expected_value"]) not in observed_keys:
@@ -167,6 +243,14 @@ def _validate_label_mapping(
                     )
                 )
     return tuple(issues)
+
+
+def _is_protected_label_scalar(value: object, *, mode: str) -> bool:
+    if not isinstance(value, str):
+        return False
+    if mode == "sha256":
+        return _HASHED_LABEL.fullmatch(value) is not None
+    return _HASHED_LABEL.fullmatch(value) is not None or _OPAQUE_LABEL.fullmatch(value) is not None
 
 
 def _json_scalar_key(value: object) -> str:

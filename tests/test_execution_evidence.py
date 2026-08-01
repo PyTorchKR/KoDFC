@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shlex
+import subprocess
 from pathlib import Path
 from typing import Any, cast
 
@@ -11,7 +12,10 @@ import pytest
 import yaml
 
 from kodfc.acceptance import AcceptanceDecision
-from kodfc.execution_evidence import _profile_aggregate_sha256
+from kodfc.execution_evidence import (
+    _large_profile_resource_usage_within_limits,
+    _profile_aggregate_sha256,
+)
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 from kodfc.validation import MAX_PYTORCH_RUN_REPORT_BYTES
 
@@ -96,6 +100,7 @@ def _pytorch_document(
     dataset_sha256: str,
     dataloader_sha256: str,
     ci_reference: str,
+    commit_sha: str,
 ) -> dict[str, Any]:
     document = json.loads((FIXTURES / "pytorch-run-report-valid.json").read_text(encoding="utf-8"))
     document["run_scope"] = run_scope
@@ -103,6 +108,7 @@ def _pytorch_document(
     document["artifacts"]["dataset"]["sha256"] = dataset_sha256
     document["artifacts"]["dataloader"]["sha256"] = dataloader_sha256
     document["ci_reference"] = ci_reference
+    document["commit_sha"] = commit_sha
     if run_scope in {"authorized_local_sample", "authorized_full_dataset"}:
         document["input"]["fingerprint"] = "sha256:" + "4" * 64
         document["authorization"] = {
@@ -111,7 +117,44 @@ def _pytorch_document(
             "approval_reference": "https://github.com/pytorchkr/KoDFC/pull/321",
             "input_fingerprint": document["input"]["fingerprint"],
         }
+        document["redaction"]["label_values"] = "redacted"
     return cast(dict[str, Any], document)
+
+
+def _commit_pytorch_sources(repository_root: Path, source_dir: Path) -> str:
+    subprocess.run(["git", "init", "--quiet", str(repository_root)], check=True)
+    relative_source = source_dir.relative_to(repository_root).as_posix()
+    subprocess.run(
+        ["git", "-C", str(repository_root), "add", "--", relative_source],
+        check=True,
+    )
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repository_root),
+            "-c",
+            "user.name=KODFC Test",
+            "-c",
+            "user.email=kodfc-test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "--quiet",
+            "-m",
+            "test: add synthetic pytorch sources",
+        ],
+        check=True,
+    )
+    result = subprocess.run(
+        ["git", "-C", str(repository_root), "rev-parse", "HEAD"],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    return result.stdout.strip()
 
 
 def _approval(owner: str, approved_at: str) -> dict[str, Any]:
@@ -169,6 +212,7 @@ def _prepare_execution_repository(
     dataloader_path = source_dir / "dataloader.py"
     dataset_path.write_text(dataset_content, encoding="utf-8")
     dataloader_path.write_text(dataloader_content, encoding="utf-8")
+    commit_sha = _commit_pytorch_sources(repository_root, source_dir)
     dataset_digest = _sha256(dataset_content)
     dataloader_digest = _sha256(dataloader_content)
     card["pytorch"] = {
@@ -212,13 +256,13 @@ def _prepare_execution_repository(
     pytorch_dir = repository_root / "reports" / "pytorch-runs" / DATASET_ID
     synthetic_ci = "https://github.com/pytorchkr/KoDFC/actions/runs/1001"
     authorized_ci = "https://github.com/pytorchkr/KoDFC/actions/runs/1002"
-    commit_sha = "a" * 40
     synthetic = _pytorch_document(
         run_scope="synthetic_fixture",
         executed_at="2026-08-01T09:00:00+09:00",
         dataset_sha256=dataset_digest,
         dataloader_sha256=dataloader_digest,
         ci_reference=synthetic_ci,
+        commit_sha=commit_sha,
     )
     authorized = _pytorch_document(
         run_scope=authorized_scope,
@@ -226,6 +270,7 @@ def _prepare_execution_repository(
         dataset_sha256=dataset_digest,
         dataloader_sha256=dataloader_digest,
         ci_reference=authorized_ci,
+        commit_sha=commit_sha,
     )
     synthetic_path = pytorch_dir / "synthetic.json"
     authorized_path = pytorch_dir / "authorized.json"
@@ -294,6 +339,7 @@ def _prepare_execution_repository(
             "assertions": {
                 "reviewer": "human-pytorch-reviewer",
                 "reviewed_at": "2026-08-02",
+                "repository_url": "https://github.com/pytorchkr/KoDFC",
                 "runs": [
                     {
                         "report_path": synthetic_relative,
@@ -349,7 +395,7 @@ def _statuses(decision: AcceptanceDecision) -> dict[str, str]:
 def test_repository_audit_accepts_reproducible_profile_and_authorized_cpu_evidence(
     repository_root: Path,
 ) -> None:
-    _prepare_execution_repository(repository_root)
+    paths = _prepare_execution_repository(repository_root)
 
     report = _service(repository_root).audit_repository()
     payload = report.as_dict()
@@ -366,6 +412,11 @@ def test_repository_audit_accepts_reproducible_profile_and_authorized_cpu_eviden
     assert payload["final_goal_intersections"]["large_profile_executions"]["target_count"] == 1
     assert payload["final_goal_intersections"]["large_profile_executions"]["accepted_count"] == 0
     assert payload["final_goal_intersections"]["pytorch_cpu_examples"]["target_count"] == 2
+    source_commit = json.loads(paths["synthetic_report"].read_text(encoding="utf-8"))["commit_sha"]
+    assert payload["acceptance"]["pytorch_execution_source_commits"] == {DATASET_ID: source_commit}
+    assert payload["acceptance"]["pytorch_execution_repository_urls"] == {
+        DATASET_ID: "https://github.com/pytorchkr/KoDFC"
+    }
 
 
 @pytest.mark.parametrize(
@@ -572,6 +623,135 @@ def test_repository_audit_accepts_lowercase_rfc3339_execution_times(
     _write_records(ledger_path, records)
 
     assert _service(repository_root).audit_repository().is_valid
+
+
+def test_repository_audit_rejects_profile_runs_at_same_utc_instant(
+    repository_root: Path,
+) -> None:
+    _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    profile_record = next(record for record in records if record["scope"] == "profile_execution")
+    profile_record["assertions"]["runs"][0]["executed_at"] = "2026-08-01T09:00:00+09:00"
+    profile_record["assertions"]["runs"][1]["executed_at"] = "2026-08-01T00:00:00Z"
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.profile_execution.excluded[0]
+
+    assert _statuses(decision)["PROFILE_EXECUTION_TWO_RUNS"] == "failed"
+    assert not report.acceptance_records.is_valid
+
+
+def test_repository_audit_rejects_pytorch_runs_at_same_utc_instant(
+    repository_root: Path,
+) -> None:
+    paths = _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    pytorch_record = next(record for record in records if record["scope"] == "pytorch_execution")
+    authorized = json.loads(paths["authorized_report"].read_text(encoding="utf-8"))
+    authorized["executed_at"] = "2026-08-01T00:00:00Z"
+    content = json.dumps(authorized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    paths["authorized_report"].write_text(content, encoding="utf-8")
+    pytorch_record["assertions"]["runs"][1]["report_sha256"] = _sha256(content)
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.pytorch_execution.excluded[0]
+
+    assert _statuses(decision)["PYTORCH_EXECUTION_DISTINCT_INSTANTS"] == "failed"
+    assert not report.acceptance_records.is_valid
+
+
+def test_repository_audit_rejects_nonexistent_but_equal_source_commit(
+    repository_root: Path,
+) -> None:
+    paths = _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    pytorch_record = next(record for record in records if record["scope"] == "pytorch_execution")
+    nonexistent_commit = "f" * 40
+    for index, key in enumerate(("synthetic_report", "authorized_report")):
+        document = json.loads(paths[key].read_text(encoding="utf-8"))
+        document["commit_sha"] = nonexistent_commit
+        content = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        paths[key].write_text(content, encoding="utf-8")
+        pytorch_record["assertions"]["runs"][index]["commit_sha"] = nonexistent_commit
+        pytorch_record["assertions"]["runs"][index]["report_sha256"] = _sha256(content)
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.pytorch_execution.excluded[0]
+    statuses = _statuses(decision)
+
+    assert statuses["PYTORCH_EXECUTION_COMMIT_LINK"] == "passed"
+    assert statuses["PYTORCH_EXECUTION_GIT_COMMIT"] == "failed"
+    assert report.as_dict()["acceptance"]["pytorch_execution_source_commits"] == {}
+
+
+def test_repository_audit_rejects_all_zero_ledger_commit(repository_root: Path) -> None:
+    _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    pytorch_record = next(record for record in records if record["scope"] == "pytorch_execution")
+    for run in pytorch_record["assertions"]["runs"]:
+        run["commit_sha"] = "0" * 40
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+
+    assert not report.acceptance_records.is_valid
+    assert report.execution_evidence.pytorch_execution.as_dict()["accepted_count"] == 0
+    assert any(
+        "스키마와 일치하지 않습니다" in issue.message for issue in report.acceptance_records.issues
+    )
+
+
+def test_repository_audit_rejects_source_changed_after_attested_commit(
+    repository_root: Path,
+) -> None:
+    paths = _prepare_execution_repository(repository_root)
+    ledger_path, records = _load_records(repository_root)
+    pytorch_record = next(record for record in records if record["scope"] == "pytorch_execution")
+    changed_content = "class ChangedAfterCommitDataset:\n    pass\n"
+    paths["dataset"].write_text(changed_content, encoding="utf-8")
+    changed_digest = _sha256(changed_content)
+    for index, key in enumerate(("synthetic_report", "authorized_report")):
+        document = json.loads(paths[key].read_text(encoding="utf-8"))
+        document["artifacts"]["dataset"]["sha256"] = changed_digest
+        content = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        paths[key].write_text(content, encoding="utf-8")
+        pytorch_record["assertions"]["runs"][index]["report_sha256"] = _sha256(content)
+    _write_records(ledger_path, records)
+
+    report = _service(repository_root).audit_repository()
+    decision = report.execution_evidence.pytorch_execution.excluded[0]
+    statuses = _statuses(decision)
+
+    assert statuses["PYTORCH_EXECUTION_ARTIFACT_DIGESTS"] == "passed"
+    assert statuses["PYTORCH_EXECUTION_COMMIT_ARTIFACT_DIGESTS"] == "failed"
+
+
+def test_repository_audit_without_local_git_keeps_structure_valid_and_cpu_zero(
+    repository_root: Path,
+) -> None:
+    _prepare_execution_repository(repository_root)
+    (repository_root / ".git").rename(repository_root / ".git-unavailable")
+
+    report = _service(repository_root).audit_repository()
+    payload = report.as_dict()
+
+    assert report.is_structurally_valid
+    assert payload["acceptance"]["pytorch_execution"]["accepted_count"] == 0
+    assert payload["final_goal_intersections"]["pytorch_cpu_examples"]["accepted_count"] == 0
+
+
+@pytest.mark.parametrize("duration", [float("nan"), float("inf"), float("-inf")])
+def test_large_profile_resource_guard_rejects_non_finite_duration(duration: float) -> None:
+    assert not _large_profile_resource_usage_within_limits(
+        {
+            "duration_seconds": duration,
+            "peak_memory_bytes": 1,
+            "temporary_disk_bytes": 1,
+        }
+    )
 
 
 def test_repository_audit_does_not_count_two_fixture_only_pytorch_runs(

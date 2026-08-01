@@ -11,12 +11,15 @@ from kodfc.program_evidence import (
     GateEvidenceSnapshot,
     ProgramEvidenceReport,
 )
+from kodfc.release_evidence import ReleaseEvidenceReport
 from kodfc.remote_ci import REMOTE_CI_MATRIX_PATH, RemoteCiMatrixReport
 from kodfc.roadmap_readiness import (
     FINAL_TARGETS,
     MONTHLY_MINIMUMS,
     ROADMAP_MONTHS,
     _assess_gate_chain,
+    _attested_pytorch_ids,
+    _final_pytorch_target_ids,
     _ReleaseEvidenceSummary,
     evaluate_roadmap_readiness,
 )
@@ -90,7 +93,7 @@ def _program(snapshots: tuple[GateEvidenceSnapshot, ...]) -> ProgramEvidenceRepo
         adapter_approvals=empty,
         external_user_sessions=empty,
         monthly_gates=EvidenceFileReport("fixture", True, len(snapshots), len(snapshots), ()),
-        release_publications=empty,
+        release_publications=ReleaseEvidenceReport("fixture", False, 0, 0, (), (), ()),
         accepted_adapter_ids=("nia-aihub-catalog",),
         accepted_session_ids=("external-session-001", "external-session-002"),
         gate_snapshots=snapshots,
@@ -112,6 +115,7 @@ def _remote() -> RemoteCiMatrixReport:
         checked_items=1,
         record_count=1,
         accepted_commit_sha=COMMIT_SHA,
+        accepted_repository_url="https://github.com/pytorchkr/KoDFC",
         file_sha256="c" * 64,
         issues=(),
     )
@@ -188,6 +192,39 @@ def test_latest_manifest_cannot_overclaim_actual_repository_state() -> None:
     assert not reports[-1].ready
     assert reports[-1].checks["latest_manifest_exact"] is False
     assert reports[-1].checks["manifest_ids_supported"] is False
+
+
+@pytest.mark.parametrize(
+    ("source_commit", "repository_url", "latest_commit", "expected"),
+    [
+        (COMMIT_SHA, "https://github.com/pytorchkr/KoDFC", COMMIT_SHA, ("pytorch-001",)),
+        ("b" * 40, "https://github.com/pytorchkr/KoDFC", COMMIT_SHA, ()),
+        (COMMIT_SHA, "https://github.com/another-org/another-repo", COMMIT_SHA, ()),
+        (COMMIT_SHA, "https://github.com/pytorchkr/KoDFC", "b" * 40, ()),
+    ],
+)
+def test_cpu_target_requires_execution_remote_and_latest_manifest_chain(
+    source_commit: str,
+    repository_url: str,
+    latest_commit: str,
+    expected: tuple[str, ...],
+) -> None:
+    accepted = _attested_pytorch_ids(
+        ("pytorch-001",),
+        source_commits={"pytorch-001": source_commit},
+        repository_urls={"pytorch-001": repository_url},
+        latest_manifest_commit=latest_commit,
+        remote_ci=_remote(),
+    )
+
+    assert accepted == expected
+
+
+def test_final_cpu_target_requires_november_manifest() -> None:
+    assert _final_pytorch_target_ids(("pytorch-001",), latest_manifest_month="2026-10") == ()
+    assert _final_pytorch_target_ids(("pytorch-001",), latest_manifest_month="2026-11") == (
+        "pytorch-001",
+    )
 
 
 def test_real_repository_reports_external_targets_as_zero_without_fabrication() -> None:

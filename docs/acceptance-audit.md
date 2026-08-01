@@ -181,9 +181,17 @@ Dataset/DataLoader 상대경로와 SHA-256이 현재 카드·source 파일과 �
 승인 run의 구조화된 `authorization`은 `confirmed: true`, acceptance owner와 같은 authority,
 같은 실제 PR URL, 실제 입력과 같은 fingerprint를 요구합니다. ledger와 두 보고서의 40자
 commit SHA가 모두 같아야 하며, 두 보고서의 CI URL은 ledger와 일치하는 서로 다른 실제 CI
-run HTTPS URL이어야 합니다. source SHA-256은 저장된 UTF-8 Python 파일 바이트를 그대로
-사용합니다. URL과 commit은 네트워크로 조회하지 않으므로 최종 외부 진위 확인은 Git review
-책임입니다.
+run HTTPS URL이어야 합니다. ledger와 보고서의 `repository_url`은 CI와 승인 PR의 origin 및
+repository 경로와 같아야 합니다. source SHA-256은 저장된 UTF-8 Python 파일 바이트를 그대로
+사용하고, 현재 파일뿐 아니라 기록한 local Git commit의 같은 경로 blob과도 대조합니다.
+commit object 또는 `.git` metadata가 없으면 구조 상태는 별도로 보고하되 CPU 실행 수량은
+0건입니다. URL의 외부 진위와 사람 신원 확인은 여전히 Git review 책임입니다.
+
+두 PyTorch run과 profile 재현 run은 RFC 3339 문자열이 아니라 UTC instant 기준으로 달라야
+합니다. 승인 run의 label 이름과 값은 full SHA-256 또는 `opaque:label-<positive integer>`
+형태만 허용하며 raw string·number·boolean·null은 허용하지 않습니다. 합성 run은
+`redaction.label_values: synthetic`으로 합성 값임을 명시할 수 있습니다. 모든 증거 JSON에서
+NaN·Infinity 및 유한 범위를 넘는 수치는 거부합니다.
 
 ## v0.1 판정 기준
 

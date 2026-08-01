@@ -19,6 +19,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from kodfc.acceptance import looks_automated_reviewer
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import validate_public_url
+from kodfc.evidence_references import canonical_repository_reference
 from kodfc.json_safety import loads_finite_json
 from kodfc.schema_store import load_schema
 from kodfc.validation import ValidationIssue
@@ -95,6 +96,7 @@ class RemoteCiMatrixReport:
     checked_items: int
     record_count: int
     accepted_commit_sha: str | None
+    accepted_repository_url: str | None
     file_sha256: str | None
     issues: tuple[ValidationIssue, ...]
 
@@ -121,6 +123,7 @@ class RemoteCiMatrixReport:
             "record_count": self.record_count,
             "accepted_count": self.accepted_count,
             "accepted_commit_sha": self.accepted_commit_sha if self.is_valid else None,
+            "accepted_repository_url": (self.accepted_repository_url if self.is_valid else None),
             "file_sha256": self.file_sha256 if self.is_valid else None,
             "issue_count": len(issues),
             "is_valid": not issues,
@@ -140,6 +143,7 @@ def validate_remote_ci_matrix(repository_root: Path) -> RemoteCiMatrixReport:
             0,
             None,
             None,
+            None,
             (read_issue,),
         )
     if payload is None:
@@ -148,6 +152,7 @@ def validate_remote_ci_matrix(repository_root: Path) -> RemoteCiMatrixReport:
             False,
             0,
             0,
+            None,
             None,
             None,
             (),
@@ -205,6 +210,11 @@ def validate_remote_ci_matrix(repository_root: Path) -> RemoteCiMatrixReport:
         record_count=1 if accepted else 0,
         accepted_commit_sha=(
             cast(str, cast(dict[str, Any], document)["commit_sha"]) if accepted else None
+        ),
+        accepted_repository_url=(
+            canonical_repository_reference(cast(dict[str, Any], document)["repository_url"])
+            if accepted
+            else None
         ),
         file_sha256=(hashlib.sha256(payload).hexdigest() if accepted else None),
         issues=tuple(issues),
