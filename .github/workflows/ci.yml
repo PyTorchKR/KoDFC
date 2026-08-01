@@ -48,7 +48,7 @@ jobs:
         run: uv run mypy
 
       - name: pytest 실행
-        run: uv run pytest --cov=kodfc --cov-report=term-missing --cov-fail-under=80
+        run: uv run pytest --cov=kodfc --cov-branch --cov-report=term-missing --cov-fail-under=80
 
       - name: 실제 카탈로그와 카드 무결성 검사
         run: uv run kodfc repository status --repository-root .

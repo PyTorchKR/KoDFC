@@ -8,6 +8,7 @@ import json
 import os
 import re
 import stat
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -62,12 +63,14 @@ _AUTOMATION_IDENTITY_TOKENS: Final = frozenset(
     }
 )
 _RESERVED_HOSTS: Final = frozenset({"example.com", "example.net", "example.org", "localhost"})
-_GENERIC_PATH_PREFIXES: Final = (
-    "/example/",
-    "/example-org/",
-    "/example-owner/",
-    "/owner/project/",
-    "/owner/repository/",
+_GENERIC_PATHS: Final = frozenset(
+    {
+        "/example",
+        "/example-org",
+        "/example-owner",
+        "/owner/project",
+        "/owner/repository",
+    }
 )
 _CI_JOB_PATHS: Final = (
     re.compile(r"/actions/runs/[1-9][0-9]*/job/[1-9][0-9]*/?$"),
@@ -152,7 +155,11 @@ def validate_remote_ci_matrix(repository_root: Path) -> RemoteCiMatrixReport:
 
     issues: list[ValidationIssue] = []
     try:
-        document = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_json_object)
+        document = json.loads(
+            payload.decode("utf-8"),
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_reject_json_constant,
+        )
         _ensure_document_depth(document)
     except UnicodeDecodeError:
         issues.append(
@@ -346,6 +353,13 @@ def _validate_matrix_semantics(record: dict[str, Any]) -> list[ValidationIssue]:
                     message="빈 값이나 자동화 식별자는 사람 검토·승인 주체로 사용할 수 없습니다.",
                 )
             )
+    if _normalized_identity(review["reviewer"]) == _normalized_identity(review["owner"]):
+        issues.append(
+            ValidationIssue(
+                location=f"{REMOTE_CI_MATRIX_PATH}:review.reviewer",
+                message="원격 CI reviewer는 승인 owner와 다른 사람이어야 합니다.",
+            )
+        )
     parsed_review = _validated_reference(
         review["pull_request_url"],
         location=f"{REMOTE_CI_MATRIX_PATH}:review.pull_request_url",
@@ -462,8 +476,10 @@ def _is_reserved_host(hostname: str) -> bool:
 
 
 def _is_generic_path(path: str) -> bool:
-    lowered = path.casefold()
-    return lowered.startswith(_GENERIC_PATH_PREFIXES)
+    lowered = path.casefold().rstrip("/") or "/"
+    return any(
+        lowered == generic or lowered.startswith(f"{generic}/") for generic in _GENERIC_PATHS
+    )
 
 
 def _is_repository_path(path: str) -> bool:
@@ -488,6 +504,13 @@ def _is_human_identity(value: object) -> bool:
         return False
     tokens = set(re.findall(r"[a-z0-9]+", value.casefold()))
     return not looks_automated_reviewer(value) and not bool(tokens & _AUTOMATION_IDENTITY_TOKENS)
+
+
+def _normalized_identity(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    return " ".join(normalized.split())
 
 
 def _parse_datetime(value: object) -> datetime | None:
@@ -552,7 +575,7 @@ def _read_fixed_matrix(
         present = True
         descriptors.append(matrix_descriptor)
         before = os.fstat(matrix_descriptor)
-        if not stat.S_ISREG(before.st_mode):
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
             raise OSError
         if before.st_size > MAX_REMOTE_CI_MATRIX_BYTES:
             raise OverflowError
@@ -580,8 +603,10 @@ def _read_fixed_matrix(
         )
         try:
             current_matrix_status = os.fstat(current_matrix)
-            if _identity(after) != _identity(current_matrix_status) or _state(after) != _state(
-                current_matrix_status
+            if (
+                current_matrix_status.st_nlink != 1
+                or _identity(after) != _identity(current_matrix_status)
+                or _state(after) != _state(current_matrix_status)
             ):
                 raise OSError
         finally:
@@ -648,8 +673,18 @@ def _identity(status_result: os.stat_result) -> tuple[int, int]:
     return status_result.st_dev, status_result.st_ino
 
 
-def _state(status_result: os.stat_result) -> tuple[int, int, int]:
-    return status_result.st_size, status_result.st_mtime_ns, status_result.st_ctime_ns
+def _state(status_result: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (
+        status_result.st_mode,
+        status_result.st_nlink,
+        status_result.st_size,
+        status_result.st_mtime_ns,
+        status_result.st_ctime_ns,
+    )
+
+
+def _reject_json_constant(value: str) -> object:
+    raise ValueError(f"비표준 JSON 상수는 허용되지 않습니다: {value}")
 
 
 def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:

@@ -33,7 +33,8 @@ uv run kodfc evidence readiness --repository-root .
 - repository, CI job과 PR은 같은 프로젝트의 query 없는 HTTPS URL입니다.
 - `example.com`, `.test`, localhost, 비공개 IP와 `owner/project` 같은 예약·예시 주소는
   거부합니다.
-- 자동화 식별자가 아닌 사람 reviewer와 owner, 실행 이후의 검토 시각과 PR이 있습니다.
+- 자동화 식별자가 아니며 서로 다른 사람 reviewer와 owner, 실행 이후의 검토 시각과 PR이
+  있습니다.
 
 URL 형식과 프로젝트 일치는 로컬에서 검사하지만 URL을 열어 run 상태나 신원을 네트워크로
 인증하지 않습니다. 실제 PR reviewer가 원격 run과 사람 승인을 마지막으로 확인해야 합니다.
@@ -77,6 +78,6 @@ URL 형식과 프로젝트 일치는 로컬에서 검사하지만 URL을 열어 
 ## 안전 경계
 
 원격 matrix는 2 MiB 이하의 UTF-8 단일 JSON이어야 합니다. 저장소 루트부터 고정 경로를
-descriptor 기반 no-follow 방식으로 열고 symlink, FIFO, 다른 특수 파일, 중복 JSON 키,
-32단계를 넘는 문서와 읽는 중 교체된 snapshot을 거부합니다. 출력에는 파일 내용, 절대경로,
-URL query 값이 포함되지 않습니다.
+descriptor 기반 no-follow 방식으로 열고 symlink, hardlink, FIFO, 다른 특수 파일, 중복 JSON 키,
+비표준 `NaN`/`Infinity`, 32단계를 넘는 문서와 읽는 중 교체된 snapshot을 거부합니다. 출력에는
+파일 내용, 절대경로, URL query 값이 포함되지 않습니다.

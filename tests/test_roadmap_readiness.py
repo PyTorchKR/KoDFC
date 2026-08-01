@@ -90,6 +90,7 @@ def _program(snapshots: tuple[GateEvidenceSnapshot, ...]) -> ProgramEvidenceRepo
         adapter_approvals=empty,
         external_user_sessions=empty,
         monthly_gates=EvidenceFileReport("fixture", True, len(snapshots), len(snapshots), ()),
+        release_publications=empty,
         accepted_adapter_ids=("nia-aihub-catalog",),
         accepted_session_ids=("external-session-001", "external-session-002"),
         gate_snapshots=snapshots,

@@ -14,10 +14,12 @@ from kodfc.cli import main
 from kodfc.remote_ci import (
     MAX_REMOTE_CI_MATRIX_BYTES,
     REMOTE_CI_MATRIX_PATH,
+    REQUIRED_QUALITY_COMMANDS,
     validate_remote_ci_matrix,
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "remote-ci-matrix.valid.synthetic.json"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _record() -> dict[str, Any]:
@@ -147,6 +149,57 @@ def test_matrix_requires_human_reviewer_and_owner(tmp_path: Path, identity: str)
     assert any("사람 검토" in issue.message for issue in report.issues)
 
 
+def test_matrix_requires_distinct_human_reviewer_and_owner(tmp_path: Path) -> None:
+    record = _record()
+    record["review"]["reviewer"] = "MATRIX OWNER BOB"
+    record["review"]["owner"] = "matrix owner bob"
+    _write(tmp_path, record)
+
+    report = validate_remote_ci_matrix(tmp_path)
+
+    assert not report.is_valid
+    assert any("다른 사람" in issue.message for issue in report.issues)
+
+
+def test_ci_workflow_runs_every_canonical_quality_command() -> None:
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    for command in REQUIRED_QUALITY_COMMANDS.values():
+        assert command in workflow
+
+
+@pytest.mark.parametrize(
+    "repository_url",
+    [
+        "https://github.com/owner/project",
+        "https://github.com/owner/project/",
+        "https://github.com/owner/project/releases",
+    ],
+)
+def test_matrix_rejects_exact_or_nested_generic_repository_path(
+    tmp_path: Path,
+    repository_url: str,
+) -> None:
+    record = _record()
+    record["repository_url"] = repository_url
+    _write(tmp_path, record)
+
+    report = validate_remote_ci_matrix(tmp_path)
+
+    assert not report.is_valid
+
+
+def test_matrix_rejects_nonstandard_json_constants(tmp_path: Path) -> None:
+    target = tmp_path / REMOTE_CI_MATRIX_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text('{"generated_at": NaN}', encoding="utf-8")
+
+    report = validate_remote_ci_matrix(tmp_path)
+
+    assert not report.is_valid
+    assert any("비표준 JSON" in issue.message for issue in report.issues)
+
+
 def test_matrix_rejects_duplicate_keys_and_oversize(tmp_path: Path) -> None:
     target = tmp_path / REMOTE_CI_MATRIX_PATH
     target.parent.mkdir(parents=True)
@@ -177,6 +230,18 @@ def test_matrix_rejects_symlink_and_fifo_without_reading_target(tmp_path: Path) 
     assert not symlink_report.is_valid
     assert secret not in json.dumps(symlink_report.as_dict(), ensure_ascii=False)
     assert not fifo_report.is_valid
+
+
+def test_matrix_rejects_hardlink(tmp_path: Path) -> None:
+    target = _write(tmp_path, _record())
+    hardlink = tmp_path / "remote-ci-matrix-copy.json"
+    os.link(target, hardlink)
+
+    report = validate_remote_ci_matrix(tmp_path)
+
+    assert not report.is_valid
+    assert report.accepted_count == 0
+    assert any("안전한 일반 파일" in issue.message for issue in report.issues)
 
 
 def test_matrix_rejects_fixed_path_replacement_during_read(
