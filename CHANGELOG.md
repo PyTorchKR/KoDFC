@@ -35,6 +35,8 @@
   독립 사람 승인을 한 record로 묶고 실제 로컬 Git·artifact 상태와 대조하는 release evidence
 - release ledger 구조 검증과 실제 게시 snapshot 검증을 분리하고, 정확한 `v0.1.0`만 목표 수량으로
   인정하는 `kodfc evidence release --strict-publication` 및 전용 수동 workflow
+- release ledger의 sdist hash 순환 참조를 제거하는 tag→게시 후 증거 commit 2단계 절차와,
+  tag 이후 고정 evidence 경로·clean worktree·sdist/tag source byte를 강제하는 strict 검증
 - wheel·sdist를 전체 메모리에 올리지 않고 같은 descriptor에서 hash·크기·archive 구조와
   `METADATA`/`PKG-INFO`의 package name·version을 함께 검사하는 공용 package core
 - release ledger·matrix·artifact의 symlink·FIFO·hardlink·oversize·unsafe path·중복/대소문자

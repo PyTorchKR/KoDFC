@@ -248,6 +248,11 @@ snapshot이 없으면 구조는 유효할 수 있지만 인정 수량은 0이고
 구조 수량, 게시 검증 상태·문제·불가 사유와 정확한 목표 tag `v0.1.0`이 추가됩니다. 자세한 규칙은
 [게시 릴리스 증거](release-evidence.md)를 참고하세요.
 
+2026-08-01의 strict 검증 보강부터 release ledger는 tag의 sdist가 아니라 tag에서 분기한 게시 후
+증거 commit에 기록합니다. 이 동작은 record schema를 바꾸지 않지만, 이전처럼 tag checkout이나
+미커밋 ledger에서 strict 검증을 통과시키던 절차는 더 이상 호환되지 않습니다. 게시 후 commit은
+고정 program evidence 경로만 변경해야 하며, sdist source는 tag Git tree와 byte 단위로 같아야 합니다.
+
 ### External session clean-room workflow 호환성
 
 2026-08-01부터 `external-user-session` v0.1의 `workflow`와 정확히 일곱 command

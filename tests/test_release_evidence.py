@@ -42,9 +42,18 @@ def _run_git(root: Path, *arguments: str) -> str:
 
 def _prepare_git(root: Path, *, tag: str = TAG) -> str:
     _run_git(root, "init", "--quiet")
-    marker = root / "README.md"
-    marker.write_text("release fixture\n", encoding="utf-8")
-    _run_git(root, "add", "README.md")
+    for relative_path in sorted(artifact_module._REQUIRED_SDIST_FILES - {"PKG-INFO"}):
+        target = root / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if relative_path in {"catalog/datasets.jsonl", "acceptance/records.jsonl"}:
+            payload = b""
+        elif relative_path in {"catalog/sources.yaml", "catalog/taxonomy.yaml"}:
+            payload = (PROJECT_ROOT / relative_path).read_bytes()
+        else:
+            payload = b"fixture\n"
+        target.write_bytes(payload)
+    (root / ".gitignore").write_text("dist/\n", encoding="utf-8")
+    _run_git(root, "add", ".")
     _run_git(
         root,
         "-c",
@@ -79,6 +88,27 @@ def _write_ledger(root: Path, records: list[dict[str, Any]]) -> Path:
     return target
 
 
+def _commit_post_publication_evidence(root: Path) -> str:
+    _run_git(
+        root,
+        "add",
+        REMOTE_CI_MATRIX_PATH,
+        RELEASE_PUBLICATION_PATH,
+    )
+    _run_git(
+        root,
+        "-c",
+        "user.name=Release Test",
+        "-c",
+        "user.email=release-test@invalid.test",
+        "commit",
+        "--quiet",
+        "-m",
+        "record post-publication evidence",
+    )
+    return _run_git(root, "rev-parse", "HEAD")
+
+
 def _matrix(commit_sha: str) -> dict[str, Any]:
     record = json.loads(REMOTE_FIXTURE.read_text(encoding="utf-8"))
     record["commit_sha"] = commit_sha
@@ -105,11 +135,31 @@ def _write_wheel(path: Path, *, version: str = "0.1.0") -> None:
             archive.writestr(name, metadata if name.endswith("/METADATA") else b"fixture\n")
 
 
-def _write_sdist(path: Path, *, version: str = "0.1.0") -> None:
+def _write_sdist(
+    path: Path,
+    *,
+    version: str = "0.1.0",
+    include_release_ledger: bool = False,
+    overrides: dict[str, bytes] | None = None,
+) -> None:
     metadata = f"Metadata-Version: 2.4\nName: kodfc\nVersion: {version}\n\n".encode()
+    source_root = path.parents[1]
+    members = set(artifact_module._REQUIRED_SDIST_FILES) | {".gitignore"}
+    if include_release_ledger:
+        members.add(RELEASE_PUBLICATION_PATH)
     with tarfile.open(path, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
-        for relative_path in sorted(artifact_module._REQUIRED_SDIST_FILES):
-            payload = metadata if relative_path == "PKG-INFO" else b"fixture\n"
+        for relative_path in sorted(members):
+            if overrides is not None and relative_path in overrides:
+                payload = overrides[relative_path]
+            elif relative_path == "PKG-INFO":
+                payload = metadata
+            elif (
+                relative_path == RELEASE_PUBLICATION_PATH
+                and not (source_root / relative_path).exists()
+            ):
+                payload = b"fixture\n"
+            else:
+                payload = (source_root / relative_path).read_bytes()
             info = tarfile.TarInfo(f"kodfc-{version}/{relative_path}")
             info.size = len(payload)
             info.mode = 0o644
@@ -230,6 +280,7 @@ def test_release_cli_separates_structural_and_strict_modes(
 
     record = _prepare_release_root(tmp_path)
     _write_ledger(tmp_path, [record])
+    _commit_post_publication_evidence(tmp_path)
     assert (
         main(
             [
@@ -251,14 +302,22 @@ def test_dedicated_workflow_redownloads_before_strict_publication_check() -> Non
     )
 
     assert "--strict-publication" not in ordinary_ci
+    assert "ref: v0.1.0" not in publication_ci
+    assert "fetch-depth: 0" in publication_ci
+    assert "게시 후 증거 commit checkout" in publication_ci
     assert "gh release download v0.1.0" in publication_ci
     assert publication_ci.count("gh release download v0.1.0") == 3
     assert "evidence release --repository-root . --strict-publication" in publication_ci
+    assert "sdist inspect --dist-dir dist --extract-to .sdist-inspect" in publication_ci
+    assert 'repository status --repository-root "$SDIST_ROOT"' in publication_ci
+    assert 'repository audit --repository-root "$SDIST_ROOT"' in publication_ci
+    assert 'evidence status --repository-root "$SDIST_ROOT"' in publication_ci
 
 
 def test_complete_release_record_requires_real_git_and_artifacts(tmp_path: Path) -> None:
     record = _prepare_release_root(tmp_path)
     _write_ledger(tmp_path, [record])
+    _commit_post_publication_evidence(tmp_path)
 
     report = validate_release_evidence(tmp_path)
 
@@ -273,6 +332,7 @@ def test_complete_release_record_requires_real_git_and_artifacts(tmp_path: Path)
 def test_only_exact_v0_1_0_counts_toward_roadmap_release(tmp_path: Path) -> None:
     record = _prepare_release_root(tmp_path, tag="v0.2.0")
     _write_ledger(tmp_path, [record])
+    _commit_post_publication_evidence(tmp_path)
 
     report = validate_release_evidence(tmp_path)
 
@@ -282,6 +342,93 @@ def test_only_exact_v0_1_0_counts_toward_roadmap_release(tmp_path: Path) -> None
     assert report.accepted_count == 0
     assert not report.is_ready
     assert not report.strict_publication_success
+
+
+def test_strict_publication_rejects_tag_checkout_and_uncommitted_evidence(
+    tmp_path: Path,
+) -> None:
+    record = _prepare_release_root(tmp_path)
+    _write_ledger(tmp_path, [record])
+
+    report = validate_release_evidence(tmp_path)
+
+    assert report.is_valid
+    assert report.publication_verification_status == "failed"
+    assert report.accepted_count == 0
+    messages = " ".join(issue.message for issue in report.publication_issues)
+    assert "tag commit" in messages
+    assert "변경 사항이 없는" in messages
+
+
+def test_strict_publication_rejects_non_evidence_change_after_tag(tmp_path: Path) -> None:
+    record = _prepare_release_root(tmp_path)
+    _write_ledger(tmp_path, [record])
+    _commit_post_publication_evidence(tmp_path)
+    (tmp_path / "README.md").write_text("changed after release\n", encoding="utf-8")
+    _run_git(tmp_path, "add", "README.md")
+    _run_git(
+        tmp_path,
+        "-c",
+        "user.name=Release Test",
+        "-c",
+        "user.email=release-test@invalid.test",
+        "commit",
+        "--quiet",
+        "-m",
+        "change code snapshot",
+    )
+
+    report = validate_release_evidence(tmp_path)
+
+    assert report.is_valid
+    assert report.publication_verification_status == "failed"
+    assert report.accepted_count == 0
+    assert "고정 program evidence 외" in " ".join(
+        issue.message for issue in report.publication_issues
+    )
+
+
+def test_strict_publication_rejects_sdist_with_post_publication_ledger(
+    tmp_path: Path,
+) -> None:
+    record = _prepare_release_root(tmp_path)
+    sdist_name = record["artifacts"]["sdist"]["filename"]
+    _write_sdist(
+        tmp_path / "dist" / sdist_name,
+        include_release_ledger=True,
+    )
+    _refresh_artifact_declarations(tmp_path, record)
+    _write_ledger(tmp_path, [record])
+    _commit_post_publication_evidence(tmp_path)
+
+    report = validate_release_evidence(tmp_path)
+
+    assert report.is_valid
+    assert report.publication_verification_status == "failed"
+    assert report.accepted_count == 0
+    messages = " ".join(issue.message for issue in report.publication_issues)
+    assert "순환 참조" in messages
+
+
+def test_strict_publication_rejects_sdist_source_different_from_tag(
+    tmp_path: Path,
+) -> None:
+    record = _prepare_release_root(tmp_path)
+    sdist_name = record["artifacts"]["sdist"]["filename"]
+    _write_sdist(
+        tmp_path / "dist" / sdist_name,
+        overrides={"README.md": b"tampered source\n"},
+    )
+    _refresh_artifact_declarations(tmp_path, record)
+    _write_ledger(tmp_path, [record])
+    _commit_post_publication_evidence(tmp_path)
+
+    report = validate_release_evidence(tmp_path)
+
+    assert report.is_valid
+    assert report.publication_verification_status == "failed"
+    assert report.accepted_count == 0
+    assert "tag Git tree" in " ".join(issue.message for issue in report.publication_issues)
 
 
 @pytest.mark.parametrize("kind", ["wheel", "sdist"])

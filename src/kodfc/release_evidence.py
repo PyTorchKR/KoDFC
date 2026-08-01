@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import subprocess
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,6 +20,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from kodfc.acceptance import looks_automated_reviewer
 from kodfc.collectors.models import NormalizationError
 from kodfc.collectors.urls import canonical_public_url, validate_public_url
+from kodfc.errors import KODFCError
 from kodfc.evidence_references import reference_matches_repository
 from kodfc.json_safety import loads_finite_json
 from kodfc.release_artifacts import (
@@ -31,11 +33,46 @@ from kodfc.remote_ci import (
     RemoteCiMatrixReport,
     validate_remote_ci_matrix,
 )
+from kodfc.repository import DatasetCatalogService, RepositoryConfig
 from kodfc.schema_store import load_schema
 from kodfc.validation import ValidationIssue
 
 RELEASE_PUBLICATION_PATH: Final = "evidence/program/release-publications.jsonl"
 TARGET_RELEASE_TAG: Final = "v0.1.0"
+POST_TARGET_EVIDENCE_PATHS: Final = frozenset(
+    {
+        REMOTE_CI_MATRIX_PATH,
+        "evidence/program/monthly-gates.jsonl",
+        RELEASE_PUBLICATION_PATH,
+    }
+)
+_SDIST_SOURCE_DIRECTORIES: Final = (
+    ".github/",
+    "acceptance/",
+    "cards/",
+    "catalog/",
+    "docs/",
+    "evidence/",
+    "examples/",
+    "reports/",
+    "schemas/",
+    "scripts/",
+    "src/",
+    "tests/",
+)
+_SDIST_SOURCE_FILES: Final = frozenset(
+    {
+        ".gitignore",
+        "AGENTS.md",
+        "CHANGELOG.md",
+        "CODE_OF_CONDUCT.md",
+        "CONTRIBUTING.md",
+        "LICENSE",
+        "README.md",
+        "SECURITY.md",
+        "pyproject.toml",
+    }
+)
 
 MAX_RELEASE_LEDGER_BYTES: Final = 2 * 1024 * 1024
 MAX_RELEASE_ARTIFACT_BYTES: Final = 512 * 1024 * 1024
@@ -703,12 +740,38 @@ def _verify_local_artifacts(
         return _failed(location, f"재다운로드 dist artifact 일부가 없습니다: {missing}.")
 
     try:
-        inspections = {kind: inspect_and_hash_artifact(paths[kind]) for kind in ("wheel", "sdist")}
+        with tempfile.TemporaryDirectory(prefix="kodfc-release-sdist-") as temporary:
+            inspections = {
+                "wheel": inspect_and_hash_artifact(paths["wheel"]),
+                "sdist": inspect_and_hash_artifact(
+                    paths["sdist"],
+                    extract_to=Path(temporary) / "unpacked",
+                ),
+            }
+            extracted_root = inspections["sdist"].extracted_root
+            if extracted_root is None:
+                return _failed(location, "게시 sdist를 안전하게 추출하지 못했습니다.")
+            sdist_issues = _verify_sdist_source_snapshot(
+                repository_root,
+                extracted_root,
+                commit_sha=cast(str, record["commit_sha"]),
+                location=location,
+            )
         checksum = inspect_checksum_manifest(paths["checksums"])
-    except ReleaseArtifactError:
+    except (OSError, ReleaseArtifactError):
         return _failed(location, "배포 archive 또는 SHA256SUMS 공용 검증에 실패했습니다.")
 
-    issues: list[ValidationIssue] = []
+    issues: list[ValidationIssue] = list(sdist_issues)
+    if inspections["sdist"].contains_post_publication_release_ledger:
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:artifacts.sdist",
+                message=(
+                    "게시 sdist에는 게시 후 생성하는 release ledger를 포함할 수 없습니다. "
+                    "sdist가 자신의 SHA-256을 간접적으로 기록하는 순환 참조입니다."
+                ),
+            )
+        )
     for kind in ("wheel", "sdist"):
         inspection = inspections[kind]
         declared = artifacts[kind]
@@ -769,6 +832,109 @@ def _verify_local_artifacts(
     return _LocalPublicationVerification("verified", ())
 
 
+def _verify_sdist_source_snapshot(
+    repository_root: Path,
+    extracted_root: Path,
+    *,
+    commit_sha: str,
+    location: str,
+) -> tuple[ValidationIssue, ...]:
+    """Bind packaged source bytes and repository semantics to the tagged tree."""
+
+    tree_output = _git_output(
+        repository_root,
+        ("ls-tree", "-r", "-z", commit_sha, "--"),
+    )
+    if tree_output is None:
+        return (
+            ValidationIssue(
+                location=f"{location}:artifacts.sdist",
+                message="게시 tag의 Git tree를 읽어 sdist와 대조할 수 없습니다.",
+            ),
+        )
+
+    expected_oids: dict[str, str] = {}
+    for raw_entry in tree_output.split("\0"):
+        if not raw_entry:
+            continue
+        metadata, separator, path = raw_entry.partition("\t")
+        parts = metadata.split(" ")
+        if not separator or len(parts) != 3 or parts[1] != "blob":
+            return (
+                ValidationIssue(
+                    location=f"{location}:artifacts.sdist",
+                    message="게시 tag의 Git tree 형식을 안전하게 해석할 수 없습니다.",
+                ),
+            )
+        if path in _SDIST_SOURCE_FILES or path.startswith(_SDIST_SOURCE_DIRECTORIES):
+            expected_oids[path] = parts[2]
+
+    try:
+        actual_paths = {
+            path.relative_to(extracted_root).as_posix()
+            for path in extracted_root.rglob("*")
+            if path.is_file()
+        }
+    except OSError:
+        return (
+            ValidationIssue(
+                location=f"{location}:artifacts.sdist",
+                message="추출한 sdist source 목록을 안전하게 읽을 수 없습니다.",
+            ),
+        )
+    actual_source_paths = actual_paths - {"PKG-INFO"}
+    expected_paths = set(expected_oids)
+    if actual_source_paths != expected_paths:
+        return (
+            ValidationIssue(
+                location=f"{location}:artifacts.sdist",
+                message=(
+                    "게시 sdist source 목록이 tag Git tree의 배포 범위와 다릅니다 "
+                    f"(누락 {len(expected_paths - actual_source_paths)}개, "
+                    f"추가 {len(actual_source_paths - expected_paths)}개)."
+                ),
+            ),
+        )
+
+    for path in sorted(expected_paths):
+        actual_oid = _git_output(
+            repository_root,
+            (
+                "hash-object",
+                "--no-filters",
+                "--",
+                os.fspath(extracted_root / PurePosixPath(path)),
+            ),
+        )
+        if actual_oid is None or actual_oid.strip() != expected_oids[path]:
+            return (
+                ValidationIssue(
+                    location=f"{location}:artifacts.sdist",
+                    message="게시 sdist source byte가 tag Git tree와 다릅니다.",
+                ),
+            )
+
+    try:
+        service = DatasetCatalogService(RepositoryConfig(repository_root=extracted_root))
+        structural_status = service.validate_repository()
+        audit = service.audit_repository()
+    except (KODFCError, OSError, ValueError):
+        return (
+            ValidationIssue(
+                location=f"{location}:artifacts.sdist",
+                message="게시 sdist의 catalog·card·profile 구조 검증에 실패했습니다.",
+            ),
+        )
+    if not structural_status.is_valid or not audit.is_valid:
+        return (
+            ValidationIssue(
+                location=f"{location}:artifacts.sdist",
+                message="게시 sdist의 repository status 또는 audit가 유효하지 않습니다.",
+            ),
+        )
+    return ()
+
+
 def _verify_local_git_state(
     repository_root: Path,
     record: Mapping[str, Any],
@@ -805,6 +971,105 @@ def _verify_local_git_state(
             ValidationIssue(
                 location=f"{location}:tag",
                 message="로컬 Git tag가 기록한 commit을 가리키지 않습니다.",
+            )
+        )
+
+    head = _git_output(repository_root, ("rev-parse", "--verify", "HEAD"))
+    if head is None or not head.strip():
+        unavailable = True
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:commit_sha",
+                message="게시 후 증거 commit의 로컬 HEAD를 확인할 수 없습니다.",
+            )
+        )
+    elif head.strip() == commit_sha:
+        failed = True
+        issues.append(
+            ValidationIssue(
+                location=f"{location}:commit_sha",
+                message=(
+                    "strict 게시 검증은 tag commit이 아니라 게시 후 증거 commit에서 "
+                    "실행해야 합니다."
+                ),
+            )
+        )
+    else:
+        ancestor = _git_output(
+            repository_root,
+            ("merge-base", "--is-ancestor", commit_sha, "HEAD"),
+        )
+        if ancestor is None:
+            failed = True
+            issues.append(
+                ValidationIssue(
+                    location=f"{location}:commit_sha",
+                    message="게시 tag commit이 현재 증거 commit의 조상이 아닙니다.",
+                )
+            )
+
+        changed_output = _git_output(
+            repository_root,
+            (
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                f"{commit_sha}..HEAD",
+                "--",
+            ),
+        )
+        if changed_output is None:
+            unavailable = True
+            issues.append(
+                ValidationIssue(
+                    location=location,
+                    message="tag와 게시 후 증거 commit의 변경 경로를 확인할 수 없습니다.",
+                )
+            )
+        else:
+            changed_paths = frozenset(path for path in changed_output.split("\0") if path)
+            unexpected_path_count = len(changed_paths - POST_TARGET_EVIDENCE_PATHS)
+            if RELEASE_PUBLICATION_PATH not in changed_paths:
+                failed = True
+                issues.append(
+                    ValidationIssue(
+                        location=location,
+                        message=(
+                            "게시 후 증거 commit이 고정 release ledger를 추가·변경하지 않았습니다."
+                        ),
+                    )
+                )
+            if unexpected_path_count:
+                failed = True
+                issues.append(
+                    ValidationIssue(
+                        location=location,
+                        message=(
+                            "게시 후 증거 commit에는 고정 program evidence 외의 변경이 "
+                            f"{unexpected_path_count}건 있습니다."
+                        ),
+                    )
+                )
+
+    worktree_status = _git_output(
+        repository_root,
+        ("status", "--porcelain=v1", "-z", "--untracked-files=all"),
+    )
+    if worktree_status is None:
+        unavailable = True
+        issues.append(
+            ValidationIssue(
+                location=location,
+                message="게시 후 증거 worktree 상태를 확인할 수 없습니다.",
+            )
+        )
+    elif worktree_status:
+        failed = True
+        issues.append(
+            ValidationIssue(
+                location=location,
+                message="strict 게시 검증은 변경 사항이 없는 증거 worktree에서 실행해야 합니다.",
             )
         )
 

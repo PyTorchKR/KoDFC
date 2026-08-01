@@ -11,10 +11,10 @@ jobs:
     name: Redownload and verify v0.1.0
     runs-on: ubuntu-latest
     steps:
-      - name: 게시 tag checkout
+      - name: 게시 후 증거 commit checkout
         uses: actions/checkout@v4
         with:
-          ref: v0.1.0
+          fetch-depth: 0
 
       - name: uv 설치
         uses: astral-sh/setup-uv@v6
@@ -35,3 +35,10 @@ jobs:
 
       - name: 게시 증거 strict 검증
         run: uv run --frozen kodfc evidence release --repository-root . --strict-publication
+
+      - name: 게시 sdist 저장소 재검증
+        run: |
+          SDIST_ROOT="$(uv run --frozen python scripts/release_artifacts.py sdist inspect --dist-dir dist --extract-to .sdist-inspect)"
+          uv run --frozen kodfc repository status --repository-root "$SDIST_ROOT"
+          uv run --frozen kodfc repository audit --repository-root "$SDIST_ROOT"
+          uv run --frozen kodfc evidence status --repository-root "$SDIST_ROOT"

@@ -13,7 +13,7 @@
 | `adapter-approvals.jsonl` | `adapter-approval-record` | 공식 snapshot과 구현 지문을 사람이 승인한 adapter |
 | `external-user-sessions.jsonl` | `external-user-session` | maintainer와 구별되는 사용자의 clean-room 검증 |
 | `monthly-gates.jsonl` | `monthly-gate-manifest` | 월별 owner·명령 결과·누적 인정 수량 |
-| `release-publications.jsonl` | `release-publication-record` | 같은 commit의 tag·matrix·배포 파일·독립 승인 |
+| `release-publications.jsonl` | `release-publication-record` | tag 대상 commit·matrix·배포 파일·독립 승인 |
 | `remote-ci-matrix.json` | `remote-ci-matrix-record` | 동일 commit의 정확한 4-cell 원격 CI와 사람 승인 |
 
 실제 근거가 생긴 뒤 JSONL은 한 줄에 JSON 객체 하나를, 원격 matrix는 단일 JSON 객체를
@@ -42,7 +42,7 @@ artifact 지문과 session의 날짜·정규화 participant·commit·review URL�
 collect·validate·profile·catalog link·card init·card validate 명령 전체와 출력
 artifact SHA를 모두 요구합니다.
 
-릴리스 record는 실제 `v0.1.0` 같은 로컬 tag와 commit, 일치하는 HTTPS Git remote,
+릴리스 record는 실제 `v0.1.0` 같은 로컬 tag와 대상 commit, 일치하는 HTTPS Git remote,
 `remote-ci-matrix.json` 지문, 재다운로드한 `dist/`의 wheel·sdist·`SHA256SUMS`, release owner와
 별도 사람 reviewer가 모두 준비된 뒤에만 작성합니다. URL 또는 파일 metadata 선언만으로는
 게시 릴리스 수량에 포함되지 않습니다. 자세한 규칙은
@@ -53,7 +53,9 @@ artifact SHA를 모두 요구합니다.
 publication record도 필요합니다. 자세한 규칙은
 [로드맵 gate readiness 문서](../../docs/roadmap-readiness.md)를 참고하세요.
 
-일반 source와 추출 sdist에서는 release ledger 구조를 검사하되 `dist/`·tag 부재를
+release ledger는 sdist hash를 기록하므로 tag/sdist에 넣지 않고, tag에서 직접 분기한 게시 후
+증거 commit에 remote matrix·monthly gate와 함께 추가합니다. 이 commit에는 세 고정 evidence
+경로 외의 변경이 없어야 합니다. 일반 source와 추출 sdist에서는 release ledger 구조를 검사하되 `dist/`·tag 부재를
 `not_verifiable`로 보고하고 게시 수량을 0으로 유지합니다. 실제 게시 후 재다운로드한 파일과 tag를
 확인하는 전용 명령은 `kodfc evidence release --repository-root . --strict-publication`입니다.
 

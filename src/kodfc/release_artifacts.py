@@ -27,6 +27,7 @@ from typing import BinaryIO
 
 MANIFEST_FILENAME = "SHA256SUMS"
 UV_DIST_MARKER_FILENAME = ".gitignore"
+POST_PUBLICATION_RELEASE_LEDGER_PATH = "evidence/program/release-publications.jsonl"
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 20_000
 MAX_ARCHIVE_FILE_BYTES = 64 * 1024 * 1024
@@ -136,6 +137,7 @@ class ArtifactInspection:
     sha256: str
     size_bytes: int
     extracted_root: Path | None = None
+    contains_post_publication_release_ledger: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -477,7 +479,7 @@ def _validate_tree(entries: dict[str, bool]) -> None:
 
 def _inspect_tar_members(
     archive: tarfile.TarFile, *, expected_version: str
-) -> tuple[str, tuple[tarfile.TarInfo, ...]]:
+) -> tuple[str, tuple[tarfile.TarInfo, ...], bool]:
     entries: dict[str, bool] = {}
     members: list[tarfile.TarInfo] = []
     total_size = 0
@@ -518,7 +520,11 @@ def _inspect_tar_members(
     missing = sorted(_REQUIRED_SDIST_FILES - relative_files)
     if missing:
         raise ReleaseArtifactError(f"sdist 필수 파일이 없습니다: {', '.join(missing)}")
-    return root, tuple(members)
+    return (
+        root,
+        tuple(members),
+        POST_PUBLICATION_RELEASE_LEDGER_PATH in relative_files,
+    )
 
 
 def _validate_package_metadata(
@@ -680,10 +686,13 @@ def _inspect_sdist_stream(
     filename: str,
     version: str,
     extract_to: Path | None,
-) -> Path | None:
+) -> tuple[Path | None, bool]:
     try:
         with tarfile.open(fileobj=stream, mode="r:gz") as archive:
-            root, members = _inspect_tar_members(archive, expected_version=version)
+            root, members, contains_release_ledger = _inspect_tar_members(
+                archive,
+                expected_version=version,
+            )
             pkg_info = next(
                 (member for member in members if member.name == f"{root}/PKG-INFO"),
                 None,
@@ -696,15 +705,18 @@ def _inspect_sdist_stream(
                 source="sdist PKG-INFO",
             )
             if extract_to is not None:
-                return _extract_validated_sdist(
-                    archive,
-                    members,
-                    root=root,
-                    extract_to=extract_to,
+                return (
+                    _extract_validated_sdist(
+                        archive,
+                        members,
+                        root=root,
+                        extract_to=extract_to,
+                    ),
+                    contains_release_ledger,
                 )
     except (tarfile.TarError, EOFError, OSError) as error:
         raise ReleaseArtifactError(f"sdist를 안전하게 검사할 수 없습니다: {filename}") from error
-    return None
+    return None, contains_release_ledger
 
 
 def inspect_sdist(sdist_path: Path, *, extract_to: Path | None = None) -> Path | None:
@@ -831,10 +843,11 @@ def inspect_and_hash_artifact(
             filename=artifact_path.name,
         )
         extracted_root = None
+        contains_release_ledger = False
         if kind == "wheel":
             _inspect_wheel_stream(stream, filename=artifact_path.name, version=version)
         else:
-            extracted_root = _inspect_sdist_stream(
+            extracted_root, contains_release_ledger = _inspect_sdist_stream(
                 stream,
                 filename=artifact_path.name,
                 version=version,
@@ -846,6 +859,7 @@ def inspect_and_hash_artifact(
         sha256=digest,
         size_bytes=size_bytes,
         extracted_root=extracted_root,
+        contains_post_publication_release_ledger=contains_release_ledger,
     )
 
 
