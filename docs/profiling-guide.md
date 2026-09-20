@@ -78,7 +78,8 @@ markdown_text = render_profile_markdown(report, config=config)
 ## 출력과 스키마
 
 기계 판독용 JSON과 YAML은 같은 aggregate document를 표현하며 다시 파싱하면
-동일한 자료구조가 됩니다. JSON Schema는
+동일한 자료구조가 됩니다. 단, `reproduction_command` 안의 `--output-format` 값만 실제 출력
+형식(`json` 또는 `yaml`)에 따라 다릅니다. JSON Schema는
 `schemas/profile-report.schema.json`에 있으며 Draft 2020-12를 사용합니다.
 최상위와 모든 구조화된 하위 객체는 알 수 없는 필드를 거부합니다.
 

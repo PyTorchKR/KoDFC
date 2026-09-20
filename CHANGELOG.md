@@ -4,6 +4,59 @@
 
 ## 0.1.0 - 개발 중
 
+### 2026-09-18 감사 점검 수정
+
+- CP949 등 비 UTF-8 입력을 traceback 대신 검증 문제와 한국어 오류로 보고
+- JSONL을 LF·CRLF로만 나누는 공용 `iter_jsonl_lines`를 도입해 U+2028·U+2029가 든 유효한 행을
+  거부하지 않게 하고, 카탈로그 직렬화는 두 문자를 escape
+- `repository search`·`mcp serve`의 범위 밖 `--max-results`를 종료 코드 2의 사용법 오류로 처리
+- 자동화 reviewer 판정과 identity 정규화를 `kodfc.identities`로 통합. acceptance record에서도
+  `claude`·`chatgpt`·`copilot`·`dependabot`·`ci` 같은 식별자를 사람으로 인정하지 않음
+- Git 증거와 고정 ledger reader가 디렉터리를 장치·inode로만 비교해, 무관한 파일이 생겼을 때
+  commit 없음이나 디렉터리 교체로 오판하지 않음. Git 명령 제한 시간은 10초
+- 릴리스 검증용 Git 실행에 `--no-replace-objects`, `core.fsmonitor=false`, lazy fetch 차단을
+  추가하고 루트 바로 아래의 `.git`만 인정해 상위 checkout의 Git 상태로 판정하지 않음
+- 시각과 날짜의 선후를 문자열 앞부분이 아니라 KST로 옮긴 실제 시각으로 비교하고 RFC 3339
+  parser를 하나로 통일
+- acceptance record도 다른 ledger와 같은 hardlink·재개방 검사를 거치는 공용 reader로 읽음
+- 고정 경로 no-follow reader, 중복 키·깊이 검사를 `secure_io`·`json_safety`로 통합하고 공개 URL
+  안전성 규칙을 `kodfc.urls`로 옮겨 검증 모듈이 수집기 패키지를 불러오지 않게 함
+- 로드맵 월·누적 최소 수량·최종 목표를 `kodfc.roadmap_plan` 한 곳에 두고, 버전이 들어가는
+  canonical 명령과 release tag를 `kodfc.__version__`에서 만듦
+- `tests/test_public_api_surface.py`에 `__all__` snapshot과 버전 단일 출처 검사를 추가하고,
+  canonical gate 명령이 가리키는 테스트 경로의 실재를 검사
+- 실제 저장소를 읽는 테스트가 현재 수량 대신 불변식을 검사해 데이터셋 추가와 첫 승인 기록이
+  테스트를 깨지 않게 함
+- CI의 7월 readiness 단계는 `monthly-gates.jsonl`을 고친 변경에서만 실패를 CI 실패로 취급
+- 카탈로그 초안 세 건의 `last_verified_at`을 비우고, 신청 자격 표현을 공식 페이지의 “내국인”에
+  맞추고, `aihub-116`의 미확인 `sample_available`을 `null`로 정정
+- 로드맵 구현 상태를 2026-09-18 기준으로 재발행하고 일정 위험, 여덟 역할, 문서 간 불일치를 정리
+
+### 2026-09-20 잔여 항목 처리
+
+- 8월 gate의 분석 후보 계약을 구현: `analysis-candidate-record` 스키마, 고정 ledger
+  `evidence/program/analysis-candidates.jsonl`의 validator, `kodfc evidence candidates` 명령과
+  `tests/test_analysis_candidates.py`. 번들 스키마는 11개이며 새 이름은 목록 끝에 추가
+- 자동화 식별자 토큰을 확실한 토큰과 모호한 토큰으로 나눠, `github-actions`·`ci`는 거부하고
+  `ci-park` 같은 사람 ID는 인정
+- 원격 CI matrix와 profile report reader를 공용 `secure_io` reader로, 남은 중복 키 hook을
+  `json_safety.unique_json_object`로 통합. 저장소 서비스의 파일 열기에도 `O_NONBLOCK`을 적용
+- readiness가 원격 CI matrix를 한 번만 검증해 release 검증과 공유하고, 출력의 죽은 필드
+  `validator_available`을 제거
+- 증명 commit 검사 도중 같은 `.git` 안에서 HEAD가 움직이면 거부
+- sdist source 대조에서 파일마다 `git hash-object`를 실행하는 대신 같은 blob OID를 직접 계산
+- 실제 카탈로그·카드·PyTorch 예제 문서의 AIHub URL을 `dataSetSn`만 남긴 형태로 통일하고
+  `catalog/README.md`에 표기 규칙을 기록
+- `--help` 화면의 머리말과 기본 옵션 설명을 한국어로 출력
+
+### 그 밖의 개발 중 변경
+
+- 공개 Python API의 지연 import(`__getattr__`)와 CLI 하위 명령의 지연 import
+- 검증 경로 표준 라이브러리 벤치마크 `benchmarks/benchmark_validation.py`
+- 재설계 검토 문서 네 편(기존 설계 현황, 권리·접근 조건, MCP 로드맵 조정안, 문제별 Fitness 분석)
+
+### 기존 항목
+
 - KODFC 저장소와 Python 패키지 기본 구조
 - 메타데이터 카탈로그 JSON Schema v0.1
 - Dataset Fitness Card JSON Schema v0.1

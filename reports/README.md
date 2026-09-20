@@ -11,5 +11,7 @@
 - 원본 데이터, 승인된 샘플, 개인정보, API 키와 제한된 파생 데이터는 추가하지 않습니다.
 
 빈 `profiles/` 구조는 배포 아티팩트의 저장소 레이아웃을 안정적으로 유지하기 위한
-placeholder입니다. 루트 `evidence/` 경로도 향후 별도 실행 증거 형식을 추가할 수 있도록
-sdist include 목록에 예약되어 있지만, 존재하지 않는 증거를 생성하거나 인정하지 않습니다.
+placeholder입니다. 루트 `evidence/` 경로는 sdist include 목록에 포함되어 있으며,
+`evidence/program/` 아래의 고정 ledger 경로와 이를 읽는 `kodfc evidence` validator가 이미
+있습니다. 다만 현재 실제 승인 record는 없고, 존재하지 않는 증거를 생성하거나 인정하지
+않습니다. 자세한 형식은 [program evidence 문서](../docs/program-evidence.md)를 참고하세요.

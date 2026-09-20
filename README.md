@@ -91,6 +91,7 @@ uv run pytest
 kodfc schema list
 kodfc schema show acceptance-record
 kodfc schema show adapter-approval-record
+kodfc schema show analysis-candidate-record
 kodfc schema show external-user-session
 kodfc schema show monthly-gate-manifest
 kodfc schema show release-publication-record
@@ -106,18 +107,22 @@ kodfc catalog link-card <catalog.jsonl> --dataset-id <id> --card-path <path> --o
 kodfc catalog validate <catalog.jsonl>
 kodfc catalog search <catalog.jsonl> [filters]
 kodfc card validate <card.yaml>
-kodfc card init --repository-root <path> --dataset-id <id> --reviewer <name> [--profile-report <path>]
+kodfc card init --repository-root <path> --dataset-id <id> --reviewer <name>
+    [--reviewed-at YYYY-MM-DD] [--profile-report <path>] [--force]
 kodfc profile <input> --allowed-root <path> [limits/output options]
 kodfc repository status --repository-root <path>
 kodfc repository audit --repository-root <path>
-kodfc repository search --repository-root <path> [filters]
+kodfc repository search --repository-root <path> [--query <text>] [--source <id>]
+    [--modality <m>] [--task <t>] [--language <tag>] [--access-type <type>]
+    [--offset N] [--limit N] [--max-results N]
 kodfc repository get --repository-root <path> <dataset-id>
 kodfc repository card --repository-root <path> <dataset-id>
 kodfc evidence status --repository-root <path>
 kodfc evidence remote-ci --repository-root <path>
+kodfc evidence candidates --repository-root <path>
 kodfc evidence release --repository-root <path> [--strict-publication]
 kodfc evidence readiness --repository-root <path> [--month 2026-07|2026-08|2026-09|2026-10|2026-11]
-kodfc mcp serve --repository-root <path>
+kodfc mcp serve --repository-root <path> [--max-results N]
 ```
 
 CLI의 출력과 오류 메시지는 한글을 기본으로 하며, 명령어·스키마 필드·Python 공개 API는
@@ -136,6 +141,8 @@ CLI의 출력과 오류 메시지는 한글을 기본으로 하며, 명령어·�
 ├── reports/                 # 공개 검토 전에는 비어 있는 집계 보고서 구조
 ├── schemas/                 # JSON Schema v0.1
 ├── examples/                # 수집 mapping과 프로파일링용 가상 예제
+├── scripts/                 # 릴리스 아티팩트 검사와 설치본 MCP smoke 스크립트
+├── benchmarks/              # 검증 경로 표준 라이브러리 벤치마크
 ├── src/kodfc/               # 수집기, 프로파일러, Repository API, CLI와 MCP
 ├── tests/                   # 스키마·CLI·수집·프로파일링·MCP 테스트
 ├── docs/                    # 스키마, 정책, 로드맵 문서
@@ -265,8 +272,9 @@ uv run kodfc-mcp --repository-root /absolute/path/to/KoDFC
 `get_catalog_status`, `get_schema`, `get_taxonomy`입니다. 여기서 카드는 편집·출판 완료를
 뜻하는 것이 아니라 스키마·연결 무결성 검사를 통과한 문서입니다. 서버는 원본 데이터나 카드에
 기록된 artifact를 열지 않고, 외부 URL을 요청하지 않으며, 카탈로그에 안전하게 연결된
-카드만 읽습니다. `get_schema`는 카탈로그·카드·프로파일 리포트·acceptance·program evidence
-스키마를 조회할 수 있지만, MCP에서 로컬 프로파일러나 evidence status를 실행하지는 않습니다.
+카드만 읽습니다. `get_schema`는 카탈로그·카드·프로파일 리포트·PyTorch run report·acceptance·
+program evidence 스키마를 조회할 수 있지만, MCP에서 로컬 프로파일러나 evidence status를
+실행하지는 않습니다.
 설정 예시와 보안 경계는
 [MCP 실험판 문서](docs/mcp-preview.md)를 참고하세요.
 

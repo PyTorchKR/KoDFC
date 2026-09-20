@@ -13,14 +13,18 @@ KODFC v0.1은 메타데이터 카탈로그 항목, Dataset Fitness Card와 로�
 
 | 영역 | 설명 |
 |---|---|
+| `schema_version` | 항목이 따르는 KODFC 스키마 버전. v0.1에서는 `"0.1.0"`으로 고정 |
 | `dataset_id` | 이름이 바뀌어도 유지하는 KODFC 식별자 |
-| `name`, `description` | 한국어·영어 중 하나 이상을 담는 다국어 텍스트 |
+| `name` | 한국어·영어 중 하나 이상을 담는 다국어 텍스트 |
 | `source` | 제공처 ID, 제공처명, 원본 데이터셋 주소 |
 | `domains`, `modalities`, `tasks`, `languages` | 검색과 분류에 사용하는 표준 태그 |
 | `access` | 회원가입·신청·승인 등 접근 절차와 공개 샘플 여부 |
 | `license` | 확인된 라이선스와 재배포·상업 이용·출처 표기 조건 |
 | `status` | 초안, 색인 완료, 검토 완료, 폐기 상태 |
 | `provenance` | 수집일과 사실 확인에 사용한 공식 출처 |
+
+`description`은 `name`과 같은 다국어 텍스트 형식의 선택 필드입니다. 스키마가 요구하지는
+않지만 키워드 검색과 `card init` 초안의 요약에 사용하므로 기록하기를 권장합니다.
 
 확인하지 못한 공개 샘플 여부와 라이선스 이름은 `null`, 재배포와 상업 이용
 조건은 `unknown`으로 기록합니다. `public_sample_url`을 기록했다면 `sample_available`은
@@ -89,6 +93,22 @@ KODFC 검토 범위를 나타냅니다.
 
 검증한 Python·PyTorch 버전과 장치, 저장소 안의 로더·노트북·리포트 경로를 함께
 기록합니다.
+
+### 그 밖의 허용 값
+
+위에서 나열하지 않은 enum 필드의 허용 값은 다음과 같습니다. 기준은 항상 스키마 파일이며,
+목록에 없는 값은 검증에서 거부됩니다.
+
+- `review.status`: `draft`, `in_review`, `published`, `needs_update`
+- 카탈로그 `access.type`: `open`, `registration_required`, `application_required`,
+  `approval_required`, `restricted`, `unknown`
+- `data_profile.scope`: `not_assessed`, `metadata_only`, `public_sample`, `local_sample`,
+  `full_dataset`
+- `review.evidence[].type`: `source_documentation`, `public_sample`, `local_profile`,
+  `baseline`, `reviewer_observation`, `other`
+- `pytorch.artifacts[].kind`: `dataset`, `dataloader`, `notebook`, `baseline`, `report`,
+  `other`
+- `quality_signals.findings[].level`: `observation`, `caution`, `risk`
 
 ## 로컬 프로파일 보고서
 
@@ -242,7 +262,8 @@ Fitness Card, profile report와 acceptance record 문서의 필드·의미는 �
 catalog·card·profile·acceptance 문서 형식은 바뀌지 않습니다. 파일 부재는 유효한 게시 릴리스
 0건이므로 이전 저장소에 record를 채울 필요가 없습니다.
 
-`kodfc schema list`와 MCP `get_schema`의 이름은 일곱 개에서 여덟 개로 늘었습니다.
+`kodfc schema list`와 MCP `get_schema`의 이름은 program evidence의 일곱 개가
+`pytorch-run-report` 추가로 여덟 개가 된 데 이어 이 변경으로 아홉 개로 늘었습니다.
 `kodfc evidence status`의 `paths`, `files`, `accepted_counts`에는 각각
 `release_publications`, `release_publications`, `published_releases`가 추가되고 최상위
 `release_ready`가 추가됩니다. 출력 객체의 키 집합이나 schema 목록 길이를 고정한 소비자는 새
@@ -298,9 +319,12 @@ operation이 필수입니다. 마지막 `repository_status`까지 포함하며, 
 ### Roadmap readiness 필드 호환성
 
 2026-08-01부터 `remote-ci-matrix-record` 스키마와 `kodfc evidence remote-ci`,
-`kodfc evidence readiness`가 추가되었습니다. release evidence까지 포함한 현재
-`kodfc schema list`와 MCP `get_schema`의 이름은 여덟 개에서 아홉 개로 늘었습니다. 목록 길이를
-고정한 소비자는 새 이름을 허용해야 합니다.
+`kodfc evidence readiness`가 추가되었습니다. release evidence까지 포함한
+`kodfc schema list`와 MCP `get_schema`의 이름은 아홉 개에서 열 개로 늘었고, 현재 번들 스키마는
+모두 열 개입니다. 목록 길이를 고정한 소비자는 새 이름을 허용해야 합니다.
+
+2026-09-20부터 `analysis-candidate-record` 스키마와 `kodfc evidence candidates`가 추가되어 번들
+스키마는 열한 개입니다. 새 ledger는 선택 파일이며 기존 문서의 형식은 바뀌지 않았습니다.
 
 같은 날짜부터 `monthly-gate-manifest`는 선택적인 `repository_audit_sha256`, `accepted_ids`와
 `accepted_counts.large_profiles`를 허용합니다. 세 필드가 없는 기존 v0.1 manifest는 계속

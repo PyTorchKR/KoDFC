@@ -31,10 +31,18 @@ uv run kodfc repository audit --repository-root .
 - `catalog`: 공개 카탈로그 목표 후보
 - `fitness_cards`: 사람 검토 Fitness Card 목표 후보
 - `profile_reports`: 카드가 실제 분석 범위 또는 `local_profile` evidence를 주장한 보고서
-- `pytorch_artifacts`: `loader_verified` 또는 `baseline_verified`를 주장한 카드의 예제
+- `pytorch_artifacts`: `pytorch.status`가 `planned`, `loader_verified`, `baseline_verified` 중
+  하나인 카드의 예제. `planned` 카드도 후보(`total_count`)로 검사하지만
+  `PYTORCH_VERIFIED_STATUS` 실패로 항상 `excluded`에 남습니다.
 - `profile_execution`: 같은 입력으로 만든 독립 실행 보고서 두 건의 재현성 증거
 - `large_profile_execution`: 같은 입력의 대규모 profile 두 건과 제한 내 자원 사용 증거
 - `pytorch_execution`: 합성 fixture와 승인된 실제 데이터 범위의 CPU 실행 증거
+
+같은 객체에는 카테고리가 아닌 보조 map 두 개도 있습니다. `pytorch_execution_source_commits`와
+`pytorch_execution_repository_urls`는 수락된 `pytorch_execution` 항목의 dataset ID를 각각 실행
+source commit SHA와 저장소 URL에 대응시키며, 수락된 항목이 없으면 빈 객체입니다.
+`kodfc evidence readiness`는 이 두 map을 읽어 최신 monthly manifest·원격 CI matrix와 commit과
+저장소가 같은 PyTorch 예제만 로드맵 수량으로 셉니다.
 
 최상위 `final_goal_intersections`는 정적 artifact 수량을 최종 목표로 오인하지 않도록 다음
 교집합을 직접 출력합니다.
@@ -130,8 +138,15 @@ Fitness Card 레코드는 다음 조건을 모두 만족해야 합니다.
 - reviewer와 owner가 비어 있지 않은 사람 식별자이며 승인 날짜가 검토일보다 빠르지 않습니다.
 - PR reference가 실제 review 형태의 공개 HTTPS URL입니다.
 
-`codex`, `bot`, `automation`, `automated` 또는 `ai-assisted`처럼 자동화를 나타내는 토큰만
-기록한 reviewer나 owner는 사람 검토 증거가 될 수 없습니다. status 문자열만 변경하거나
+`codex`, `claude`, `chatgpt`, `copilot`, `dependabot`, `bot`, `automation`, `automated` 또는
+`ai-assisted`처럼 자동화를 나타내는 토큰이 든 reviewer나 owner는 사람 검토 증거가 될 수 없습니다.
+`ci`, `agent`, `assistant`, `actions`처럼 사람 ID의 일부일 수도 있는 짧은 토큰은 식별자 전체가
+그런 토큰과 `github`·`release` 같은 일반 서비스 단어로만 이루어진 경우에만 자동화로 봅니다.
+따라서 `github-actions`와 `ci`는 거부하고 `ci-park`은 사람으로 인정합니다. 판정 규칙은 `kodfc.identities` 한 곳에 있으며 acceptance record,
+program evidence, 원격 CI matrix와 release ledger가 같은 토큰 목록과 같은 이름 정규화(NFKC,
+대소문자, 연속 공백)를 씁니다. 날짜만 적는 필드는 KST 날짜로 해석하고, 승인 시각은 어떤
+offset으로 적혔든 KST로 옮겨 그 날짜와 비교합니다. 문자열 앞부분을 자르지 않으므로 같은 순간을
+UTC와 KST로 적은 기록의 선후가 뒤바뀌지 않습니다. status 문자열만 변경하거나
 카드에 다른 사람 이름이 하나 있다는 이유만으로 acceptance record의 자동화 reviewer를
 인정하지 않습니다.
 

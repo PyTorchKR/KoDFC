@@ -38,8 +38,9 @@ KODFC_REPOSITORY_ROOT=/absolute/path/to/KoDFC uv run kodfc-mcp
 | `get_schema` | 이름으로 KODFC v0.1 JSON Schema 조회 |
 | `get_taxonomy` | 제공처와 도메인·모달리티·태스크 분류체계 조회 |
 
-검색은 기본 20개를 반환하며 서버 설정의 최대 결과 수를 넘을 수 없습니다. 기본 최대값은
-50개이고 100개 이하에서만 설정할 수 있습니다.
+검색은 기본 20개를 반환하며 서버 설정의 최대 결과 수를 넘을 수 없습니다. 최대 결과 수는
+`kodfc mcp serve`(또는 `kodfc-mcp`)의 `--max-results` 옵션으로 지정하며, 기본값은 50개이고
+1 이상 100 이하에서만 설정할 수 있습니다.
 
 ## Resources와 Prompt
 

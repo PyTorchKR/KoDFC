@@ -28,6 +28,7 @@ uv run python benchmarks/benchmark_validation.py
 ```
 
 입력 크기와 반복 횟수는 `--catalog-size`, `--card-count`, `--rounds`로 조정할 수 있습니다.
+이 스크립트는 sdist·wheel에 포함되지 않으므로 Git checkout에서만 실행할 수 있습니다.
 
 ## 기여 유형
 
@@ -95,6 +96,9 @@ uv run kodfc card validate cards/<source>/<dataset-id>.yaml
 uv run kodfc repository status --repository-root .
 ```
 
+`card validate`는 개별 파일 형식을, `repository status`는 중복 ID, 출처·분류체계 참조,
+카탈로그와 카드의 경로·ID 연결 및 근거 참조까지 검사합니다.
+
 `card init`은 카탈로그 값만 옮긴 `metadata` 수준 초안입니다. 자동 생성된 초안을
 사람의 검토 없이 `published`로 변경하거나 문서·품질·PyTorch 검증을 주장하면 안 됩니다.
 카탈로그에 `card_path`가 없었던 항목이라면 생성 후 반드시 위 3단계의 연결 작업을
@@ -122,9 +126,6 @@ uv run kodfc repository audit --repository-root .
 레코드는 audit에서 거부됩니다. 자세한 규칙은
 [acceptance audit 문서](docs/acceptance-audit.md)를 참고하세요.
 
-첫 번째 명령은 개별 파일 형식을, 두 번째 명령은 중복 ID, 출처·분류체계 참조,
-카탈로그와 카드의 경로·ID 연결 및 근거 참조까지 검사합니다.
-
 ## 로컬 프로파일링 결과 기여
 
 프로파일링은 승인받은 사용자 환경에서만 실행하고 원본 데이터나 개인정보를 커밋하지
@@ -143,11 +144,11 @@ PR에는 입력 데이터 자체가 아니라 입력 범위, 접근 권한, 보�
 `input_fingerprint`, 샘플링 설정, 실행 환경과 재현 명령을 적습니다.
 `--dataset-id`는 저장소 카탈로그의 ID와 정확히 같아야 하며, 생성된
 `execution_environment`를 삭제하거나 수정하지 않습니다.
-로드맵 수량으로 인정할 실제 보고서는 9월 gate의 schema·acceptance audit가 구현된 뒤
-`reports/profiles/<dataset-id>/`에 저장합니다. 카드의 `review.evidence`에서 안전한 저장소
-상대경로로 연결하고 `review.level`을 `local_profile` 또는 더 높은 `baseline`으로, 실제 분석
-범위를 정확히 기록해야 합니다.
-그전의 보고서는 도구 검증 자료로 사용할 수 있지만 공개 분석 수량에는 포함하지 않습니다.
+로드맵 수량으로 인정할 실제 보고서는 `reports/profiles/<dataset-id>/`에 저장합니다. 카드의
+`review.evidence`에서 안전한 저장소 상대경로로 연결하고 `review.level`을 `local_profile` 또는
+더 높은 `baseline`으로, 실제 분석 범위를 정확히 기록해야 합니다.
+이 경로와 카드 연결을 갖추지 않은 보고서는 도구 검증 자료로 사용할 수 있지만 공개 분석
+수량에는 포함하지 않습니다.
 자세한 제한과 해석 방법은 [프로파일링 가이드](docs/profiling-guide.md)를 확인하세요.
 
 ## PyTorch 예제 기여

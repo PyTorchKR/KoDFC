@@ -124,7 +124,7 @@ flowchart TD
 | Acceptance record | 콘텐츠·실행의 검토·승인 선언 | catalog, card, 일반·대규모 profile, PyTorch 실행; `acceptance/records.jsonl` |
 | Program evidence | 사업 일정과 공개 수락 증거 | adapter, 외부 사용자, 월별 gate, 원격 CI, 게시 릴리스; `evidence/program/` |
 
-현재 번들 스키마는 위 모델을 세분한 10종이다. 공개된 원본의 권리를 KODFC의 코드
+현재 번들 스키마는 위 모델을 세분한 10종이다(2026-09-20에 분석 후보 record가 더해져 11종). 공개된 원본의 권리를 KODFC의 코드
 라이선스로 바꾸는 구조는 없다. [스키마 상세](schema-v0.1.md),
 [스키마 등록부](../src/kodfc/schema_store.py)
 
@@ -275,10 +275,10 @@ reviewer가 있다는 가정에 기초한다. 현재 담당자는 지정되어 �
 
 | 차이 | 현재 확인 | 재설계에 주는 의미 |
 |---|---|---|
-| 상태 문서의 기준일 | 2026-08-01과 특정 구현 commit 기준 | 과거 테스트 수와 남은 작업을 현재값으로 복사하면 안 됨 |
-| 역할 표 | 로드맵·상태 표는 7개, 실제 manifest는 8개 | provider adapter 책임을 포함해 역할과 운영 비용을 다시 정의해야 함 |
-| acceptance 소개 | README에는 4 scope, 실제 계약은 대규모 실행 포함 5 scope | 입문 문서가 실제 절차 복잡도를 다 설명하지 못함 |
-| 공개 API 검증 | 상태 문서에는 잔여 과제, 현재 작업 트리에는 `test_public_api.py` 존재 | 일부 구현과 최종 API 감사·호환성 계약 완료를 구분해야 함 |
+| 상태 문서의 기준일 | 조사 시점에는 2026-08-01 기준. 2026-09-18에 일정 위험을 포함해 재발행 | 과거 테스트 수와 남은 작업을 현재값으로 복사하면 안 됨 |
+| 역할 표 | 실제 manifest는 8개. `docs/roadmap.md`는 2026-09-18에 8개로 정정했고, `docs/roadmap-status.md`도 같은 날 8개 역할로 재발행 | provider adapter 책임을 포함해 역할과 운영 비용을 다시 정의해야 함 |
+| acceptance 소개 | `acceptance/README.md`가 4 scope만 소개하던 불일치는 2026-09-18에 실제 계약의 5 scope로 정정 | 입문 문서가 실제 절차 복잡도를 다 설명하지 못함 |
+| 공개 API 검증 | 상태 문서에는 잔여 과제. 2026-09-18에 `tests/test_public_api_surface.py`로 이름을 맞추고 `__all__` snapshot을 추가 | 일부 구현과 최종 API 감사·호환성 계약 완료를 구분해야 함 |
 | 콘텐츠와 검사 기반 | 초안 3/2건에 비해 여러 증빙·릴리스 validator가 구현됨 | 사용자 가치와 사업 증빙을 별도 우선순위로 판단할 필요가 있음 |
 
 현재 문서가 남겨 둔 개발 과제에는 분석 후보·공개 대체 후보 ledger, adapter와 profile의

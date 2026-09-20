@@ -42,13 +42,14 @@ uv run kodfc catalog collect-nia-aihub \
 ```
 
 수집 초안에 Fitness Card 경로를 연결할 때는 입력을 제자리에서 바꾸지
-않는 `link-card`를 사용합니다.
+않는 `link-card`를 사용합니다. 다음 예시는 위 `collect-nia-aihub` 명령이 만든 출력과 그
+안의 합성 예제 ID `aihub-999999920`을 그대로 이어서 사용합니다.
 
 ```bash
-uv run kodfc catalog link-card /tmp/collected.jsonl \
-  --dataset-id aihub-999999930 \
-  --card-path cards/aihub/aihub-999999930.yaml \
-  --output /tmp/linked.jsonl
+uv run kodfc catalog link-card /tmp/kodfc-nia-aihub-collected.jsonl \
+  --dataset-id aihub-999999920 \
+  --card-path cards/aihub/aihub-999999920.yaml \
+  --output /tmp/kodfc-nia-aihub-linked.jsonl
 ```
 
 `card_path`는 `cards/<source-id>/<dataset-id>.yaml` 형식이어야 하며 출력이 이미

@@ -9,6 +9,9 @@
 - Keep the in-period MCP work to the local stdio, read-only preview documented in
   `docs/mcp-preview.md`. Remote transports, recommendation, comparison, arbitrary-path
   profiling, LLM calls, and GPU jobs remain post-support-program milestones.
+- `docs/mcp-workflow-roadmap.md` and `docs/problem-fitness-assessment.md` are unadopted
+  proposals; the rules in this file stay in force until the change bundle described in
+  section 13 of `docs/mcp-workflow-roadmap.md` lands.
 
 ## Development workflow
 

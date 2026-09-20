@@ -86,7 +86,8 @@ Linux/macOS x Python 3.12/3.13 원격 CI matrix를 대조합니다. 선행 월 �
 | 역할 | 책임 |
 |---|---|
 | release owner | 일정, 원격 CI, 패키지, 최종 감사와 공개 릴리스 |
-| catalog owner | 공식 제공처 adapter, 카탈로그와 taxonomy |
+| catalog owner | 카탈로그와 taxonomy, 공식 출처 대조 |
+| provider adapter owner | 공식 제공처 오프라인 adapter, 고정 fixture와 adapter 승인 record |
 | card review owner | 사람 reviewer 배정, 카드 근거와 출판 상태 |
 | profiling owner | 로컬 프로파일러, 공개 profile report와 연결 검증 |
 | pytorch owner | CPU `Dataset`·`DataLoader` 예제와 실행 테스트 |
