@@ -489,3 +489,24 @@ def test_profile_rejects_report_inside_analyzed_directory(
     assert result == 2
     assert "PROFILE_OUTPUT_CONFLICT" in output.err
     assert not report.exists()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["repository", "search", "--max-results", "500"],
+        ["repository", "search", "--max-results", "0"],
+        ["mcp", "serve", "--max-results", "500"],
+    ],
+)
+def test_out_of_range_max_results_is_a_usage_error_without_traceback(
+    repository_root: Path,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+) -> None:
+    result = main([*arguments, "--repository-root", str(repository_root)])
+
+    output = capsys.readouterr()
+    assert result == 2
+    assert "INVALID_MAX_RESULTS" in output.err
+    assert str(repository_root) not in output.err

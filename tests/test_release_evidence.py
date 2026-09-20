@@ -15,6 +15,7 @@ import pytest
 
 import kodfc.release_artifacts as artifact_module
 import kodfc.release_evidence as release_module
+import kodfc.secure_io as secure_io_module
 from kodfc.cli import main
 from kodfc.release_evidence import (
     MAX_RELEASE_ARTIFACT_BYTES,
@@ -790,7 +791,7 @@ def test_rename_race_is_detected_without_absolute_path_leak(
 ) -> None:
     target = _write_ledger(tmp_path, [])
     replaced = target.with_name("replaced.jsonl")
-    original_read = release_module.os.read
+    original_read = secure_io_module.os.read
     swapped = False
 
     def swap_after_read(file_descriptor: int, count: int) -> bytes:
@@ -802,7 +803,7 @@ def test_rename_race_is_detected_without_absolute_path_leak(
             target.write_text("\n", encoding="utf-8")
         return payload
 
-    monkeypatch.setattr(release_module.os, "read", swap_after_read)
+    monkeypatch.setattr(secure_io_module.os, "read", swap_after_read)
 
     report = validate_release_evidence(tmp_path)
     rendered = json.dumps(report.as_dict(), ensure_ascii=False)
@@ -810,3 +811,19 @@ def test_rename_race_is_detected_without_absolute_path_leak(
     assert not report.is_valid
     assert "교체" in rendered or "변경" in rendered
     assert str(tmp_path) not in rendered
+
+
+def test_git_blob_oid_matches_git_hash_object_without_a_subprocess(tmp_path: Path) -> None:
+    target = tmp_path / "payload.bin"
+    target.write_bytes(b"kodfc\n" * 1000)
+    expected = subprocess.run(
+        ["git", "hash-object", "--no-filters", "--", str(target)],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    ).stdout.strip()
+
+    assert release_module._git_blob_oid(target, expected_oid=expected) == expected
+    assert release_module._git_blob_oid(target, expected_oid="0" * 40) != "0" * 40
+    assert release_module._git_blob_oid(target, expected_oid="abc") is None
+    assert release_module._git_blob_oid(tmp_path / "missing", expected_oid=expected) is None

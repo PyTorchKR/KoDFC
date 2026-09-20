@@ -13,11 +13,12 @@ from typing import TYPE_CHECKING, Literal, cast
 from kodfc import __version__
 from kodfc.cli_parser import KoreanArgumentParser
 from kodfc.errors import KODFCError
+from kodfc.roadmap_plan import ROADMAP_MONTHS
 from kodfc.schema_store import available_schemas, schema_text
 
 if TYPE_CHECKING:
     from kodfc.collector_workflow import CollectionWorkflowResult
-    from kodfc.repository import DatasetCatalogService
+    from kodfc.repository import DatasetCatalogService, RepositoryConfig
     from kodfc.validation import ValidationReport
 
 CommandHandler = Callable[[argparse.Namespace], int]
@@ -251,15 +252,23 @@ def _profile(args: argparse.Namespace) -> int:
     return 0
 
 
-def _repository_service(args: argparse.Namespace) -> DatasetCatalogService:
-    from kodfc.repository import DatasetCatalogService, RepositoryConfig
+def _repository_config(args: argparse.Namespace) -> RepositoryConfig:
+    from kodfc.repository import RepositoryConfig
 
-    return DatasetCatalogService(
-        RepositoryConfig(
+    try:
+        return RepositoryConfig(
             repository_root=Path(cast(str, args.repository_root)),
             max_results=cast(int, getattr(args, "max_results", 50)),
         )
-    )
+    except ValueError as error:
+        # 설정 범위 오류는 traceback과 절대경로 대신 사용법 오류(종료 코드 2)로 보고한다.
+        raise KODFCError(f"INVALID_MAX_RESULTS: {error}") from None
+
+
+def _repository_service(args: argparse.Namespace) -> DatasetCatalogService:
+    from kodfc.repository import DatasetCatalogService
+
+    return DatasetCatalogService(_repository_config(args))
 
 
 def _repository_status(args: argparse.Namespace) -> int:
@@ -347,13 +356,8 @@ def _roadmap_readiness(args: argparse.Namespace) -> int:
 
 def _mcp_serve(args: argparse.Namespace) -> int:
     from kodfc.mcp_server import run_mcp_server
-    from kodfc.repository import RepositoryConfig
 
-    config = RepositoryConfig(
-        repository_root=Path(cast(str, args.repository_root)),
-        max_results=cast(int, args.max_results),
-    )
-    run_mcp_server(config)
+    run_mcp_server(_repository_config(args))
     return 0
 
 
@@ -680,7 +684,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_repository_root(evidence_readiness)
     evidence_readiness.add_argument(
         "--month",
-        choices=("2026-07", "2026-08", "2026-09", "2026-10", "2026-11"),
+        choices=ROADMAP_MONTHS,
         help="지정한 월 gate만 종료 코드로 판정(생략 시 최종 v0.1 readiness 판정)",
     )
     evidence_readiness.set_defaults(handler=_roadmap_readiness)

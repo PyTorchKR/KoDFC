@@ -128,6 +128,19 @@ def test_local_git_evidence_rechecks_metadata_before_cached_result(tmp_path: Pat
     assert not verifier.commit_exists(commit_sha)
 
 
+def test_local_git_evidence_ignores_unrelated_files_in_root_and_metadata(
+    tmp_path: Path,
+) -> None:
+    commit_sha = _initialize_repository(tmp_path)
+    verifier = LocalGitEvidence(tmp_path)
+
+    (tmp_path / ".coverage").write_text("", encoding="utf-8")
+    (tmp_path / "editor.swp").write_text("x", encoding="utf-8")
+    (tmp_path / ".git" / "FETCH_HEAD").write_text("", encoding="utf-8")
+
+    assert verifier.commit_exists(commit_sha)
+
+
 def test_local_git_evidence_rechecks_metadata_after_subprocess(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -211,6 +224,42 @@ def test_attestation_snapshot_requires_clean_post_target_evidence_commit(
         allowed_changed_paths=allowed_paths,
         required_changed_path=gate_path,
     )
+
+
+def test_attestation_snapshot_rejects_head_moving_during_the_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target_commit = _initialize_repository(tmp_path)
+    gate_path = "evidence/program/monthly-gates.jsonl"
+    gate = tmp_path / gate_path
+    gate.parent.mkdir(parents=True)
+    gate.write_text("{}\n", encoding="utf-8")
+    _commit_all(tmp_path, "test: record gate evidence")
+    verifier = LocalGitEvidence(tmp_path)
+    original = LocalGitEvidence._run_git
+    moved = False
+
+    def move_head_after_diff(
+        instance: LocalGitEvidence,
+        arguments: tuple[str, ...],
+    ) -> subprocess.CompletedProcess[bytes] | None:
+        nonlocal moved
+        result = original(instance, arguments)
+        if arguments[0] == "diff" and not moved:
+            moved = True
+            gate.write_text("{}\n{}\n", encoding="utf-8")
+            _commit_all(tmp_path, "test: move HEAD inside the same .git directory")
+        return result
+
+    monkeypatch.setattr(LocalGitEvidence, "_run_git", move_head_after_diff)
+
+    assert not verifier.attestation_snapshot_matches(
+        target_commit,
+        allowed_changed_paths=frozenset({gate_path}),
+        required_changed_path=gate_path,
+    )
+    assert moved
 
 
 def test_attestation_snapshot_rejects_committed_source_change(tmp_path: Path) -> None:

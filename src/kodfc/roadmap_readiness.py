@@ -27,14 +27,8 @@ from kodfc.remote_ci import (
     validate_remote_ci_matrix,
 )
 from kodfc.repository import DatasetCatalogService, RepositoryAuditReport, RepositoryConfig
+from kodfc.roadmap_plan import FINAL_MONTH, FINAL_TARGETS, MONTHLY_MINIMUMS, ROADMAP_MONTHS
 
-ROADMAP_MONTHS: Final = (
-    "2026-07",
-    "2026-08",
-    "2026-09",
-    "2026-10",
-    "2026-11",
-)
 CORE_MANIFEST_FIELDS: Final = (
     "catalogs",
     "fitness_cards",
@@ -44,6 +38,9 @@ CORE_MANIFEST_FIELDS: Final = (
     "external_user_sessions",
     "large_profiles",
 )
+# 월별 gate의 증명 commit이 source commit 이후에 바꿀 수 있는 고정 ledger 경로다.
+# 게시 릴리스 검증의 ``POST_TARGET_EVIDENCE_PATHS``(세 경로)는 이 집합의 부분집합이어야 한다.
+# tag 이후 commit은 두 검사를 모두 통과해야 하므로 최종 릴리스에는 더 좁은 세 경로가 적용된다.
 POST_TARGET_ATTESTATION_PATHS: Final = frozenset(
     {
         ADAPTER_APPROVAL_PATH,
@@ -55,54 +52,6 @@ POST_TARGET_ATTESTATION_PATHS: Final = frozenset(
         "evidence/program/final-audits.jsonl",
     }
 )
-
-# 월별 수량은 누적 최소값이다. remote matrix는 모든 gate의 공통 선행 조건이고,
-# release record는 11월에만 추가로 요구한다.
-MONTHLY_MINIMUMS: Final[dict[str, dict[str, int]]] = {
-    "2026-07": {},
-    "2026-08": {
-        "catalogs": 30,
-        "fitness_cards": 5,
-        "official_provider_adapters": 1,
-    },
-    "2026-09": {
-        "catalogs": 75,
-        "fitness_cards": 10,
-        "local_profiles": 2,
-        "pytorch_examples": 1,
-        "official_provider_adapters": 1,
-    },
-    "2026-10": {
-        "catalogs": 90,
-        "fitness_cards": 12,
-        "local_profiles": 3,
-        "pytorch_examples": 2,
-        "official_provider_adapters": 1,
-        "external_user_sessions": 1,
-        "large_profiles": 1,
-    },
-    "2026-11": {
-        "catalogs": 100,
-        "fitness_cards": 12,
-        "local_profiles": 3,
-        "pytorch_examples": 2,
-        "official_provider_adapters": 1,
-        "external_user_sessions": 2,
-        "large_profiles": 1,
-    },
-}
-
-FINAL_TARGETS: Final[dict[str, int]] = {
-    "catalogs": 100,
-    "published_cards": 12,
-    "final_profile_intersections": 3,
-    "cpu_execution_intersections": 2,
-    "adapter_approvals": 1,
-    "external_user_sessions": 2,
-    "large_profile_executions": 1,
-    "remote_ci_matrices": 1,
-    "release_records": 1,
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,7 +106,6 @@ class MonthlyGateReadiness:
 
 @dataclass(frozen=True, slots=True)
 class _ReleaseEvidenceSummary:
-    validator_available: bool
     is_valid: bool
     accepted_count: int
     accepted_commits: tuple[str, ...]
@@ -165,7 +113,6 @@ class _ReleaseEvidenceSummary:
 
     def as_dict(self) -> dict[str, object]:
         return {
-            "validator_available": self.validator_available,
             "is_valid": self.is_valid,
             "accepted_count": self.accepted_count,
             "accepted_commits": list(self.accepted_commits),
@@ -200,7 +147,7 @@ class RoadmapReadinessReport:
     def is_ready(self) -> bool:
         """11월 최종 gate와 아홉 최종 목표가 모두 준비됐는지 반환한다."""
 
-        november = next((gate for gate in self.gates if gate.month == "2026-11"), None)
+        november = next((gate for gate in self.gates if gate.month == FINAL_MONTH), None)
         return (
             self.is_valid
             and november is not None
@@ -244,11 +191,11 @@ def evaluate_roadmap_readiness(repository_root: Path) -> RoadmapReadinessReport:
     audit = service.audit_repository()
     audit_payload = audit.as_dict()
     audit_sha256 = _canonical_sha256(audit_payload)
-    program = validate_program_evidence(repository_root)
+    # matrix는 한 번만 읽어 release 검증과 gate 판정이 같은 snapshot을 보게 한다.
     remote_ci = validate_remote_ci_matrix(repository_root)
+    program = validate_program_evidence(repository_root, remote_ci=remote_ci)
     release_report = program.release_publications
     release = _ReleaseEvidenceSummary(
-        validator_available=True,
         is_valid=release_report.is_valid,
         accepted_count=release_report.accepted_count,
         accepted_commits=release_report.accepted_commits,
@@ -402,9 +349,9 @@ def _assess_gate_chain(
     for month in ROADMAP_MONTHS:
         snapshot = snapshots.get(month)
         historical_supported = _snapshot_is_supported(snapshot, actual_ids)
-        minimums_met = _minimums_met(month, actual_ids, final=(month == "2026-11"))
+        minimums_met = _minimums_met(month, actual_ids, final=(month == FINAL_MONTH))
         manifest_minimums_met = _manifest_minimums_met(snapshot, month)
-        release_current = month != "2026-11" or (
+        release_current = month != FINAL_MONTH or (
             latest is not None
             and release.accepted_count >= 1
             and latest.commit_sha in release.accepted_commits
@@ -432,7 +379,7 @@ def _assess_gate_chain(
                 kind="pull_request",
             )
         )
-        release_evidence_matches = month != "2026-11" or (
+        release_evidence_matches = month != FINAL_MONTH or (
             snapshot is not None
             and remote_ci.accepted_repository_url is not None
             and reference_matches_repository(
@@ -538,7 +485,7 @@ def _latest_manifest_matches_actual(
 ) -> bool:
     if snapshot is None or snapshot.accepted_ids is None:
         return False
-    final = snapshot.month == "2026-11"
+    final = snapshot.month == FINAL_MONTH
     for field in CORE_MANIFEST_FIELDS:
         actual_field = field
         if final and field == "fitness_cards":

@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 import kodfc.program_evidence as evidence_module
+import kodfc.secure_io as secure_io_module
 from kodfc.program_evidence import (
     ADAPTER_APPROVAL_PATH,
     CANONICAL_GATE_COMMANDS,
@@ -1028,7 +1029,7 @@ def test_rename_race_is_detected(
 ) -> None:
     target = _write_jsonl(tmp_path, ADAPTER_APPROVAL_PATH, [])
     replaced = target.with_name("replaced.jsonl")
-    original_read = evidence_module.os.read
+    original_read = secure_io_module.os.read
     swapped = False
 
     def swap_after_read(file_descriptor: int, count: int) -> bytes:
@@ -1040,7 +1041,7 @@ def test_rename_race_is_detected(
             target.write_text("\n", encoding="utf-8")
         return payload
 
-    monkeypatch.setattr(evidence_module.os, "read", swap_after_read)
+    monkeypatch.setattr(secure_io_module.os, "read", swap_after_read)
 
     report = validate_program_evidence(tmp_path)
 
@@ -1064,3 +1065,22 @@ def test_duplicate_record_identity_and_command_result_mismatch_are_rejected(
     messages = " ".join(issue.message for issue in report.external_user_sessions.issues)
     assert "exit_code" in messages
     assert "중복" in messages
+
+
+# 아직 구현되지 않은 gate 계약 테스트. 파일을 추가하면 이 집합에서 빼야 한다.
+PLANNED_GATE_TEST_PATHS = frozenset({"tests/test_analysis_candidates.py"})
+
+
+def test_canonical_gate_commands_only_reference_existing_or_declared_planned_tests() -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    referenced = {
+        token
+        for command in evidence_module.CANONICAL_GATE_COMMANDS.values()
+        for token in command.split()
+        if token.startswith(("tests/", "scripts/"))
+    }
+
+    missing = {path for path in referenced if not (project_root / path).exists()}
+
+    assert referenced
+    assert missing == PLANNED_GATE_TEST_PATHS

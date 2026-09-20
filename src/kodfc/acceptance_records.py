@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -12,12 +10,19 @@ from typing import Any, Final, Literal, cast
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from kodfc.acceptance import looks_automated_reviewer
-from kodfc.collectors.models import NormalizationError
-from kodfc.collectors.urls import validate_public_url
+from kodfc.errors import UnsafeURLError
 from kodfc.evidence_references import is_pull_request_reference
-from kodfc.json_safety import loads_finite_json
+from kodfc.identities import is_human_identity
+from kodfc.json_safety import (
+    ensure_document_depth,
+    iter_jsonl_lines,
+    loads_finite_json,
+    unique_json_object,
+)
 from kodfc.schema_store import load_schema
+from kodfc.secure_io import read_repository_file
+from kodfc.timestamps import instant_precedes_date, parse_rfc3339
+from kodfc.urls import validate_public_url
 from kodfc.validation import ValidationIssue
 
 ACCEPTANCE_RECORD_PATH: Final = "acceptance/records.jsonl"
@@ -36,10 +41,6 @@ type ExecutionRecordScope = Literal[
     "pytorch_execution",
 ]
 type RecordKey = tuple[str, AcceptanceRecordScope]
-
-
-class _DuplicateKeyError(ValueError):
-    """JSON 객체에 중복 키가 있을 때 발생한다."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -309,14 +310,14 @@ class AcceptanceRecordRegistry:
         reviewed_at: object,
         provenance: Mapping[str, Any],
     ) -> None:
-        if not _is_human_identity(reviewer):
+        if not is_human_identity(reviewer):
             self._add_issue(
                 dataset_id,
                 scope,
                 "자동화 reviewer 토큰은 실제 사람 검토 근거로 사용할 수 없습니다.",
             )
         owner = provenance.get("owner")
-        if not _is_human_identity(owner):
+        if not is_human_identity(owner):
             self._add_issue(
                 dataset_id,
                 scope,
@@ -326,7 +327,10 @@ class AcceptanceRecordRegistry:
         approved_at = provenance.get("approved_at")
         if isinstance(reviewed_at, str) and isinstance(approved_at, str):
             try:
-                if date.fromisoformat(approved_at[:10]) < date.fromisoformat(reviewed_at):
+                approved_instant = parse_rfc3339(approved_at)
+                if approved_instant is not None and instant_precedes_date(
+                    approved_instant, date.fromisoformat(reviewed_at)
+                ):
                     self._add_issue(
                         dataset_id,
                         scope,
@@ -368,7 +372,7 @@ class AcceptanceRecordRegistry:
             return
         try:
             validate_public_url(value, field=field)
-        except NormalizationError as error:
+        except UnsafeURLError as error:
             self._add_issue(dataset_id, scope, str(error))
 
     def _add_issue(
@@ -430,15 +434,15 @@ def _parse_records(
     issues: list[ValidationIssue] = []
     checked_items = 0
 
-    for line_number, line in enumerate(content.splitlines(), start=1):
+    for line_number, line in iter_jsonl_lines(content):
         if not line.strip():
             continue
         checked_items += 1
         location = f"{ACCEPTANCE_RECORD_PATH}:line {line_number}"
         try:
-            instance = loads_finite_json(line, object_pairs_hook=_unique_json_object)
-            _ensure_document_depth(instance)
-        except (_DuplicateKeyError, ValueError, RecursionError) as error:
+            instance = loads_finite_json(line, object_pairs_hook=unique_json_object)
+            ensure_document_depth(instance, max_depth=MAX_ACCEPTANCE_RECORD_DEPTH)
+        except (ValueError, RecursionError) as error:
             issues.append(
                 ValidationIssue(
                     location=location,
@@ -481,122 +485,29 @@ def _parse_records(
     return checked_items, records, issues
 
 
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise _DuplicateKeyError(f"중복 JSON 키: {key}")
-        result[key] = value
-    return result
-
-
-def _ensure_document_depth(value: object) -> None:
-    stack: list[tuple[object, int]] = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if depth > MAX_ACCEPTANCE_RECORD_DEPTH:
-            raise ValueError(
-                f"문서 중첩 깊이는 {MAX_ACCEPTANCE_RECORD_DEPTH}단계를 초과할 수 없습니다."
-            )
-        if isinstance(current, dict):
-            stack.extend((child, depth + 1) for child in current.values())
-        elif isinstance(current, list):
-            stack.extend((child, depth + 1) for child in current)
-
-
 def _read_fixed_record_snapshot(
     repository_root: Path,
 ) -> tuple[bool, str | None, ValidationIssue | None]:
-    root_descriptor = -1
-    acceptance_descriptor = -1
-    record_descriptor = -1
-    present = False
-    try:
-        flags = _secure_open_flags(directory=True)
-        initial = repository_root.lstat()
-        root_descriptor = os.open(repository_root, flags)
-        opened = os.fstat(root_descriptor)
-        if not stat.S_ISDIR(opened.st_mode) or _identity(initial) != _identity(opened):
-            raise OSError("저장소 루트가 읽는 중 변경되었습니다.")
-        try:
-            acceptance_descriptor = os.open(
-                "acceptance",
-                _secure_open_flags(directory=True),
-                dir_fd=root_descriptor,
-            )
-        except FileNotFoundError:
-            return False, None, None
-        try:
-            record_descriptor = os.open(
-                "records.jsonl",
-                _secure_open_flags(),
-                dir_fd=acceptance_descriptor,
-            )
-        except FileNotFoundError:
-            return False, None, None
-        present = True
-        before = os.fstat(record_descriptor)
-        if not stat.S_ISREG(before.st_mode):
-            raise OSError("acceptance record는 일반 파일이어야 합니다.")
-        if before.st_size > MAX_ACCEPTANCE_RECORD_BYTES:
-            raise OSError(
-                f"acceptance record가 {MAX_ACCEPTANCE_RECORD_BYTES}바이트 한도를 초과합니다."
-            )
-        with os.fdopen(record_descriptor, "rb", closefd=True) as handle:
-            record_descriptor = -1
-            payload = handle.read(MAX_ACCEPTANCE_RECORD_BYTES + 1)
-            after = os.fstat(handle.fileno())
-        if len(payload) > MAX_ACCEPTANCE_RECORD_BYTES:
-            raise OSError(
-                f"acceptance record가 {MAX_ACCEPTANCE_RECORD_BYTES}바이트 한도를 초과합니다."
-            )
-        if _identity(before) != _identity(after):
-            raise OSError("acceptance record가 읽는 중 변경되었습니다.")
-        return True, payload.decode("utf-8"), None
-    except (OSError, UnicodeDecodeError) as error:
-        return (
-            present,
-            None,
-            ValidationIssue(
-                location=ACCEPTANCE_RECORD_PATH,
-                message=f"acceptance record를 안전하게 읽을 수 없습니다: {error}",
-            ),
-        )
-    finally:
-        for descriptor in (record_descriptor, acceptance_descriptor, root_descriptor):
-            if descriptor >= 0:
-                os.close(descriptor)
+    """다른 고정 ledger와 같은 no-follow·hardlink·재개방 검사로 승인 record를 읽는다."""
 
-
-def _secure_open_flags(*, directory: bool = False) -> int:
-    no_follow = getattr(os, "O_NOFOLLOW", None)
-    directory_flag = getattr(os, "O_DIRECTORY", None)
-    non_block = getattr(os, "O_NONBLOCK", None)
-    if (
-        not isinstance(no_follow, int)
-        or not isinstance(directory_flag, int)
-        or not isinstance(non_block, int)
-        or os.open not in os.supports_dir_fd
-    ):
-        raise OSError("안전한 descriptor 기반 파일 열기를 지원하지 않는 환경입니다.")
-    flags = os.O_RDONLY | no_follow | getattr(os, "O_CLOEXEC", 0)
-    return flags | directory_flag if directory else flags | non_block
-
-
-def _identity(status_result: os.stat_result) -> tuple[int, int, int, int, int]:
-    return (
-        status_result.st_dev,
-        status_result.st_ino,
-        status_result.st_mode,
-        status_result.st_size,
-        status_result.st_mtime_ns,
+    present, payload, message = read_repository_file(
+        repository_root,
+        tuple(ACCEPTANCE_RECORD_PATH.split("/")),
+        max_bytes=MAX_ACCEPTANCE_RECORD_BYTES,
+        hardlink_message="acceptance record는 hardlink가 아닌 단일-link 파일이어야 합니다.",
     )
-
-
-def _is_human_identity(value: object) -> bool:
+    if message is None and payload is not None:
+        try:
+            return True, payload.decode("utf-8"), None
+        except UnicodeDecodeError:
+            message = "UTF-8 텍스트가 아닙니다."
+    if message is None:
+        return present, None, None
     return (
-        isinstance(value, str)
-        and value == value.strip()
-        and bool(value)
-        and not looks_automated_reviewer(value)
+        present,
+        None,
+        ValidationIssue(
+            location=ACCEPTANCE_RECORD_PATH,
+            message=f"acceptance record를 안전하게 읽을 수 없습니다: {message}",
+        ),
     )

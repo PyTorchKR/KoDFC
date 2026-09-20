@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import shlex
-import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -17,14 +15,24 @@ from urllib.parse import urlsplit
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from kodfc.acceptance import looks_automated_reviewer
-from kodfc.collectors.models import NormalizationError
-from kodfc.collectors.urls import canonical_public_url, validate_public_url
+from kodfc import __version__
+from kodfc.errors import UnsafeURLError
 from kodfc.evidence_references import is_ci_run_reference, is_pull_request_reference
-from kodfc.json_safety import loads_finite_json
+from kodfc.identities import looks_automated_identity, normalized_identity
+from kodfc.json_safety import (
+    ensure_document_depth,
+    iter_jsonl_lines,
+    loads_finite_json,
+    unique_json_object,
+)
 from kodfc.release_evidence import RELEASE_PUBLICATION_PATH, ReleaseEvidenceReport
 from kodfc.release_evidence import validate_release_evidence as validate_release_publications
+from kodfc.remote_ci import RemoteCiMatrixReport
+from kodfc.roadmap_plan import ROADMAP_MONTHS
 from kodfc.schema_store import load_schema
+from kodfc.secure_io import read_repository_file
+from kodfc.timestamps import instant_precedes_date, parse_rfc3339
+from kodfc.urls import canonical_public_url, validate_public_url
 from kodfc.validation import (
     ValidationIssue,
     parse_and_validate_card_content,
@@ -42,21 +50,6 @@ MAX_ARTIFACT_BYTES: Final = 16 * 1024 * 1024
 MAX_DOCUMENT_DEPTH: Final = 32
 MAX_PATH_DEPTH: Final = 32
 _PATH_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_AUTOMATION_IDENTITY_TOKENS: Final = frozenset(
-    {
-        "agent",
-        "assistant",
-        "chatgpt",
-        "ci",
-        "claude",
-        "copilot",
-        "dependabot",
-        "gemini",
-        "gpt",
-        "llm",
-        "renovate",
-    }
-)
 _COUNT_FIELDS: Final = (
     "catalogs",
     "fitness_cards",
@@ -67,6 +60,8 @@ _COUNT_FIELDS: Final = (
     "large_profiles",
 )
 
+# 패키지 버전을 한 곳(``kodfc.__version__``)에서만 바꾸도록 명령 문자열에 끼워 넣는다.
+_SDIST_INSPECT_ROOT: Final = f".sdist-inspect/kodfc-{__version__}"
 CANONICAL_GATE_COMMANDS: Final[dict[str, str]] = {
     "uv_lock": "uv lock --check",
     "dependency_sync": "uv sync --all-groups --frozen",
@@ -95,17 +90,18 @@ CANONICAL_GATE_COMMANDS: Final[dict[str, str]] = {
         "--extract-to .sdist-inspect"
     ),
     "sdist_repository_status": (
-        "uv run --frozen kodfc repository status --repository-root .sdist-inspect/kodfc-0.1.0"
+        f"uv run --frozen kodfc repository status --repository-root {_SDIST_INSPECT_ROOT}"
     ),
     "sdist_repository_audit": (
-        "uv run --frozen kodfc repository audit --repository-root .sdist-inspect/kodfc-0.1.0"
+        f"uv run --frozen kodfc repository audit --repository-root {_SDIST_INSPECT_ROOT}"
     ),
     "sdist_evidence_status": (
-        "uv run --frozen kodfc evidence status --repository-root .sdist-inspect/kodfc-0.1.0"
+        f"uv run --frozen kodfc evidence status --repository-root {_SDIST_INSPECT_ROOT}"
     ),
     "fresh_wheel_environment": "uv venv .venv-smoke --python 3.12",
     "fresh_wheel_install": (
-        "uv pip install --python .venv-smoke/bin/python --offline dist/kodfc-0.1.0-py3-none-any.whl"
+        "uv pip install --python .venv-smoke/bin/python --offline "
+        f"dist/kodfc-{__version__}-py3-none-any.whl"
     ),
     "fresh_wheel_torch_free": (
         ".venv-smoke/bin/python -c 'import importlib.util; "
@@ -193,10 +189,6 @@ REQUIRED_GATE_CHECK_IDS: Final[dict[str, frozenset[str]]] = {
         "public_api_contract",
     },
 }
-
-
-class _DuplicateKeyError(ValueError):
-    """JSON 객체에 중복 키가 있을 때 발생한다."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -368,8 +360,15 @@ class _ParsedFile:
     records: tuple[dict[str, Any], ...]
 
 
-def validate_program_evidence(repository_root: Path) -> ProgramEvidenceReport:
-    """고정 경로의 adapter·session·gate·release 증거를 읽기 전용 검증한다."""
+def validate_program_evidence(
+    repository_root: Path,
+    *,
+    remote_ci: RemoteCiMatrixReport | None = None,
+) -> ProgramEvidenceReport:
+    """고정 경로의 adapter·session·gate·release 증거를 읽기 전용 검증한다.
+
+    ``remote_ci``는 호출자가 이미 검증한 원격 CI matrix 보고서이며 release 검증에 그대로 쓴다.
+    """
 
     adapters = _load_jsonl_records(
         repository_root,
@@ -405,7 +404,7 @@ def validate_program_evidence(repository_root: Path) -> ProgramEvidenceReport:
         semantic_validator=_validate_monthly_gate,
         sequence_validator=_validate_gate_sequence,
     )
-    releases = validate_release_publications(repository_root)
+    releases = validate_release_publications(repository_root, remote_ci=remote_ci)
 
     latest_gate = (
         max(gates.records, key=lambda record: cast(str, record["month"]))
@@ -553,15 +552,15 @@ def _load_jsonl_records(
     seen: dict[str, int] = {}
     seen_semantic_keys: dict[tuple[str, ...], int] = {}
     checked_items = 0
-    for line_number, line in enumerate(content.splitlines(), start=1):
+    for line_number, line in iter_jsonl_lines(content):
         if not line.strip():
             continue
         checked_items += 1
         location = f"{path}:line {line_number}"
         try:
-            instance = loads_finite_json(line, object_pairs_hook=_unique_json_object)
-            _ensure_document_depth(instance)
-        except (_DuplicateKeyError, ValueError, RecursionError) as error:
+            instance = loads_finite_json(line, object_pairs_hook=unique_json_object)
+            ensure_document_depth(instance, max_depth=MAX_DOCUMENT_DEPTH)
+        except (ValueError, RecursionError) as error:
             issues.append(
                 ValidationIssue(
                     location=location,
@@ -658,7 +657,7 @@ def _external_session_semantic_key(record: Mapping[str, Any]) -> tuple[str, ...]
     review = cast(Mapping[str, Any], record["review"])
     return (
         cast(str, record["session_date"]),
-        cast(str, _normalized_identity(participant["identity"])),
+        cast(str, normalized_identity(participant["identity"])),
         cast(str, record["commit_sha"]),
         _canonical_url_key(cast(str, review["evidence_url"])),
     )
@@ -667,7 +666,7 @@ def _external_session_semantic_key(record: Mapping[str, Any]) -> tuple[str, ...]
 def _canonical_url_key(value: str) -> str:
     try:
         return canonical_public_url(value, field="semantic_evidence_url")
-    except NormalizationError:
+    except UnsafeURLError:
         return value.strip()
 
 
@@ -692,9 +691,7 @@ def _validate_adapter_record(
     )
 
     snapshot = cast(Mapping[str, Any], record["snapshot"])
-    if _date_prefix(cast(str, record["verified_at"])) < date.fromisoformat(
-        cast(str, snapshot["date"])
-    ):
+    if _instant_precedes_date(record["verified_at"], snapshot["date"]):
         issues.append(
             ValidationIssue(
                 location=f"{location}:verified_at",
@@ -775,9 +772,9 @@ def _validate_external_session(
     )
     _check_human(review.get("reviewer"), location=f"{location}:review.reviewer", issues=issues)
     _check_human(review.get("owner"), location=f"{location}:review.owner", issues=issues)
-    normalized_participant = _normalized_identity(participant_identity)
+    normalized_participant = normalized_identity(participant_identity)
     for field in ("reviewer", "owner"):
-        if normalized_participant == _normalized_identity(review.get(field)):
+        if normalized_participant == normalized_identity(review.get(field)):
             issues.append(
                 ValidationIssue(
                     location=f"{location}:participant.identity",
@@ -798,9 +795,7 @@ def _validate_external_session(
         issues=issues,
         subject="외부 session 검토",
     )
-    if _date_prefix(cast(str, review["reviewed_at"])) < date.fromisoformat(
-        cast(str, record["session_date"])
-    ):
+    if _instant_precedes_date(review["reviewed_at"], record["session_date"]):
         issues.append(
             ValidationIssue(
                 location=f"{location}:review.reviewed_at",
@@ -1556,7 +1551,10 @@ def _validate_monthly_gate(
         issues.append(
             ValidationIssue(
                 location=f"{location}:month",
-                message="v0.1 지원기간의 2026-07부터 2026-11 gate만 기록할 수 있습니다.",
+                message=(
+                    f"v0.1 지원기간의 {ROADMAP_MONTHS[0]}부터 {ROADMAP_MONTHS[-1]} gate만 "
+                    "기록할 수 있습니다."
+                ),
             )
         )
     seen_check_ids: set[str] = set()
@@ -1763,7 +1761,7 @@ def _check_human(
         not isinstance(value, str)
         or not value
         or value != value.strip()
-        or _looks_automated_identity(value)
+        or looks_automated_identity(value)
     ):
         issues.append(
             ValidationIssue(
@@ -1771,15 +1769,6 @@ def _check_human(
                 message="빈 값이나 자동화 식별자는 사람 검토·승인 주체로 사용할 수 없습니다.",
             )
         )
-
-
-def _looks_automated_identity(value: str) -> bool:
-    tokens = set(re.findall(r"[a-z0-9]+", value.casefold()))
-    return looks_automated_reviewer(value) or bool(tokens & _AUTOMATION_IDENTITY_TOKENS)
-
-
-def _normalized_identity(value: object) -> str | None:
-    return value.strip().casefold() if isinstance(value, str) and value.strip() else None
 
 
 def _check_public_url(
@@ -1792,7 +1781,7 @@ def _check_public_url(
         return
     try:
         validate_public_url(value, field=location)
-    except NormalizationError as error:
+    except UnsafeURLError as error:
         issues.append(ValidationIssue(location=location, message=str(error)))
 
 
@@ -1817,29 +1806,19 @@ def _check_pull_request_url(
         )
 
 
-def _date_prefix(value: str) -> date:
-    return date.fromisoformat(value[:10])
+def _instant_precedes_date(instant: object, day: object) -> bool:
+    """RFC 3339 시각이 달력 날짜보다 확실히 앞서는지 시간대를 고려해 판정한다.
 
+    형식이 잘못된 값은 JSON Schema format 검사가 이미 보고하므로 여기서는 위반으로 세지 않는다.
+    """
 
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise _DuplicateKeyError("중복 JSON 키가 있습니다.")
-        result[key] = value
-    return result
-
-
-def _ensure_document_depth(value: object) -> None:
-    stack: list[tuple[object, int]] = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if depth > MAX_DOCUMENT_DEPTH:
-            raise ValueError(f"문서 중첩 깊이는 {MAX_DOCUMENT_DEPTH}단계를 초과할 수 없습니다.")
-        if isinstance(current, dict):
-            stack.extend((child, depth + 1) for child in current.values())
-        elif isinstance(current, list):
-            stack.extend((child, depth + 1) for child in current)
+    parsed = parse_rfc3339(instant)
+    if parsed is None or not isinstance(day, str):
+        return False
+    try:
+        return instant_precedes_date(parsed, date.fromisoformat(day))
+    except ValueError:
+        return False
 
 
 def _safe_relative_parts(value: str) -> tuple[str, ...] | None:
@@ -1879,143 +1858,10 @@ def _read_repository_file(
             None,
             ValidationIssue(location=relative_path, message="안전하지 않은 저장소 상대경로입니다."),
         )
-
-    root_descriptor = -1
-    directory_descriptors: list[int] = []
-    file_descriptor = -1
-    present = False
-    try:
-        root_initial = repository_root.lstat()
-        root_descriptor = os.open(repository_root, _secure_open_flags(directory=True))
-        root_opened = os.fstat(root_descriptor)
-        if not stat.S_ISDIR(root_opened.st_mode) or _identity(root_initial) != _identity(
-            root_opened
-        ):
-            raise OSError("저장소 루트가 여는 중 변경되었습니다.")
-
-        parent_descriptor = root_descriptor
-        directory_chain: list[tuple[int, str, os.stat_result]] = []
-        for component in parts[:-1]:
-            try:
-                descriptor = os.open(
-                    component,
-                    _secure_open_flags(directory=True),
-                    dir_fd=parent_descriptor,
-                )
-            except FileNotFoundError:
-                return False, None, None
-            opened = os.fstat(descriptor)
-            if not stat.S_ISDIR(opened.st_mode):
-                os.close(descriptor)
-                raise OSError("고정 경로의 중간 구성요소가 디렉터리가 아닙니다.")
-            directory_descriptors.append(descriptor)
-            directory_chain.append((parent_descriptor, component, opened))
-            parent_descriptor = descriptor
-
-        try:
-            file_descriptor = os.open(
-                parts[-1],
-                _secure_open_flags(),
-                dir_fd=parent_descriptor,
-            )
-        except FileNotFoundError:
-            return False, None, None
-        present = True
-        before = os.fstat(file_descriptor)
-        if not stat.S_ISREG(before.st_mode):
-            raise OSError("고정 증거 경로는 일반 파일이어야 합니다.")
-        if before.st_nlink != 1:
-            raise OSError("고정 증거 경로는 hardlink가 아닌 단일-link 파일이어야 합니다.")
-        if before.st_size > max_bytes:
-            raise OSError(f"파일이 {max_bytes}바이트 한도를 초과합니다.")
-
-        chunks: list[bytes] = []
-        total_bytes = 0
-        while total_bytes <= max_bytes:
-            chunk = os.read(file_descriptor, min(64 * 1024, max_bytes + 1 - total_bytes))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            total_bytes += len(chunk)
-        if total_bytes > max_bytes:
-            raise OSError(f"파일이 {max_bytes}바이트 한도를 초과합니다.")
-        after = os.fstat(file_descriptor)
-        if _identity(before) != _identity(after):
-            raise OSError("파일이 읽는 중 변경되었습니다.")
-
-        current_descriptor = os.open(
-            parts[-1],
-            _secure_open_flags(),
-            dir_fd=parent_descriptor,
-        )
-        try:
-            if _identity(after) != _identity(os.fstat(current_descriptor)):
-                raise OSError("고정 파일 경로가 읽는 중 교체되었습니다.")
-        finally:
-            os.close(current_descriptor)
-
-        for parent, component, expected in directory_chain:
-            current_directory = os.open(
-                component,
-                _secure_open_flags(directory=True),
-                dir_fd=parent,
-            )
-            try:
-                if _identity(expected) != _identity(os.fstat(current_directory)):
-                    raise OSError("고정 디렉터리 경로가 읽는 중 교체되었습니다.")
-            finally:
-                os.close(current_directory)
-        if _identity(root_opened) != _identity(repository_root.lstat()):
-            raise OSError("저장소 루트가 읽는 중 교체되었습니다.")
-        return True, b"".join(chunks), None
-    except OSError as error:
-        return (
-            present,
-            None,
-            ValidationIssue(
-                location=relative_path,
-                message=(f"고정 경로를 안전하게 읽을 수 없습니다: {_safe_os_error_message(error)}"),
-            ),
-        )
-    finally:
-        if file_descriptor >= 0:
-            os.close(file_descriptor)
-        for descriptor in reversed(directory_descriptors):
-            os.close(descriptor)
-        if root_descriptor >= 0:
-            os.close(root_descriptor)
-
-
-def _secure_open_flags(*, directory: bool = False) -> int:
-    no_follow = getattr(os, "O_NOFOLLOW", None)
-    directory_flag = getattr(os, "O_DIRECTORY", None)
-    non_block = getattr(os, "O_NONBLOCK", None)
-    if (
-        not isinstance(no_follow, int)
-        or not isinstance(directory_flag, int)
-        or not isinstance(non_block, int)
-        or os.open not in os.supports_dir_fd
-    ):
-        raise OSError("안전한 descriptor 기반 파일 열기를 지원하지 않는 환경입니다.")
-    flags = os.O_RDONLY | no_follow | getattr(os, "O_CLOEXEC", 0)
-    return flags | directory_flag if directory else flags | non_block
-
-
-def _safe_os_error_message(error: OSError) -> str:
-    """절대경로를 포함할 수 있는 filename은 버리고 안전한 오류 설명만 반환한다."""
-
-    if error.filename is not None or error.filename2 is not None:
-        return error.strerror or "운영체제 경로 검사가 실패했습니다."
-    return str(error)
-
-
-def _identity(status_result: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
-    return (
-        status_result.st_dev,
-        status_result.st_ino,
-        status_result.st_mode,
-        status_result.st_size,
-        status_result.st_mtime_ns,
-        status_result.st_ctime_ns,
-        status_result.st_nlink,
+    present, payload, message = read_repository_file(
+        repository_root,
+        parts,
+        max_bytes=max_bytes,
     )
+    issue = None if message is None else ValidationIssue(location=relative_path, message=message)
+    return present, payload, issue

@@ -33,9 +33,7 @@ from kodfc.artifact_audit import (
     audit_card_artifacts,
 )
 from kodfc.catalog import CatalogEntry, search_catalog
-from kodfc.collectors.models import NormalizationError
-from kodfc.collectors.urls import validate_public_url
-from kodfc.errors import KODFCError
+from kodfc.errors import KODFCError, UnsafeURLError
 from kodfc.execution_evidence import (
     LARGE_PROFILE_MAX_DURATION_SECONDS,
     LARGE_PROFILE_MAX_RESOURCE_BYTES,
@@ -46,6 +44,8 @@ from kodfc.execution_evidence import (
 )
 from kodfc.git_evidence import LocalGitEvidence
 from kodfc.schema_store import available_schemas, load_schema
+from kodfc.secure_io import secure_open_flags
+from kodfc.urls import validate_public_url
 from kodfc.validation import (
     MAX_CARD_BYTES,
     MAX_CATALOG_BYTES,
@@ -796,7 +796,7 @@ def _normalize_sources_document(document: dict[str, Any]) -> dict[str, Any]:
             raise _public_metadata_error("제공처 목록")
         try:
             homepage = validate_public_url(homepage_value, field="source homepage")
-        except NormalizationError as error:
+        except UnsafeURLError as error:
             raise _public_metadata_error("제공처 목록") from error
         seen_ids.add(source_id)
         normalized_sources.append(
@@ -862,18 +862,18 @@ def _public_metadata_error(label: str) -> KODFCError:
 
 
 def _secure_open_flags(*, directory: bool = False) -> int:
-    no_follow = getattr(os, "O_NOFOLLOW", None)
-    directory_flag = getattr(os, "O_DIRECTORY", None)
-    if (
-        not isinstance(no_follow, int)
-        or not isinstance(directory_flag, int)
-        or os.open not in os.supports_dir_fd
-    ):
-        raise KODFCError("REPOSITORY_INVALID: 안전한 저장소 파일 열기를 지원하지 않는 환경입니다.")
-    flags = os.O_RDONLY | no_follow | getattr(os, "O_CLOEXEC", 0)
-    if directory:
-        flags |= directory_flag
-    return flags
+    """공용 no-follow flag를 쓰되 저장소 서비스의 오류 계약(``KODFCError``)으로 바꾼다.
+
+    공용 flag는 일반 파일에 ``O_NONBLOCK``을 더하므로 카드 경로에 FIFO가 있어도 열기에서
+    멈추지 않는다.
+    """
+
+    try:
+        return secure_open_flags(directory=directory)
+    except OSError:
+        raise KODFCError(
+            "REPOSITORY_INVALID: 안전한 저장소 파일 열기를 지원하지 않는 환경입니다."
+        ) from None
 
 
 def _open_repository_root(path: Path) -> int:

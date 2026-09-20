@@ -16,6 +16,7 @@ from kodfc.program_evidence import (
 )
 from kodfc.release_evidence import ReleaseEvidenceReport
 from kodfc.remote_ci import REMOTE_CI_MATRIX_PATH, RemoteCiMatrixReport
+from kodfc.repository import DatasetCatalogService, RepositoryConfig
 from kodfc.roadmap_readiness import (
     FINAL_TARGETS,
     MONTHLY_MINIMUMS,
@@ -155,7 +156,6 @@ def _remote() -> RemoteCiMatrixReport:
 
 def _release() -> _ReleaseEvidenceSummary:
     return _ReleaseEvidenceSummary(
-        validator_available=True,
         is_valid=True,
         accepted_count=1,
         accepted_commits=(COMMIT_SHA,),
@@ -344,13 +344,26 @@ def test_real_repository_reports_external_targets_as_zero_without_fabrication() 
     payload = report.as_dict()
 
     assert report.is_valid
-    assert not report.is_ready
     assert set(payload["final_targets"]) == set(FINAL_TARGETS)
-    assert payload["final_targets"]["catalogs"]["accepted_count"] == 0
-    assert payload["final_targets"]["published_cards"]["accepted_count"] == 0
-    assert payload["final_targets"]["remote_ci_matrices"]["accepted_count"] == 0
-    assert payload["final_targets"]["release_records"]["accepted_count"] == 0
-    assert all(not gate["ready"] for gate in payload["monthly_gates"])
+    # 실제 증거가 기록되어도 깨지지 않도록 현재 수량이 아니라 판정의 일관성을 검사한다.
+    for name, target in payload["final_targets"].items():
+        assert target["target_count"] == FINAL_TARGETS[name]
+        assert 0 <= target["accepted_count"]
+        assert target["remaining_count"] == max(
+            0, target["target_count"] - target["accepted_count"]
+        )
+    audit = DatasetCatalogService(RepositoryConfig(repository_root=PROJECT_ROOT)).audit_repository()
+    assert payload["final_targets"]["catalogs"]["accepted_count"] == len(
+        audit.catalog.as_dict()["accepted_ids"]
+    )
+    if report.is_ready:
+        assert all(target["ready"] for target in payload["final_targets"].values())
+        assert all(gate["ready"] for gate in payload["monthly_gates"])
+    else:
+        assert any(
+            target["accepted_count"] < target["target_count"]
+            for target in payload["final_targets"].values()
+        ) or any(not gate["ready"] for gate in payload["monthly_gates"])
 
 
 def test_readiness_cli_returns_one_for_unmet_targets(
@@ -396,3 +409,39 @@ def test_readiness_cli_can_return_requested_month_gate_status(
     assert result == 0
     assert payload["requested_gate"] == "2026-07"
     assert payload["requested_gate_ready"] is True
+
+
+def test_release_post_target_paths_are_a_subset_of_attestation_paths() -> None:
+    from kodfc.release_evidence import POST_TARGET_EVIDENCE_PATHS
+    from kodfc.roadmap_readiness import POST_TARGET_ATTESTATION_PATHS
+
+    assert POST_TARGET_EVIDENCE_PATHS < POST_TARGET_ATTESTATION_PATHS
+    assert all(path.startswith("evidence/program/") for path in POST_TARGET_ATTESTATION_PATHS)
+
+
+def test_roadmap_plan_is_the_single_consistent_source_of_months_and_targets() -> None:
+    from itertools import pairwise
+
+    from kodfc import roadmap_plan
+    from kodfc.program_evidence import REQUIRED_GATE_CHECK_IDS
+
+    months = roadmap_plan.ROADMAP_MONTHS
+    assert tuple(sorted(months)) == months
+    assert set(REQUIRED_GATE_CHECK_IDS) == set(months)
+    assert set(roadmap_plan.MONTHLY_MINIMUMS) == set(months)
+    assert roadmap_plan.FINAL_MONTH == months[-1]
+
+    # 누적 최소값은 달이 지나도 줄어들지 않는다.
+    for earlier, later in pairwise(months):
+        for name, minimum in roadmap_plan.MONTHLY_MINIMUMS[earlier].items():
+            assert roadmap_plan.MONTHLY_MINIMUMS[later].get(name, 0) >= minimum
+
+    final = roadmap_plan.MONTHLY_MINIMUMS[roadmap_plan.FINAL_MONTH]
+    targets = roadmap_plan.FINAL_TARGETS
+    assert final["catalogs"] == targets["catalogs"]
+    assert final["fitness_cards"] == targets["published_cards"]
+    assert final["local_profiles"] == targets["final_profile_intersections"]
+    assert final["pytorch_examples"] == targets["cpu_execution_intersections"]
+    assert final["large_profiles"] == targets["large_profile_executions"]
+    assert final["external_user_sessions"] == targets["external_user_sessions"]
+    assert final["official_provider_adapters"] == targets["adapter_approvals"]

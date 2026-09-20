@@ -12,7 +12,8 @@ from pathlib import Path, PurePosixPath
 from typing import Final
 
 COMMIT_SHA_PATTERN: Final[re.Pattern[str]] = re.compile(r"^(?!0{40}$)[a-f0-9]{40}$")
-GIT_COMMAND_TIMEOUT_SECONDS: Final = 2
+# 차가운 CI 디스크의 ``git status --untracked-files=all``도 끝날 수 있는 상한이다.
+GIT_COMMAND_TIMEOUT_SECONDS: Final = 10
 MAX_GIT_SIZE_OUTPUT_BYTES: Final = 128
 MAX_UNIQUE_COMMITS_PER_AUDIT: Final = 16
 MAX_UNIQUE_BLOBS_PER_AUDIT: Final = 64
@@ -136,8 +137,13 @@ class LocalGitEvidence:
             )
         except UnicodeDecodeError:
             return False
+        # 디렉터리 identity는 같은 ``.git`` 안에서 HEAD가 움직인 것을 잡지 못한다. 여러 git
+        # 명령이 같은 HEAD를 보았는지 끝에서 다시 읽어 확인한다.
+        head_after = self._run_git(("rev-parse", "--verify", "HEAD"))
         return (
-            required_changed_path in changed_paths
+            head_after is not None
+            and head_after.stdout == head.stdout
+            and required_changed_path in changed_paths
             and changed_paths.issubset(allowed_changed_paths)
             and all(_is_safe_git_path(path) for path in changed_paths)
             and self._metadata_is_stable()
@@ -219,6 +225,23 @@ def _is_safe_git_path(value: str) -> bool:
 
 
 def _file_state(status_result: os.stat_result) -> FileState:
+    """저장소 루트와 ``.git``이 검사 도중 교체되지 않았는지 비교할 상태를 돌려준다.
+
+    디렉터리는 장치·inode·종류만 비교한다. 디렉터리의 link 수·크기·mtime·ctime은 편집기
+    임시 파일이나 ``FETCH_HEAD`` 같은 무관한 항목이 생기기만 해도 바뀌므로, 포함하면 실재하는
+    commit을 없는 것으로 오판한다. gitfile 같은 일반 파일은 내용 변경까지 비교한다.
+    """
+
+    if stat.S_ISDIR(status_result.st_mode):
+        return (
+            status_result.st_dev,
+            status_result.st_ino,
+            stat.S_IFMT(status_result.st_mode),
+            0,
+            0,
+            0,
+            0,
+        )
     return (
         status_result.st_dev,
         status_result.st_ino,

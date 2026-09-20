@@ -11,6 +11,7 @@ from typing import cast
 
 from kodfc.collectors.ids import validate_source_id
 from kodfc.collectors.models import AdapterError, RawRecord
+from kodfc.json_safety import DuplicateJSONKeyError, unique_json_object
 
 DEFAULT_MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
 
@@ -33,8 +34,8 @@ class JsonSourceAdapter:
 
         _ensure_payload_size(self.payload, self.max_payload_bytes)
         try:
-            document = json.loads(self.payload, object_pairs_hook=_unique_json_object)
-        except (DuplicateJsonKeyError, json.JSONDecodeError, RecursionError) as error:
+            document = json.loads(self.payload, object_pairs_hook=unique_json_object)
+        except (DuplicateJSONKeyError, json.JSONDecodeError, RecursionError) as error:
             raise AdapterError("JSON 메타데이터를 안전하게 해석할 수 없습니다.") from error
 
         selected = _resolve_path(document, self.records_path)
@@ -103,19 +104,6 @@ class CsvSourceAdapter:
         except csv.Error as error:
             raise AdapterError("CSV 메타데이터를 안전하게 해석할 수 없습니다.") from error
         return tuple(records)
-
-
-class DuplicateJsonKeyError(ValueError):
-    """JSON 객체에서 중복 키를 발견했을 때 발생한다."""
-
-
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise DuplicateJsonKeyError(key)
-        result[key] = value
-    return result
 
 
 def _resolve_path(document: object, path: str | None) -> object:

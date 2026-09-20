@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
+
+from kodfc.identities import looks_automated_identity
 
 type AcceptanceCheckStatus = Literal["passed", "failed", "not_verifiable"]
 
@@ -13,12 +14,6 @@ ELIGIBLE_CATALOG_STATUSES = frozenset({"indexed", "reviewed"})
 ELIGIBLE_CARD_STATUSES = frozenset({"in_review", "published"})
 CARD_REVIEW_LEVELS = frozenset(
     {"metadata", "documentation", "public_sample", "local_profile", "baseline"}
-)
-AUTOMATION_REVIEWER_TOKENS = frozenset({"automated", "automation", "bot", "codex"})
-AUTOMATION_REVIEWER_PHRASES = (
-    "ai-assisted",
-    "ai_assisted",
-    "machine-generated",
 )
 
 
@@ -344,13 +339,12 @@ def _human_reviewer_check(
 
 
 def looks_automated_reviewer(reviewer: str) -> bool:
-    """자동화 도구·봇으로 보이는 reviewer 식별자인지 보수적으로 판정한다."""
+    """자동화 도구·봇으로 보이는 reviewer 식별자인지 보수적으로 판정한다.
 
-    normalized = reviewer.casefold()
-    tokens = set(re.findall(r"[a-z0-9]+", normalized))
-    return bool(tokens & AUTOMATION_REVIEWER_TOKENS) or any(
-        phrase in normalized for phrase in AUTOMATION_REVIEWER_PHRASES
-    )
+    모든 ledger가 공유하는 ``kodfc.identities`` 규칙에 위임한다.
+    """
+
+    return looks_automated_identity(reviewer)
 
 
 def _string_items(value: object) -> tuple[str, ...]:

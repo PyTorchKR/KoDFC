@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from kodfc.errors import KODFCError
+from kodfc.json_safety import iter_jsonl_lines
 
 type CatalogEntry = dict[str, Any]
 
@@ -19,11 +20,15 @@ def load_catalog(path: Path) -> list[CatalogEntry]:
 
     entries: list[CatalogEntry] = []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        content = path.read_text(encoding="utf-8")
     except OSError as error:
         raise KODFCError(f"카탈로그를 읽을 수 없습니다: {path}: {error}") from error
+    except UnicodeDecodeError as error:
+        raise KODFCError(
+            f"카탈로그를 읽을 수 없습니다: {path}: UTF-8 텍스트가 아닙니다."
+        ) from error
 
-    for line_number, line in enumerate(lines, start=1):
+    for line_number, line in iter_jsonl_lines(content):
         if not line.strip():
             continue
         try:

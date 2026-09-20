@@ -11,7 +11,9 @@ import pytest
 import yaml
 
 from kodfc.acceptance import AcceptanceDecision
+from kodfc.catalog import load_catalog
 from kodfc.cli import main
+from kodfc.identities import looks_automated_identity
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -346,28 +348,38 @@ def test_repository_audit_card_replacement_invalidates_cli_and_fitness_acceptanc
 
 
 def test_repository_audit_keeps_golden_drafts_out_of_goal_counts() -> None:
-    report = _service(PROJECT_ROOT).audit_repository()
+    """실제 저장소의 현재 수량이 아니라 수량 인정 규칙 자체를 검사한다."""
+
+    service = _service(PROJECT_ROOT)
+    report = service.audit_repository()
+    entries = {
+        item["dataset_id"]: item
+        for item in load_catalog(PROJECT_ROOT / "catalog" / "datasets.jsonl")
+    }
 
     assert report.structural_status.is_valid
-    assert report.catalog.as_dict()["total_count"] == 3
-    assert report.catalog.as_dict()["accepted_ids"] == []
-    assert report.fitness_cards.as_dict()["total_count"] == 2
-    assert report.fitness_cards.as_dict()["accepted_ids"] == []
-    assert report.artifacts.profile_reports.as_dict()["total_count"] == 0
-    pytorch = report.artifacts.pytorch_artifacts.as_dict()
-    assert pytorch["total_count"] == 2
-    assert pytorch["accepted_ids"] == []
-    assert pytorch["excluded_ids"] == ["aihub-569", "aihub-71565"]
+    for category in (report.catalog, report.fitness_cards):
+        payload = category.as_dict()
+        assert payload["accepted_count"] + payload["excluded_count"] == payload["total_count"]
+        assert set(payload["accepted_ids"]).isdisjoint(payload["excluded_ids"])
+
+    draft_ids = {dataset_id for dataset_id, item in entries.items() if item["status"] == "draft"}
+    assert {"aihub-116", "aihub-569", "aihub-71565"} <= set(entries)
+    assert draft_ids.isdisjoint(report.catalog.as_dict()["accepted_ids"])
+    assert draft_ids <= {decision.item_id for decision in report.catalog.excluded}
+
+    for dataset_id in report.fitness_cards.as_dict()["accepted_ids"]:
+        reviewers = service.get_fitness_card(dataset_id)["review"]["reviewers"]
+        assert not all(looks_automated_identity(reviewer) for reviewer in reviewers)
+
     for decision in report.artifacts.pytorch_artifacts.excluded:
+        card = service.get_fitness_card(decision.item_id)
+        if card["pytorch"]["status"] != "planned":
+            continue
         checks = {check.code: check.status for check in decision.checks}
         assert checks["PYTORCH_VERIFIED_STATUS"] == "failed"
         assert checks["PYTORCH_ARTIFACT_PATH"] == "passed"
         assert checks["PYTORCH_ARTIFACT_FILE"] == "passed"
-    assert {decision.item_id for decision in report.catalog.excluded} == {
-        "aihub-116",
-        "aihub-569",
-        "aihub-71565",
-    }
 
 
 def test_repository_audit_cli_emits_repeatable_json(

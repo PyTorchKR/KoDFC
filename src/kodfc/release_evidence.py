@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import os
 import re
@@ -10,19 +11,18 @@ import subprocess
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Literal, cast
 from urllib.parse import SplitResult, unquote, urlsplit, urlunsplit
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from kodfc.acceptance import looks_automated_reviewer
-from kodfc.collectors.models import NormalizationError
-from kodfc.collectors.urls import canonical_public_url, validate_public_url
-from kodfc.errors import KODFCError
+from kodfc import __version__
+from kodfc.errors import KODFCError, UnsafeURLError
 from kodfc.evidence_references import reference_matches_repository
-from kodfc.json_safety import loads_finite_json
+from kodfc.git_evidence import GIT_COMMAND_TIMEOUT_SECONDS
+from kodfc.identities import looks_automated_identity, normalized_identity
+from kodfc.json_safety import ensure_document_depth, iter_jsonl_lines, loads_finite_json
 from kodfc.release_artifacts import (
     ReleaseArtifactError,
     inspect_and_hash_artifact,
@@ -35,10 +35,15 @@ from kodfc.remote_ci import (
 )
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 from kodfc.schema_store import load_schema
+from kodfc.secure_io import read_repository_file
+from kodfc.timestamps import parse_rfc3339
+from kodfc.urls import canonical_public_url, validate_public_url
 from kodfc.validation import ValidationIssue
 
 RELEASE_PUBLICATION_PATH: Final = "evidence/program/release-publications.jsonl"
-TARGET_RELEASE_TAG: Final = "v0.1.0"
+TARGET_RELEASE_TAG: Final = f"v{__version__}"
+# tag 이후의 게시 증거 commit이 바꿀 수 있는 경로다. 월별 증명용
+# ``roadmap_readiness.POST_TARGET_ATTESTATION_PATHS``보다 의도적으로 좁다.
 POST_TARGET_EVIDENCE_PATHS: Final = frozenset(
     {
         REMOTE_CI_MATRIX_PATH,
@@ -83,23 +88,6 @@ MAX_PATH_DEPTH: Final = 32
 MAX_GIT_OUTPUT_BYTES: Final = 1024 * 1024
 
 _PATH_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,254}$")
-_AUTOMATION_IDENTITY_TOKENS: Final = frozenset(
-    {
-        "agent",
-        "assistant",
-        "bot",
-        "chatgpt",
-        "ci",
-        "claude",
-        "codex",
-        "copilot",
-        "dependabot",
-        "gemini",
-        "gpt",
-        "llm",
-        "renovate",
-    }
-)
 _RESERVED_HOSTS: Final = frozenset(
     {
         "example.com",
@@ -300,8 +288,16 @@ def _empty_release_report(
     )
 
 
-def validate_release_evidence(repository_root: Path) -> ReleaseEvidenceReport:
-    """고정 ledger 구조를 검증하고 가능한 경우 게시 snapshot까지 대조한다."""
+def validate_release_evidence(
+    repository_root: Path,
+    *,
+    remote_ci: RemoteCiMatrixReport | None = None,
+) -> ReleaseEvidenceReport:
+    """고정 ledger 구조를 검증하고 가능한 경우 게시 snapshot까지 대조한다.
+
+    호출자가 같은 판정에서 이미 검증한 원격 CI matrix 보고서가 있으면 ``remote_ci``로 넘긴다.
+    matrix 파일을 다시 읽지 않으므로 한 판정 안에서 서로 다른 시점의 matrix가 섞이지 않는다.
+    """
 
     present, payload, read_issue = _read_repository_file(
         repository_root,
@@ -337,9 +333,9 @@ def validate_release_evidence(repository_root: Path) -> ReleaseEvidenceReport:
     target_verified: list[tuple[str, str]] = []
     seen_tags: dict[str, int] = {}
     seen_commits: dict[str, int] = {}
-    remote_report: RemoteCiMatrixReport | None = None
+    remote_report: RemoteCiMatrixReport | None = remote_ci
     checked_items = 0
-    for line_number, line in enumerate(content.splitlines(), start=1):
+    for line_number, line in iter_jsonl_lines(content):
         if not line.strip():
             continue
         checked_items += 1
@@ -354,7 +350,7 @@ def validate_release_evidence(repository_root: Path) -> ReleaseEvidenceReport:
             break
         try:
             instance = loads_finite_json(line, object_pairs_hook=_unique_json_object)
-            _ensure_document_depth(instance)
+            ensure_document_depth(instance, max_depth=MAX_DOCUMENT_DEPTH)
         except (_UnsafeJSONError, ValueError, RecursionError) as error:
             issues.append(
                 ValidationIssue(
@@ -493,7 +489,7 @@ def _validate_release_record_structure(
         location=f"{location}:approval.reviewer",
         issues=issues,
     )
-    if _normalized_identity(approval["owner"]) == _normalized_identity(approval["reviewer"]):
+    if normalized_identity(approval["owner"]) == normalized_identity(approval["reviewer"]):
         issues.append(
             ValidationIssue(
                 location=f"{location}:approval.reviewer",
@@ -521,10 +517,10 @@ def _validate_release_record_structure(
             )
         )
 
-    published_at = _parse_timestamp(cast(str, record["published_at"]))
-    approved_at = _parse_timestamp(cast(str, approval["approved_at"]))
+    published_at = parse_rfc3339(cast(str, record["published_at"]))
+    approved_at = parse_rfc3339(cast(str, approval["approved_at"]))
     redownload = cast(Mapping[str, Any], record["redownload_verification"])
-    verified_at = _parse_timestamp(cast(str, redownload["verified_at"]))
+    verified_at = parse_rfc3339(cast(str, redownload["verified_at"]))
     if published_at is None:
         issues.append(
             ValidationIssue(
@@ -893,16 +889,12 @@ def _verify_sdist_source_snapshot(
         )
 
     for path in sorted(expected_paths):
-        actual_oid = _git_output(
-            repository_root,
-            (
-                "hash-object",
-                "--no-filters",
-                "--",
-                os.fspath(extracted_root / PurePosixPath(path)),
-            ),
+        # 파일마다 ``git hash-object``를 띄우지 않고 같은 blob OID를 직접 계산한다.
+        actual_oid = _git_blob_oid(
+            extracted_root / PurePosixPath(path),
+            expected_oid=expected_oids[path],
         )
-        if actual_oid is None or actual_oid.strip() != expected_oids[path]:
+        if actual_oid is None or actual_oid != expected_oids[path]:
             return (
                 ValidationIssue(
                     location=f"{location}:artifacts.sdist",
@@ -1116,32 +1108,82 @@ def _failed(location: str, message: str) -> _LocalPublicationVerification:
     )
 
 
+def _git_blob_oid(path: Path, *, expected_oid: str) -> str | None:
+    """``git hash-object --no-filters``와 같은 blob OID를 subprocess 없이 계산한다.
+
+    Git blob OID는 ``b"blob <size>\\0" + content``의 digest다. 저장소의 object format은 tag
+    tree가 준 OID 길이(SHA-1 40자, SHA-256 64자)로 고른다.
+    """
+
+    algorithm = {40: "sha1", 64: "sha256"}.get(len(expected_oid))
+    if algorithm is None:
+        return None
+    try:
+        with path.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            digest = hashlib.new(algorithm, usedforsecurity=False)
+            digest.update(f"blob {size}\0".encode("ascii"))
+            total = 0
+            while chunk := handle.read(1024 * 1024):
+                total += len(chunk)
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest() if total == size else None
+
+
 def _git_output(
     repository_root: Path,
     arguments: tuple[str, ...],
     *,
     allowed_return_codes: frozenset[int] = frozenset({0}),
 ) -> str | None:
+    # 상위 디렉터리의 다른 저장소를 찾아 올라가지 않도록 루트 바로 아래의 ``.git``만 인정한다.
+    # sdist를 checkout 안에 풀어 검사할 때 부모 checkout의 Git 상태로 판정하는 것을 막는다.
+    try:
+        metadata = (repository_root / ".git").lstat()
+    except OSError:
+        return None
+    if stat.S_ISLNK(metadata.st_mode) or not (
+        stat.S_ISDIR(metadata.st_mode) or stat.S_ISREG(metadata.st_mode)
+    ):
+        return None
     environment = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("GIT_") and key not in {"SSH_ASKPASS", "GIT_ASKPASS"}
+        if not key.startswith("GIT_") and key != "SSH_ASKPASS"
     }
     environment.update(
         {
+            "GIT_CEILING_DIRECTORIES": os.fspath(repository_root.resolve().parent),
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_OPTIONAL_LOCKS": "0",
             "GIT_TERMINAL_PROMPT": "0",
             "LC_ALL": "C",
         }
     )
     try:
         completed = subprocess.run(
-            ("git", "--no-optional-locks", "-C", os.fspath(repository_root), *arguments),
+            (
+                "git",
+                "--no-pager",
+                "--no-optional-locks",
+                # 로컬 refs/replace/*가 tag tree 대조에 쓰는 object를 바꿔치지 못하게 한다.
+                "--no-replace-objects",
+                "-c",
+                "core.fsmonitor=false",
+                "-C",
+                os.fspath(repository_root),
+                *arguments,
+            ),
             check=False,
-            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             env=environment,
-            timeout=5,
+            timeout=GIT_COMMAND_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -1191,7 +1233,7 @@ def _check_release_url(
             raise ValueError
         if kind == "repository" and len(path_parts) < 2:
             raise ValueError
-    except (NormalizationError, UnicodeError, ValueError):
+    except (UnsafeURLError, UnicodeError, ValueError):
         issues.append(
             ValidationIssue(
                 location=location,
@@ -1256,7 +1298,7 @@ def _normalized_repository_url(value: str) -> str | None:
         if path.casefold().endswith(".git"):
             path = path[:-4]
         return urlunsplit(("https", parts.netloc.casefold(), path, "", ""))
-    except (NormalizationError, UnicodeError, ValueError):
+    except (UnsafeURLError, UnicodeError, ValueError):
         return None
 
 
@@ -1296,8 +1338,7 @@ def _check_human(value: object, *, location: str, issues: list[ValidationIssue])
         not isinstance(value, str)
         or not value
         or value != value.strip()
-        or looks_automated_reviewer(value)
-        or bool(set(re.findall(r"[a-z0-9]+", value.casefold())) & _AUTOMATION_IDENTITY_TOKENS)
+        or looks_automated_identity(value)
     ):
         issues.append(
             ValidationIssue(
@@ -1305,23 +1346,6 @@ def _check_human(value: object, *, location: str, issues: list[ValidationIssue])
                 message="빈 값이나 자동화 식별자는 릴리스 사람 승인 주체로 사용할 수 없습니다.",
             )
         )
-
-
-def _normalized_identity(value: object) -> str | None:
-    return value.strip().casefold() if isinstance(value, str) and value.strip() else None
-
-
-def _parse_timestamp(value: str) -> datetime | None:
-    normalized = value.strip()
-    if normalized.endswith(("Z", "z")):
-        normalized = f"{normalized[:-1]}+00:00"
-    if len(normalized) > 10 and normalized[10] == "t":
-        normalized = f"{normalized[:10]}T{normalized[11:]}"
-    try:
-        result = datetime.fromisoformat(normalized)
-    except ValueError:
-        return None
-    return result if result.tzinfo is not None else None
 
 
 def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -1336,18 +1360,6 @@ def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
         seen_casefold[folded] = key
         result[key] = value
     return result
-
-
-def _ensure_document_depth(value: object) -> None:
-    stack: list[tuple[object, int]] = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if depth > MAX_DOCUMENT_DEPTH:
-            raise ValueError(f"문서 중첩 깊이는 {MAX_DOCUMENT_DEPTH}단계를 초과할 수 없습니다.")
-        if isinstance(current, dict):
-            stack.extend((child, depth + 1) for child in current.values())
-        elif isinstance(current, list):
-            stack.extend((child, depth + 1) for child in current)
 
 
 def _safe_filename(value: str) -> str | None:
@@ -1400,141 +1412,11 @@ def _read_repository_file(
             None,
             ValidationIssue(location=relative_path, message="안전하지 않은 저장소 상대경로입니다."),
         )
-
-    root_descriptor = -1
-    directory_descriptors: list[int] = []
-    file_descriptor = -1
-    present = False
-    try:
-        root_initial = repository_root.lstat()
-        root_descriptor = os.open(repository_root, _secure_open_flags(directory=True))
-        root_opened = os.fstat(root_descriptor)
-        if not stat.S_ISDIR(root_opened.st_mode) or _identity(root_initial) != _identity(
-            root_opened
-        ):
-            raise OSError("저장소 루트가 여는 중 변경되었습니다.")
-
-        parent_descriptor = root_descriptor
-        directory_chain: list[tuple[int, str, os.stat_result]] = []
-        for component in parts[:-1]:
-            try:
-                descriptor = os.open(
-                    component,
-                    _secure_open_flags(directory=True),
-                    dir_fd=parent_descriptor,
-                )
-            except FileNotFoundError:
-                return False, None, None
-            opened = os.fstat(descriptor)
-            if not stat.S_ISDIR(opened.st_mode):
-                os.close(descriptor)
-                raise OSError("고정 경로의 중간 구성요소가 디렉터리가 아닙니다.")
-            directory_descriptors.append(descriptor)
-            directory_chain.append((parent_descriptor, component, opened))
-            parent_descriptor = descriptor
-
-        try:
-            file_descriptor = os.open(
-                parts[-1],
-                _secure_open_flags(),
-                dir_fd=parent_descriptor,
-            )
-        except FileNotFoundError:
-            return False, None, None
-        present = True
-        before = os.fstat(file_descriptor)
-        if not stat.S_ISREG(before.st_mode):
-            raise OSError("고정 증거 경로는 일반 파일이어야 합니다.")
-        if before.st_nlink != 1:
-            raise OSError("고정 증거와 artifact는 hardlink일 수 없습니다.")
-        if before.st_size > max_bytes:
-            raise OSError(f"파일이 {max_bytes}바이트 한도를 초과합니다.")
-
-        chunks: list[bytes] = []
-        total_bytes = 0
-        while total_bytes <= max_bytes:
-            chunk = os.read(file_descriptor, min(64 * 1024, max_bytes + 1 - total_bytes))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            total_bytes += len(chunk)
-        if total_bytes > max_bytes:
-            raise OSError(f"파일이 {max_bytes}바이트 한도를 초과합니다.")
-        after = os.fstat(file_descriptor)
-        if _identity(before) != _identity(after):
-            raise OSError("파일이 읽는 중 변경되었습니다.")
-
-        current_descriptor = os.open(
-            parts[-1],
-            _secure_open_flags(),
-            dir_fd=parent_descriptor,
-        )
-        try:
-            if _identity(after) != _identity(os.fstat(current_descriptor)):
-                raise OSError("고정 파일 경로가 읽는 중 교체되었습니다.")
-        finally:
-            os.close(current_descriptor)
-
-        for parent, component, expected in directory_chain:
-            current_directory = os.open(
-                component,
-                _secure_open_flags(directory=True),
-                dir_fd=parent,
-            )
-            try:
-                if _identity(expected) != _identity(os.fstat(current_directory)):
-                    raise OSError("고정 디렉터리 경로가 읽는 중 교체되었습니다.")
-            finally:
-                os.close(current_directory)
-        if _identity(root_opened) != _identity(repository_root.lstat()):
-            raise OSError("저장소 루트가 읽는 중 교체되었습니다.")
-        return True, b"".join(chunks), None
-    except OSError as error:
-        return (
-            present,
-            None,
-            ValidationIssue(
-                location=relative_path,
-                message=f"고정 경로를 안전하게 읽을 수 없습니다: {_safe_os_error_message(error)}",
-            ),
-        )
-    finally:
-        if file_descriptor >= 0:
-            os.close(file_descriptor)
-        for descriptor in reversed(directory_descriptors):
-            os.close(descriptor)
-        if root_descriptor >= 0:
-            os.close(root_descriptor)
-
-
-def _secure_open_flags(*, directory: bool = False) -> int:
-    no_follow = getattr(os, "O_NOFOLLOW", None)
-    directory_flag = getattr(os, "O_DIRECTORY", None)
-    non_block = getattr(os, "O_NONBLOCK", None)
-    if (
-        not isinstance(no_follow, int)
-        or not isinstance(directory_flag, int)
-        or not isinstance(non_block, int)
-        or os.open not in os.supports_dir_fd
-    ):
-        raise OSError("안전한 descriptor 기반 파일 열기를 지원하지 않는 환경입니다.")
-    flags = os.O_RDONLY | no_follow | getattr(os, "O_CLOEXEC", 0)
-    return flags | directory_flag if directory else flags | non_block
-
-
-def _safe_os_error_message(error: OSError) -> str:
-    if error.filename is not None or error.filename2 is not None:
-        return error.strerror or "운영체제 경로 검사가 실패했습니다."
-    return str(error)
-
-
-def _identity(status_result: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
-    return (
-        status_result.st_dev,
-        status_result.st_ino,
-        status_result.st_nlink,
-        status_result.st_mode,
-        status_result.st_size,
-        status_result.st_mtime_ns,
-        status_result.st_ctime_ns,
+    present, payload, message = read_repository_file(
+        repository_root,
+        parts,
+        max_bytes=max_bytes,
+        hardlink_message="고정 증거와 artifact는 hardlink일 수 없습니다.",
     )
+    issue = None if message is None else ValidationIssue(location=relative_path, message=message)
+    return present, payload, issue

@@ -36,6 +36,7 @@ from kodfc.collectors import (
 from kodfc.collectors.normalize import AccessType, CatalogStatus, UsagePermission
 from kodfc.collectors.urls import validate_public_url
 from kodfc.errors import KODFCError
+from kodfc.json_safety import DuplicateJSONKeyError, iter_jsonl_lines, unique_json_object
 from kodfc.schema_store import load_schema
 from kodfc.validation import load_yaml_document
 
@@ -355,7 +356,16 @@ def serialize_catalog_jsonl(entries: Sequence[CatalogEntry]) -> str:
         ]
     except (TypeError, ValueError) as error:
         raise KODFCError("COLLECTION_OUTPUT_INVALID: JSONL을 생성할 수 없습니다.") from error
-    return "".join(f"{line}\n" for line in lines)
+    return "".join(f"{_escape_line_separators(line)}\n" for line in lines)
+
+
+def _escape_line_separators(line: str) -> str:
+    """``splitlines()`` 기반 도구가 한 행을 나누지 않도록 U+2028·U+2029를 escape한다.
+
+    직렬화된 JSON에서 두 문자는 문자열 값 안에만 나타나므로 escape해도 의미가 같다.
+    """
+
+    return line.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
 def write_catalog_jsonl(path: Path, content: str) -> None:
@@ -621,12 +631,12 @@ def _catalog_defaults(document: Mapping[object, object]) -> CatalogDefaults:
 
 def _parse_catalog_jsonl(content: str, *, label: str) -> tuple[CatalogEntry, ...]:
     entries: list[CatalogEntry] = []
-    for line in content.splitlines():
+    for _, line in iter_jsonl_lines(content):
         if not line.strip():
             continue
         try:
-            document = json.loads(line, object_pairs_hook=_unique_json_object)
-        except (DuplicateJsonKeyError, json.JSONDecodeError, RecursionError) as error:
+            document = json.loads(line, object_pairs_hook=unique_json_object)
+        except (DuplicateJSONKeyError, json.JSONDecodeError, RecursionError) as error:
             raise KODFCError(f"COLLECTION_CATALOG_INVALID: {label}이 유효하지 않습니다.") from error
         if not isinstance(document, dict):
             raise KODFCError(f"COLLECTION_CATALOG_INVALID: {label}이 유효하지 않습니다.")
@@ -683,19 +693,6 @@ def _validate_catalog_entry_urls(entry: CatalogEntry, *, label: str) -> None:
         raise KODFCError(
             f"COLLECTION_CATALOG_INVALID: {label}에 안전하지 않은 공개 URL이 있습니다."
         ) from error
-
-
-class DuplicateJsonKeyError(ValueError):
-    """JSONL 객체에서 중복 키를 발견했을 때 발생한다."""
-
-
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise DuplicateJsonKeyError(key)
-        result[key] = value
-    return result
 
 
 def _required_mapping(value: object, *, label: str) -> Mapping[object, object]:

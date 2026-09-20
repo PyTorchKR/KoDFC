@@ -28,7 +28,12 @@ from kodfc.evidence_references import (
     reference_matches_repository,
 )
 from kodfc.git_evidence import LocalGitEvidence
-from kodfc.timestamps import parse_rfc3339
+from kodfc.roadmap_plan import (
+    LARGE_PROFILE_TARGET_COUNT,
+    PROFILE_TARGET_COUNT,
+    PYTORCH_TARGET_COUNT,
+)
+from kodfc.timestamps import instant_follows_date, parse_rfc3339
 from kodfc.validation import (
     MAX_PROFILE_REPORT_BYTES,
     MAX_PYTORCH_RUN_REPORT_BYTES,
@@ -40,9 +45,6 @@ type ArtifactTextReader = Callable[[tuple[str, ...], int], ArtifactTextSnapshot 
 type ProfileExecutionScope = Literal["profile_execution", "large_profile_execution"]
 SHA256_PATTERN: Final[re.Pattern[str]] = re.compile(r"^sha256:[a-f0-9]{64}$")
 ABSOLUTE_WINDOWS_PATH: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z]:[/\\]")
-PROFILE_TARGET_COUNT = 3
-LARGE_PROFILE_TARGET_COUNT = 1
-PYTORCH_TARGET_COUNT = 2
 LARGE_PROFILE_MIN_TOTAL_SIZE_BYTES = 1 * 1024 * 1024 * 1024
 LARGE_PROFILE_MIN_RECORD_COUNT = 1_000_000
 LARGE_PROFILE_MAX_DURATION_SECONDS = 60 * 60
@@ -532,7 +534,7 @@ def _inspect_profile_record(
                 document.get("dataset_id") == dataset_id,
                 document.get("column_name_mode") == "sha256",
                 document.get("label_value_mode") == "sha256",
-                executed_at is not None and executed_at.date() <= reviewed_at,
+                executed_at is not None and not instant_follows_date(executed_at, reviewed_at),
             )
         )
     inspection.metadata_matches = metadata_matches
@@ -876,7 +878,7 @@ def _inspect_pytorch_record(
             (
                 cast(str, run["report_sha256"]) == _sha256(snapshot.content),
                 document.get("dataset_id") == dataset_id,
-                executed_at is not None and executed_at.date() <= reviewed_at,
+                executed_at is not None and not instant_follows_date(executed_at, reviewed_at),
                 report_repository_url == declared_repository_url,
             )
         )

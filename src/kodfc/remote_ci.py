@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
-import os
 import re
-import stat
-import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -16,12 +13,14 @@ from urllib.parse import SplitResult, unquote, urlsplit
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from kodfc.acceptance import looks_automated_reviewer
-from kodfc.collectors.models import NormalizationError
-from kodfc.collectors.urls import validate_public_url
+from kodfc.errors import UnsafeURLError
 from kodfc.evidence_references import canonical_repository_reference
-from kodfc.json_safety import loads_finite_json
+from kodfc.identities import is_human_identity, normalized_identity
+from kodfc.json_safety import ensure_document_depth, loads_finite_json, unique_json_object
 from kodfc.schema_store import load_schema
+from kodfc.secure_io import read_repository_file
+from kodfc.timestamps import parse_rfc3339
+from kodfc.urls import validate_public_url
 from kodfc.validation import ValidationIssue
 
 REMOTE_CI_MATRIX_PATH: Final = "evidence/program/remote-ci-matrix.json"
@@ -46,23 +45,6 @@ REQUIRED_QUALITY_COMMANDS: Final[dict[str, str]] = {
     "uv_lock": "uv lock --check",
 }
 
-_AUTOMATION_IDENTITY_TOKENS: Final = frozenset(
-    {
-        "agent",
-        "assistant",
-        "bot",
-        "chatgpt",
-        "ci",
-        "claude",
-        "codex",
-        "copilot",
-        "dependabot",
-        "gemini",
-        "gpt",
-        "llm",
-        "renovate",
-    }
-)
 _RESERVED_HOSTS: Final = frozenset({"example.com", "example.net", "example.org", "localhost"})
 _GENERIC_PATHS: Final = frozenset(
     {
@@ -81,10 +63,6 @@ _CI_JOB_PATHS: Final = (
 _PULL_REQUEST_PATH: Final = re.compile(
     r"(?:/(?:pull|pulls)/[1-9][0-9]*|/-/merge_requests/[1-9][0-9]*)/?$"
 )
-
-
-class _DuplicateKeyError(ValueError):
-    """JSON 객체에 중복 키가 있을 때 발생한다."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,8 +138,8 @@ def validate_remote_ci_matrix(repository_root: Path) -> RemoteCiMatrixReport:
 
     issues: list[ValidationIssue] = []
     try:
-        document = loads_finite_json(payload.decode("utf-8"), object_pairs_hook=_unique_json_object)
-        _ensure_document_depth(document)
+        document = loads_finite_json(payload.decode("utf-8"), object_pairs_hook=unique_json_object)
+        ensure_document_depth(document, max_depth=MAX_REMOTE_CI_DOCUMENT_DEPTH)
     except UnicodeDecodeError:
         issues.append(
             ValidationIssue(
@@ -170,7 +148,7 @@ def validate_remote_ci_matrix(repository_root: Path) -> RemoteCiMatrixReport:
             )
         )
         document = None
-    except (_DuplicateKeyError, ValueError, RecursionError) as error:
+    except (ValueError, RecursionError) as error:
         issues.append(
             ValidationIssue(
                 location=REMOTE_CI_MATRIX_PATH,
@@ -270,7 +248,7 @@ def _validate_matrix_semantics(record: dict[str, Any]) -> list[ValidationIssue]:
                 location=f"{location}.ci_url",
                 issues=issues,
             )
-        parsed_completed = _parse_datetime(cell["completed_at"])
+        parsed_completed = parse_rfc3339(cell["completed_at"])
         if parsed_completed is not None:
             completed_at.append(parsed_completed)
         else:
@@ -328,9 +306,9 @@ def _validate_matrix_semantics(record: dict[str, Any]) -> list[ValidationIssue]:
             )
         )
 
-    generated_at = _parse_datetime(record["generated_at"])
+    generated_at = parse_rfc3339(record["generated_at"])
     review = cast(dict[str, Any], record["review"])
-    reviewed_at = _parse_datetime(review["reviewed_at"])
+    reviewed_at = parse_rfc3339(review["reviewed_at"])
     if generated_at is None or reviewed_at is None:
         issues.append(
             ValidationIssue(
@@ -354,14 +332,14 @@ def _validate_matrix_semantics(record: dict[str, Any]) -> list[ValidationIssue]:
         )
 
     for role in ("reviewer", "owner"):
-        if not _is_human_identity(review[role]):
+        if not is_human_identity(review[role]):
             issues.append(
                 ValidationIssue(
                     location=f"{REMOTE_CI_MATRIX_PATH}:review.{role}",
                     message="빈 값이나 자동화 식별자는 사람 검토·승인 주체로 사용할 수 없습니다.",
                 )
             )
-    if _normalized_identity(review["reviewer"]) == _normalized_identity(review["owner"]):
+    if normalized_identity(review["reviewer"]) == normalized_identity(review["owner"]):
         issues.append(
             ValidationIssue(
                 location=f"{REMOTE_CI_MATRIX_PATH}:review.reviewer",
@@ -395,7 +373,7 @@ def _validated_reference(
         return None
     try:
         normalized = validate_public_url(value, field=location)
-    except NormalizationError as error:
+    except UnsafeURLError as error:
         issues.append(ValidationIssue(location=location, message=str(error)))
         return None
     parsed = urlsplit(normalized)
@@ -519,208 +497,27 @@ def _reference_authority(reference: SplitResult) -> str | None:
     return normalized_hostname if port in {None, 443} else f"{normalized_hostname}:{port}"
 
 
-def _is_human_identity(value: object) -> bool:
-    if not isinstance(value, str) or not value or value != value.strip():
-        return False
-    tokens = set(re.findall(r"[a-z0-9]+", value.casefold()))
-    return not looks_automated_reviewer(value) and not bool(tokens & _AUTOMATION_IDENTITY_TOKENS)
-
-
-def _normalized_identity(value: object) -> str:
-    if not isinstance(value, str):
-        return ""
-    normalized = unicodedata.normalize("NFKC", value).casefold()
-    return " ".join(normalized.split())
-
-
-def _parse_datetime(value: object) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    normalized = value
-    if value[-1:].casefold() == "z":
-        normalized = f"{value[:-1]}+00:00"
-    if len(normalized) > 10 and normalized[10] in {"t", "T"}:
-        normalized = f"{normalized[:10]}T{normalized[11:]}"
-    try:
-        parsed = datetime.fromisoformat(normalized)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else None
-
-
 def _read_fixed_matrix(
     repository_root: Path,
 ) -> tuple[bool, bytes | None, ValidationIssue | None]:
-    descriptors: list[int] = []
-    present = False
-    try:
-        initial = repository_root.lstat()
-        root_descriptor = os.open(repository_root, _secure_open_flags(directory=True))
-        descriptors.append(root_descriptor)
-        root_opened = os.fstat(root_descriptor)
-        if not stat.S_ISDIR(root_opened.st_mode) or _identity(initial) != _identity(root_opened):
-            raise OSError
-        try:
-            evidence_descriptor = os.open(
-                "evidence",
-                _secure_open_flags(directory=True),
-                dir_fd=root_descriptor,
-            )
-        except FileNotFoundError:
-            return False, None, None
-        descriptors.append(evidence_descriptor)
-        evidence_opened = os.fstat(evidence_descriptor)
-        if not stat.S_ISDIR(evidence_opened.st_mode):
-            raise OSError
-        try:
-            program_descriptor = os.open(
-                "program",
-                _secure_open_flags(directory=True),
-                dir_fd=evidence_descriptor,
-            )
-        except FileNotFoundError:
-            return False, None, None
-        descriptors.append(program_descriptor)
-        program_opened = os.fstat(program_descriptor)
-        if not stat.S_ISDIR(program_opened.st_mode):
-            raise OSError
-        try:
-            matrix_descriptor = os.open(
-                "remote-ci-matrix.json",
-                _secure_open_flags(),
-                dir_fd=program_descriptor,
-            )
-        except FileNotFoundError:
-            return False, None, None
-        present = True
-        descriptors.append(matrix_descriptor)
-        before = os.fstat(matrix_descriptor)
-        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
-            raise OSError
-        if before.st_size > MAX_REMOTE_CI_MATRIX_BYTES:
-            raise OverflowError
-        chunks: list[bytes] = []
-        total_bytes = 0
-        while total_bytes <= MAX_REMOTE_CI_MATRIX_BYTES:
-            chunk = os.read(
-                matrix_descriptor,
-                min(64 * 1024, MAX_REMOTE_CI_MATRIX_BYTES + 1 - total_bytes),
-            )
-            if not chunk:
-                break
-            chunks.append(chunk)
-            total_bytes += len(chunk)
-        after = os.fstat(matrix_descriptor)
-        if total_bytes > MAX_REMOTE_CI_MATRIX_BYTES:
-            raise OverflowError
-        if _identity(before) != _identity(after) or _state(before) != _state(after):
-            raise OSError
+    """다른 고정 ledger와 같은 no-follow·hardlink·재개방 검사로 matrix를 읽는다."""
 
-        current_matrix = os.open(
-            "remote-ci-matrix.json",
-            _secure_open_flags(),
-            dir_fd=program_descriptor,
-        )
-        try:
-            current_matrix_status = os.fstat(current_matrix)
-            if (
-                current_matrix_status.st_nlink != 1
-                or _identity(after) != _identity(current_matrix_status)
-                or _state(after) != _state(current_matrix_status)
-            ):
-                raise OSError
-        finally:
-            os.close(current_matrix)
-        current_program = os.open(
-            "program",
-            _secure_open_flags(directory=True),
-            dir_fd=evidence_descriptor,
-        )
-        try:
-            if _identity(program_opened) != _identity(os.fstat(current_program)):
-                raise OSError
-        finally:
-            os.close(current_program)
-        current_evidence = os.open(
-            "evidence",
-            _secure_open_flags(directory=True),
-            dir_fd=root_descriptor,
-        )
-        try:
-            if _identity(evidence_opened) != _identity(os.fstat(current_evidence)):
-                raise OSError
-        finally:
-            os.close(current_evidence)
-        if _identity(root_opened) != _identity(repository_root.lstat()):
-            raise OSError
-        return True, b"".join(chunks), None
-    except (OSError, OverflowError):
-        return (
-            present,
-            None,
-            ValidationIssue(
-                location=REMOTE_CI_MATRIX_PATH,
-                message=(
-                    "원격 CI matrix를 안전한 일반 파일 snapshot으로 읽을 수 없습니다. "
-                    f"파일 크기는 {MAX_REMOTE_CI_MATRIX_BYTES}바이트 이하여야 합니다."
-                ),
-            ),
-        )
-    finally:
-        for descriptor in reversed(descriptors):
-            try:
-                os.close(descriptor)
-            except OSError:
-                pass
-
-
-def _secure_open_flags(*, directory: bool = False) -> int:
-    no_follow = getattr(os, "O_NOFOLLOW", None)
-    directory_flag = getattr(os, "O_DIRECTORY", None)
-    non_block = getattr(os, "O_NONBLOCK", None)
-    if (
-        not isinstance(no_follow, int)
-        or not isinstance(directory_flag, int)
-        or not isinstance(non_block, int)
-        or os.open not in os.supports_dir_fd
-    ):
-        raise OSError
-    flags = os.O_RDONLY | no_follow | getattr(os, "O_CLOEXEC", 0)
-    return flags | directory_flag if directory else flags | non_block
-
-
-def _identity(status_result: os.stat_result) -> tuple[int, int]:
-    return status_result.st_dev, status_result.st_ino
-
-
-def _state(status_result: os.stat_result) -> tuple[int, int, int, int, int]:
-    return (
-        status_result.st_mode,
-        status_result.st_nlink,
-        status_result.st_size,
-        status_result.st_mtime_ns,
-        status_result.st_ctime_ns,
+    present, payload, message = read_repository_file(
+        repository_root,
+        tuple(REMOTE_CI_MATRIX_PATH.split("/")),
+        max_bytes=MAX_REMOTE_CI_MATRIX_BYTES,
     )
-
-
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise _DuplicateKeyError(f"중복 JSON 키: {key}")
-        result[key] = value
-    return result
-
-
-def _ensure_document_depth(value: object) -> None:
-    stack: list[tuple[object, int]] = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if depth > MAX_REMOTE_CI_DOCUMENT_DEPTH:
-            raise ValueError(
-                f"문서 중첩 깊이는 {MAX_REMOTE_CI_DOCUMENT_DEPTH}단계를 초과할 수 없습니다."
-            )
-        if isinstance(current, dict):
-            stack.extend((child, depth + 1) for child in current.values())
-        elif isinstance(current, list):
-            stack.extend((child, depth + 1) for child in current)
+    if message is None:
+        return present, payload, None
+    # 세부 OS 오류 대신 고정된 안내만 돌려준다.
+    return (
+        present,
+        None,
+        ValidationIssue(
+            location=REMOTE_CI_MATRIX_PATH,
+            message=(
+                "원격 CI matrix를 안전한 일반 파일 snapshot으로 읽을 수 없습니다. "
+                f"파일 크기는 {MAX_REMOTE_CI_MATRIX_BYTES}바이트 이하여야 합니다."
+            ),
+        ),
+    )

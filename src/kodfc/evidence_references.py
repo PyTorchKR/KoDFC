@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from urllib.parse import SplitResult, unquote, urlsplit
 
-from kodfc.collectors.models import NormalizationError
-from kodfc.collectors.urls import validate_public_url
+from kodfc.errors import UnsafeURLError
+from kodfc.urls import validate_public_url
 
 _PULL_REQUEST_PATH = re.compile(
     r"(?:"
@@ -120,7 +120,7 @@ def _validated_https_reference(value: object) -> SplitResult | None:
         return None
     try:
         normalized = validate_public_url(value, field="evidence reference")
-    except NormalizationError:
+    except UnsafeURLError:
         return None
     parsed = urlsplit(normalized)
     hostname = (parsed.hostname or "").casefold().rstrip(".")

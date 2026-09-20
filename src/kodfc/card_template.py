@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import os
-import stat
 import tempfile
 from collections.abc import Mapping
 from datetime import date
@@ -17,6 +16,7 @@ import yaml
 from kodfc.artifact_paths import PROFILE_SUFFIXES, inspect_artifact_path
 from kodfc.catalog import CatalogEntry
 from kodfc.errors import KODFCError
+from kodfc.secure_io import oversize_message, read_repository_file
 from kodfc.validation import (
     MAX_PROFILE_REPORT_BYTES,
     parse_and_validate_profile_content,
@@ -282,135 +282,28 @@ def _read_repository_text(
     *,
     max_bytes: int,
 ) -> str:
-    """저장소 루트 FD에 고정해 경로와 파일 상태가 안정적인 텍스트를 읽는다."""
+    """다른 고정 경로와 같은 no-follow·hardlink·재개방 검사로 profile report를 읽는다."""
 
-    nofollow = getattr(os, "O_NOFOLLOW", None)
-    directory_flag = getattr(os, "O_DIRECTORY", None)
-    nonblock = getattr(os, "O_NONBLOCK", None)
-    cloexec = getattr(os, "O_CLOEXEC", None)
-    if (
-        not isinstance(nofollow, int)
-        or not isinstance(directory_flag, int)
-        or not isinstance(nonblock, int)
-        or not isinstance(cloexec, int)
-        or os.open not in os.supports_dir_fd
-    ):
+    present, payload, message = read_repository_file(
+        repository_root,
+        parts,
+        max_bytes=max_bytes,
+        hardlink_message="profile report는 hardlink가 아닌 단일-link 파일이어야 합니다.",
+    )
+    if message is not None and message.endswith(oversize_message(max_bytes)):
         raise KODFCError(
-            "CARD_PROFILE_INVALID: 안전한 descriptor 기반 파일 열기를 지원하지 않습니다."
+            f"CARD_PROFILE_TOO_LARGE: profile report는 {max_bytes}바이트를 초과할 수 없습니다."
         )
-
-    directory_flags = os.O_RDONLY | cloexec | directory_flag | nofollow
-    file_flags = os.O_RDONLY | cloexec | nofollow | nonblock
-    root_descriptor = -1
-    directory_descriptors: list[int] = []
-    file_descriptor = -1
-    try:
-        root_before = repository_root.lstat()
-        root_descriptor = os.open(repository_root, directory_flags)
-        root_opened = os.fstat(root_descriptor)
-        if not stat.S_ISDIR(root_opened.st_mode) or _file_state(root_before) != _file_state(
-            root_opened
-        ):
-            raise OSError("저장소 루트가 여는 중 변경되었습니다.")
-
-        current = root_descriptor
-        directory_chain: list[tuple[int, str, os.stat_result]] = []
-        for part in parts[:-1]:
-            descriptor = os.open(part, directory_flags, dir_fd=current)
-            opened_directory = os.fstat(descriptor)
-            if not stat.S_ISDIR(opened_directory.st_mode):
-                os.close(descriptor)
-                raise OSError("profile report의 상위 경로가 디렉터리가 아닙니다.")
-            directory_descriptors.append(descriptor)
-            directory_chain.append((current, part, opened_directory))
-            current = descriptor
-
-        file_descriptor = os.open(parts[-1], file_flags, dir_fd=current)
-        opened = os.fstat(file_descriptor)
-        if not stat.S_ISREG(opened.st_mode):
-            raise KODFCError("CARD_PROFILE_INVALID: profile report는 일반 파일이어야 합니다.")
-        if opened.st_nlink != 1:
-            raise KODFCError(
-                "CARD_PROFILE_INVALID: profile report는 hardlink가 아닌 "
-                "단일-link 파일이어야 합니다."
-            )
-        if opened.st_size > max_bytes:
-            raise KODFCError(
-                f"CARD_PROFILE_TOO_LARGE: profile report는 {max_bytes}바이트를 초과할 수 없습니다."
-            )
-        payload = bytearray()
-        while len(payload) <= max_bytes:
-            chunk = os.read(file_descriptor, min(1024 * 1024, max_bytes + 1 - len(payload)))
-            if not chunk:
-                break
-            payload.extend(chunk)
-        finished = os.fstat(file_descriptor)
-        if _file_state(opened) != _file_state(finished):
-            raise KODFCError("CARD_PROFILE_INVALID: profile report가 읽는 중 변경되었습니다.")
-        if len(payload) > max_bytes:
-            raise KODFCError(
-                f"CARD_PROFILE_TOO_LARGE: profile report는 {max_bytes}바이트를 초과할 수 없습니다."
-            )
-        reopened = os.open(parts[-1], file_flags, dir_fd=current)
-        try:
-            if _file_state(finished) != _file_state(os.fstat(reopened)):
-                raise KODFCError("CARD_PROFILE_INVALID: profile report 경로가 교체되었습니다.")
-        finally:
-            os.close(reopened)
-
-        for parent, component, expected in directory_chain:
-            reopened_directory = os.open(component, directory_flags, dir_fd=parent)
-            try:
-                if _file_state(expected) != _file_state(os.fstat(reopened_directory)):
-                    raise KODFCError(
-                        "CARD_PROFILE_INVALID: profile report 상위 경로가 교체되었습니다."
-                    )
-            finally:
-                os.close(reopened_directory)
-
-        root_reopened = os.open(repository_root, directory_flags)
-        try:
-            if _file_state(root_opened) != _file_state(repository_root.lstat()) or _file_state(
-                root_opened
-            ) != _file_state(os.fstat(root_reopened)):
-                raise KODFCError("CARD_PROFILE_INVALID: 저장소 루트가 교체되었습니다.")
-        finally:
-            os.close(root_reopened)
-        return bytes(payload).decode("utf-8")
-    except KODFCError:
-        raise
-    except (OSError, UnicodeDecodeError) as error:
+    if message is not None or not present or payload is None:
         raise KODFCError(
             "CARD_PROFILE_INVALID: profile report를 안전한 UTF-8 일반 파일로 읽을 수 없습니다."
-        ) from error
-    finally:
-        if file_descriptor >= 0:
-            try:
-                os.close(file_descriptor)
-            except OSError:
-                pass
-        for descriptor in reversed(directory_descriptors):
-            try:
-                os.close(descriptor)
-            except OSError:
-                pass
-        if root_descriptor >= 0:
-            try:
-                os.close(root_descriptor)
-            except OSError:
-                pass
-
-
-def _file_state(status_result: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
-    return (
-        status_result.st_dev,
-        status_result.st_ino,
-        status_result.st_mode,
-        status_result.st_size,
-        status_result.st_mtime_ns,
-        status_result.st_ctime_ns,
-        status_result.st_nlink,
-    )
+        )
+    try:
+        return payload.decode("utf-8")
+    except UnicodeDecodeError:
+        raise KODFCError(
+            "CARD_PROFILE_INVALID: profile report를 안전한 UTF-8 일반 파일로 읽을 수 없습니다."
+        ) from None
 
 
 def default_card_path(repository_root: Path, entry: CatalogEntry) -> Path:

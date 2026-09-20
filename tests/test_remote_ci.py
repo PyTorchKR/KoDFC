@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-import kodfc.remote_ci as remote_ci_module
+import kodfc.secure_io as secure_io_module
 from kodfc.cli import main
 from kodfc.remote_ci import (
     MAX_REMOTE_CI_MATRIX_BYTES,
@@ -256,7 +256,7 @@ def test_matrix_rejects_fixed_path_replacement_during_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     target = _write(tmp_path, _record())
-    original_read = remote_ci_module.os.read
+    original_read = secure_io_module.os.read
     replaced = False
 
     def replace_after_read(descriptor: int, size: int) -> bytes:
@@ -269,7 +269,7 @@ def test_matrix_rejects_fixed_path_replacement_during_read(
             target.write_bytes(old.read_bytes())
         return payload
 
-    monkeypatch.setattr(remote_ci_module.os, "read", replace_after_read)
+    monkeypatch.setattr(secure_io_module.os, "read", replace_after_read)
 
     report = validate_remote_ci_matrix(tmp_path)
 

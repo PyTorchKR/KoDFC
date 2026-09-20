@@ -20,6 +20,7 @@ from typing import BinaryIO, Final, Protocol, TextIO, cast
 
 from kodfc import __version__
 from kodfc.errors import KODFCError
+from kodfc.json_safety import unique_json_object
 from kodfc.profilers.models import (
     DATASET_ID_PATTERN,
     ColumnProfile,
@@ -602,7 +603,7 @@ def _iter_jsonl(
         try:
             value = json.loads(
                 stripped,
-                object_pairs_hook=_unique_json_object,
+                object_pairs_hook=unique_json_object,
                 parse_constant=_reject_json_constant,
             )
         except (json.JSONDecodeError, ValueError, RecursionError):
@@ -959,15 +960,6 @@ def _stable_value(value: object) -> str:
 
 def _json_scalar_text(value: object) -> str:
     return _stable_value(value)
-
-
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"중복 JSON 키: {key}")
-        result[key] = value
-    return result
 
 
 def _reject_json_constant(value: str) -> object:

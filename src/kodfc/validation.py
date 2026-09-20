@@ -14,12 +14,20 @@ from jsonschema.protocols import Validator
 from yaml.nodes import MappingNode, Node, SequenceNode
 
 from kodfc.artifact_paths import PROFILE_SUFFIXES, PYTORCH_SUFFIXES, inspect_artifact_path
-from kodfc.collectors.models import NormalizationError
-from kodfc.collectors.urls import validate_public_url
-from kodfc.json_safety import ensure_finite_numbers, loads_finite_json
+from kodfc.errors import UnsafeURLError
+from kodfc.json_safety import (
+    DocumentDepthError,
+    DuplicateJSONKeyError,
+    ensure_document_depth,
+    ensure_finite_numbers,
+    iter_jsonl_lines,
+    loads_finite_json,
+    unique_json_object,
+)
 from kodfc.profile_invariants import validate_profile_report_invariants
 from kodfc.pytorch_run_invariants import validate_pytorch_run_report_invariants
 from kodfc.schema_store import load_schema
+from kodfc.urls import validate_public_url
 
 MAX_CATALOG_BYTES = 64 * 1024 * 1024
 MAX_CARD_BYTES = 16 * 1024 * 1024
@@ -34,10 +42,6 @@ class DuplicateKeyError(ValueError):
 
 class UnsupportedYamlAliasError(ValueError):
     """공유 또는 재귀 YAML alias를 발견했을 때 발생한다."""
-
-
-class DocumentDepthError(ValueError):
-    """문서 중첩 깊이가 안전 한도를 초과했을 때 발생한다."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,37 +98,11 @@ def _read_text_limited(path: Path, *, max_bytes: int) -> str:
     size = path.stat().st_size
     if size > max_bytes:
         raise OSError(f"파일 크기가 허용 한도 {max_bytes}바이트를 초과합니다.")
-    return path.read_text(encoding="utf-8")
-
-
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise DuplicateKeyError(f"중복 JSON 키: {key}")
-        result[key] = value
-    return result
-
-
-def _ensure_document_depth(value: object, *, max_depth: int = MAX_DOCUMENT_DEPTH) -> None:
-    stack: list[tuple[object, int]] = [(value, 0)]
-    seen_containers: set[int] = set()
-    while stack:
-        current, depth = stack.pop()
-        if depth > max_depth:
-            raise DocumentDepthError(f"문서 중첩 깊이는 {max_depth}단계를 초과할 수 없습니다.")
-        if isinstance(current, dict):
-            identity = id(current)
-            if identity in seen_containers:
-                continue
-            seen_containers.add(identity)
-            stack.extend((child, depth + 1) for child in current.values())
-        elif isinstance(current, list):
-            identity = id(current)
-            if identity in seen_containers:
-                continue
-            seen_containers.add(identity)
-            stack.extend((child, depth + 1) for child in current)
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        # 호출자는 OSError를 ValidationIssue로 바꾼다. CP949 같은 입력도 같은 경로로 보고한다.
+        raise OSError("UTF-8 텍스트가 아닙니다. 파일 인코딩을 확인하세요.") from error
 
 
 def _ensure_unique_yaml_keys(
@@ -177,17 +155,17 @@ def parse_and_validate_catalog_content(
     checked_items = 0
     seen_dataset_ids: dict[str, int] = {}
 
-    for line_number, line in enumerate(content.splitlines(), start=1):
+    for line_number, line in iter_jsonl_lines(content):
         if not line.strip():
             continue
         checked_items += 1
         try:
-            instance = loads_finite_json(line, object_pairs_hook=_unique_json_object)
-        except DuplicateKeyError as error:
+            instance = loads_finite_json(line, object_pairs_hook=unique_json_object)
+        except DuplicateJSONKeyError as error:
             issues.append(
                 ValidationIssue(
                     location=f"line {line_number}",
-                    message=f"JSON 객체 키가 중복됩니다: {error}",
+                    message=f"JSON 객체 키가 중복됩니다: 중복 JSON 키: {error.key}",
                 )
             )
             continue
@@ -208,7 +186,7 @@ def parse_and_validate_catalog_content(
             )
             continue
         try:
-            _ensure_document_depth(instance)
+            ensure_document_depth(instance, max_depth=MAX_DOCUMENT_DEPTH)
         except DocumentDepthError as error:
             issues.append(ValidationIssue(location=f"line {line_number}", message=str(error)))
             continue
@@ -305,7 +283,7 @@ def _validate_catalog_public_urls(
             continue
         try:
             validate_public_url(value, field=location)
-        except NormalizationError as error:
+        except UnsafeURLError as error:
             issues.append(
                 ValidationIssue(
                     location=f"line {line_number}:{location}",
@@ -320,7 +298,7 @@ def load_card_document(path: Path) -> object:
 
     content = _read_text_limited(path, max_bytes=MAX_CARD_BYTES)
     if path.suffix.casefold() == ".json":
-        return loads_finite_json(content, object_pairs_hook=_unique_json_object)
+        return loads_finite_json(content, object_pairs_hook=unique_json_object)
     return load_yaml_document(path, content=content)
 
 
@@ -343,7 +321,7 @@ def load_yaml_document(
             document = cast(object, loader.construct_document(yaml_node))
     finally:
         loader.dispose()
-    _ensure_document_depth(document)
+    ensure_document_depth(document, max_depth=MAX_DOCUMENT_DEPTH)
     ensure_finite_numbers(document)
     return document
 
@@ -429,7 +407,7 @@ def _validate_card_public_urls(card: object) -> list[ValidationIssue]:
                 continue
             try:
                 validate_public_url(value, field="references.url")
-            except NormalizationError as error:
+            except UnsafeURLError as error:
                 issues.append(
                     ValidationIssue(
                         location=f"references.{index}.url",
@@ -514,10 +492,10 @@ def parse_and_validate_card_content(
 
     try:
         if suffix.casefold() == ".json":
-            instance = loads_finite_json(content, object_pairs_hook=_unique_json_object)
+            instance = loads_finite_json(content, object_pairs_hook=unique_json_object)
         else:
             instance = load_yaml_document(Path(f"card{suffix}"), content=content)
-        _ensure_document_depth(instance)
+        ensure_document_depth(instance, max_depth=MAX_DOCUMENT_DEPTH)
     except (
         UnsupportedYamlAliasError,
         ValueError,
@@ -589,10 +567,10 @@ def parse_and_validate_profile_content(
         )
     try:
         if normalized_suffix == ".json":
-            instance = loads_finite_json(content, object_pairs_hook=_unique_json_object)
+            instance = loads_finite_json(content, object_pairs_hook=unique_json_object)
         else:
             instance = load_yaml_document(Path(f"profile{normalized_suffix}"), content=content)
-        _ensure_document_depth(instance)
+        ensure_document_depth(instance, max_depth=MAX_DOCUMENT_DEPTH)
     except (
         UnsupportedYamlAliasError,
         ValueError,
@@ -653,8 +631,8 @@ def parse_and_validate_pytorch_run_report_content(
     """한 번 읽은 JSON PyTorch CPU 실행 보고서를 검증한다."""
 
     try:
-        instance = loads_finite_json(content, object_pairs_hook=_unique_json_object)
-        _ensure_document_depth(instance)
+        instance = loads_finite_json(content, object_pairs_hook=unique_json_object)
+        ensure_document_depth(instance, max_depth=MAX_DOCUMENT_DEPTH)
     except ValueError as error:
         return None, ValidationReport(
             checked_items=0,

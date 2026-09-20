@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
-from kodfc.timestamps import parse_rfc3339
+from kodfc.timestamps import instant_follows_date, instant_precedes_date, parse_rfc3339
 
 
 @pytest.mark.parametrize(
@@ -42,3 +42,29 @@ def test_parse_rfc3339_rejects_invalid_or_timezone_free_values_without_raising(
     value: object,
 ) -> None:
     assert parse_rfc3339(value) is None
+
+
+def _instant(value: str) -> datetime:
+    parsed = parse_rfc3339(value)
+    assert parsed is not None
+    return parsed
+
+
+def test_same_instant_written_in_utc_and_kst_is_not_before_the_kst_date() -> None:
+    # 2026-07-31T15:30Z와 2026-08-01T00:30+09:00은 같은 순간이다.
+    day = date(2026, 8, 1)
+
+    assert not instant_precedes_date(_instant("2026-07-31T15:30:00Z"), day)
+    assert not instant_precedes_date(_instant("2026-08-01T00:30:00+09:00"), day)
+
+
+def test_instant_is_compared_by_its_kst_calendar_date() -> None:
+    day = date(2026, 8, 1)
+
+    # KST로 7월 31일 19시는 8월 1일 snapshot보다 앞선다.
+    assert instant_precedes_date(_instant("2026-07-31T10:00:00Z"), day)
+    assert not instant_precedes_date(_instant("2026-08-02T00:00:00Z"), day)
+    # KST로 8월 2일 00시 30분은 8월 1일 검토일보다 뒤다.
+    assert instant_follows_date(_instant("2026-08-01T15:30:00Z"), day)
+    assert not instant_follows_date(_instant("2026-08-01T23:59:59+09:00"), day)
+    assert not instant_follows_date(_instant("2026-08-01T14:59:59Z"), day)
