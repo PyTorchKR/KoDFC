@@ -1,0 +1,192 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+@AGENTS.md
+
+`AGENTS.md` (imported above) is the authoritative rule set for scope, language, dataset/security
+rules, and catalog/card rules. Read it before changing anything. This file adds commands and
+architecture that are not written down there.
+
+## Commands
+
+Python 3.12+ managed with `uv`. The project root is the directory containing `pyproject.toml`.
+
+```bash
+uv sync --all-groups                      # install dev dependencies
+uv run ruff check .                       # lint
+uv run ruff format --check .              # format check (drop --check to apply)
+uv run mypy                               # strict type check of src/kodfc
+uv run pytest                             # full suite (~30-40s)
+uv run pytest tests/test_catalog.py -k search   # single file / single test
+uv lock --check                           # CI fails if uv.lock drifts from pyproject.toml
+```
+
+All four of ruff check, ruff format, mypy, and pytest must pass before handing off a change.
+CI additionally enforces `--cov=kodfc --cov-branch --cov-fail-under=80` on Linux/macOS ×
+Python 3.12/3.13.
+
+Repository-data checks against the real `catalog/`, `cards/`, `acceptance/`, and `evidence/`
+trees. CI runs the `repository` and `evidence` commands; the per-file `validate` commands are
+for local use:
+
+```bash
+uv run kodfc catalog validate catalog/datasets.jsonl
+uv run kodfc card validate cards/<source>/<dataset-id>.yaml
+uv run kodfc repository status --repository-root .    # cross-file integrity
+uv run kodfc repository audit --repository-root .     # acceptance counts
+uv run kodfc evidence status --repository-root .
+uv run kodfc evidence remote-ci --repository-root .
+```
+
+PyTorch example tests in `tests/pytorch/` are skipped unless torch is installed:
+
+```bash
+uv sync --all-groups --extra pytorch
+uv run --extra pytorch pytest tests/pytorch
+```
+
+Release artifact checks (see `docs/release-checklist.md`):
+
+```bash
+uv build --no-build-isolation --offline
+uv run --frozen python scripts/release_artifacts.py checksums write --dist-dir dist
+uv run --frozen python scripts/release_artifacts.py checksums verify --dist-dir dist
+uv run --frozen python scripts/release_artifacts.py wheel inspect --dist-dir dist
+uv run --frozen python scripts/release_artifacts.py sdist inspect --dist-dir dist
+```
+
+Validation-path performance changes are measured before and after with
+`uv run python benchmarks/benchmark_validation.py`.
+
+## Architecture
+
+KODFC is a validator and read-only query layer over data files that live in this same repository.
+The Python package in `src/kodfc` never fetches from the network and never writes into the
+repository trees it validates.
+
+### Data files vs. code
+
+- `schemas/*.schema.json` are the source of truth for every document type. They sit at the repo
+  root and are force-included into the wheel as `kodfc/schemas`. `schema_store.py` reads the
+  packaged copy first and falls back to the source tree. A new schema must be registered in
+  `SCHEMA_FILES` there; `kodfc schema show` and the MCP `get_schema` tool take their choices
+  from that mapping.
+- `catalog/datasets.jsonl` plus `sources.yaml` and `taxonomy.yaml`, `cards/<source>/*.yaml`,
+  `acceptance/records.jsonl`, and `evidence/program/*` are the validated data. Several of these
+  are fixed paths hard-coded as `*_PATH` constants in the validators.
+- Tests that read the real repository (`tests/test_golden_repository.py`, the audit and readiness
+  tests) assert invariants, not current counts, so adding a catalog entry or recording the first
+  acceptance does not break them. Keep it that way: never pin real-repository counts in a test.
+
+### Entry points
+
+- `kodfc` runs `cli.main`. `cli.py` is one argparse tree built in `_build_parser`, with one
+  `_handler(args) -> int` per subcommand. Handlers import their implementation modules inside
+  the function body so CLI startup stays light. `KODFCError` is the only exception turned into
+  a user message, and it exits with code 2.
+- `cli_parser.KoreanArgumentParser` rewrites argparse usage errors into Korean and deliberately
+  never echoes the user's input or absolute paths. New custom parser errors must be added to its
+  allowlists or they collapse into a generic message.
+- `kodfc-mcp` runs `mcp_server.main`. The MCP server is a thin wrapper that exposes six read-only
+  tools, resources, and one prompt on top of `DatasetCatalogService`. It requires an explicit
+  `--repository-root` or `KODFC_REPOSITORY_ROOT` and must not gain profiling, evidence, or
+  write capabilities.
+- `kodfc/__init__.py` exposes the public API lazily through `__getattr__`. A new public name
+  needs three edits there: the `TYPE_CHECKING` import, `__all__`, and `_LAZY_EXPORTS`.
+  `tests/test_public_api_surface.py` pins `__all__` as a versioned snapshot and checks that every
+  export resolves.
+
+### Validation layers
+
+`validation.py` parses and validates catalog, card, profile-report, and PyTorch-run-report
+documents. Each validator runs JSON Schema first and then semantic checks that the schema cannot
+express: duplicate JSON/YAML keys, YAML aliases, document depth, non-finite numbers
+(`json_safety.py`), public URL safety (`urls.py`), and repository-relative artifact
+paths (`artifact_paths.py`). Cross-field invariants live in `profile_invariants.py` and
+`pytorch_run_invariants.py` and are shared by the code that generates a report and the code
+that imports one, so both boundaries enforce the same rules.
+
+### Repository service
+
+`repository.py` holds `RepositoryConfig` and `DatasetCatalogService`, the single read-only
+service behind both the `kodfc repository *` commands and the MCP server. It opens files through
+directory file descriptors with no-follow flags, enforces size and count limits, and re-checks
+file identity after reading, which is how path escape and symlink swaps are blocked. Keep new
+file access inside these helpers rather than using plain `Path.read_text` on repository content.
+
+### Collection and profiling pipelines
+
+- `collectors/` is an offline pipeline: adapters (`adapters.py`, plus the fixed-format
+  `aihub.py` and `nia_aihub_catalog.py`) produce raw records, `normalize.py` maps them to catalog
+  entries with deterministic IDs from `ids.py`, and `pipeline.py` applies schema and duplicate
+  checks. `collector_workflow.py` owns the file I/O around it. Output status is always `draft`
+  and access or usage conditions are never inferred.
+- `profilers/local.py` is a deterministic read-only profiler confined to `--allowed-root`.
+  `profile_output.py` renders JSON, YAML, or Markdown, hashes label values and column names by
+  default, and refuses to overwrite existing output or write inside the analyzed directory.
+- `card_template.py` and `catalog_links.py` generate a `metadata`-level card draft and link it
+  into a new catalog file without clobbering the original.
+
+### Acceptance and evidence stack
+
+This is the largest part of the codebase and is layered bottom-up:
+
+1. `acceptance.py` defines the decision model. Each check is `passed`, `failed`, or
+   `not_verifiable`, and automated reviewer identities are rejected.
+2. `acceptance_records.py` reads the human-approval ledger, `artifact_audit.py` statically
+   audits profile and PyTorch artifacts linked from cards, and `execution_evidence.py`
+   cross-checks reproducibility and CPU-run evidence against local Git objects through
+   `git_evidence.py`. `DatasetCatalogService.audit_repository()` composes these into
+   `kodfc repository audit`, which reports structural validity separately from accepted counts.
+3. `program_evidence.py`, `release_evidence.py`, `remote_ci.py`, and `analysis_candidates.py`
+   validate the fixed ledgers under `evidence/program/`. A missing ledger file is a valid
+   zero-record result, not an error. New ledger validators reuse `load_evidence_ledger` and the
+   `check_*` helpers exported at the bottom of `program_evidence.py`.
+4. `roadmap_readiness.py` re-runs all of the above and cross-checks IDs, commits, and
+   fingerprints for the monthly gates. It exits 1 when a gate is not ready.
+
+The real evidence ledgers do not exist yet, so `kodfc evidence readiness` currently reports
+not ready by design. Evidence and acceptance records are human declarations reviewed in pull
+requests. Never generate them to make a gate pass, and never promote a catalog or card status
+without the matching acceptance record in the same change. Git ancestry checks need full
+history, which is why CI checks out with `fetch-depth: 0`.
+
+### Shared low-level modules
+
+The evidence validators used to carry private copies of the same helpers. Reuse these instead
+of adding another copy:
+
+- `secure_io.py`: no-follow descriptor reads of fixed repository paths and `stat_identity`.
+  Directories compare by device and inode only, because an unrelated new entry changes a
+  directory's mtime and size.
+- `json_safety.py`: finite-number JSON loading, `iter_jsonl_lines` (never `str.splitlines()`,
+  which also splits on U+2028 inside valid JSON strings), duplicate-key and depth checks.
+- `identities.py`: the single rule for automated versus human reviewer identities and for
+  comparing two identities.
+- `urls.py`: public URL safety. `collectors/urls.py` is only a shim that converts its error
+  into the collectors' `NormalizationError`.
+- `timestamps.py`: strict RFC 3339 parsing. Date-only fields are KST calendar dates, and an
+  instant is converted to KST before it is compared with one.
+- `roadmap_plan.py`: the support-period months, cumulative minimums, and final targets. The
+  package version comes from `kodfc.__version__`; do not hard-code `0.1.0` in new code.
+
+### Release tooling
+
+`src/kodfc/release_artifacts.py` is intentionally standard-library only with no `kodfc` imports.
+`scripts/release_artifacts.py` loads it by file path so it runs without the package installed.
+Keep it that way when editing it.
+
+### Tests
+
+`tests/conftest.py` provides a `repository_root` fixture that builds a temporary KODFC repository
+from `tests/fixtures/` plus the real `sources.yaml` and `taxonomy.yaml`. Use it for service, CLI,
+and MCP tests instead of pointing at the real tree. Fixtures must be synthetic, and files used as
+adapter fixtures carry `.synthetic.` in their name. `tests/test_pytorch_optional_dependency.py`
+enforces that `torch` stays out of the core dependencies.
+
+## Further reading
+
+`docs/schema-v0.1.md` covers field rules, `docs/acceptance-audit.md`,
+`docs/program-evidence.md`, and `docs/roadmap-readiness.md` cover the evidence stack,
+`docs/mcp-preview.md` covers the MCP boundary, and `docs/roadmap-status.md` holds current counts.
