@@ -1,6 +1,6 @@
 # AIHub 71565 합성 CPU 로더
 
-이 디렉터리는 AIHub의 [표 정보 질의응답 데이터 공개 구조](https://www.aihub.or.kr/aihubdata/data/view.do?currMenu=115&dataSetSn=71565&topMenu=100)를 축약해 만든 PyTorch 예제입니다. `fixture.synthetic.json`의 표·질문·답변은 모두 이 저장소를 위해 새로 만든 합성 값이며 AIHub 원본, 경량 샘플 또는 승인 데이터를 포함하지 않습니다.
+이 디렉터리는 AIHub의 [표 정보 질의응답 데이터 공개 구조](https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=71565)를 축약해 만든 PyTorch 예제입니다. `fixture.synthetic.json`의 표·질문·답변은 모두 이 저장소를 위해 새로 만든 합성 값이며 AIHub 원본, 경량 샘플 또는 승인 데이터를 포함하지 않습니다.
 
 공개 구조의 `Dataset`, `data`, `paragraphs`, `table_title`, `qas`, `is_impossible`, `answer.answer_start`, `answer.text`를 반영합니다. 답변 가능은 label 0, 응답 불가는 label 1로 매핑합니다. 이 이진 label은 데이터 품질 점수나 순위가 아닙니다.
 

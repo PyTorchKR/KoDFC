@@ -1,6 +1,6 @@
 # AIHub 569 합성 CPU 로더
 
-이 디렉터리는 AIHub의 [행정 문서 대상 기계독해 데이터 공개 구조](https://www.aihub.or.kr/aihubdata/data/view.do?aihubDataSe=data&currMenu=115&dataSetSn=569&topMenu=100)를 축약해 만든 PyTorch 예제입니다. `fixture.synthetic.json`의 문서·질문·답변은 모두 이 저장소를 위해 새로 만든 합성 값이며 AIHub 원본, 경량 샘플 또는 승인 데이터를 포함하지 않습니다.
+이 디렉터리는 AIHub의 [행정 문서 대상 기계독해 데이터 공개 구조](https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=569)를 축약해 만든 PyTorch 예제입니다. `fixture.synthetic.json`의 문서·질문·답변은 모두 이 저장소를 위해 새로 만든 합성 값이며 AIHub 원본, 경량 샘플 또는 승인 데이터를 포함하지 않습니다.
 
 공개 구조의 `Dataset`, `data`, `paragraphs`, `qas`, `qa_type`, `answer`를 반영합니다. 구조표의
 `answer` object와 실제 공개 JSON 예시의 scalar `answers` object 중 하나를 받을 수 있지만
