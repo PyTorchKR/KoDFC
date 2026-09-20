@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.1/analysis-candidate-record.schema.json",
+  "title": "KODFC Analysis Candidate Record v0.1",
+  "description": "실제 로컬 분석 후보와 공개 대체 후보의 접근·이용 조건을 catalog commit에 묶어 기록합니다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "candidate_id",
+    "target_gate",
+    "dataset_id",
+    "fallback_dataset_id",
+    "catalog_commit_sha",
+    "access_review",
+    "fallback_review",
+    "review"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri-reference"
+    },
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "candidate_id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "target_gate": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+    },
+    "dataset_id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "fallback_dataset_id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "catalog_commit_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "access_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "분석 후보의 접근·이용 조건을 공식 출처에서 확인한 기록",
+      "required": [
+        "checked_on",
+        "access_type",
+        "conditions_url",
+        "summary",
+        "local_access"
+      ],
+      "properties": {
+        "checked_on": {
+          "type": "string",
+          "format": "date"
+        },
+        "access_type": {
+          "enum": [
+            "open",
+            "registration_required",
+            "application_required",
+            "approval_required",
+            "restricted",
+            "unknown"
+          ]
+        },
+        "conditions_url": {
+          "$ref": "#/$defs/public_url"
+        },
+        "summary": {
+          "$ref": "#/$defs/non_empty_text"
+        },
+        "local_access": {
+          "enum": [
+            "confirmed",
+            "application_submitted",
+            "not_started"
+          ],
+          "description": "적법한 로컬 접근 경로의 현재 상태"
+        }
+      }
+    },
+    "fallback_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "접근 지연 시 사용할 공개 대체 후보의 조건을 확인한 기록",
+      "required": [
+        "checked_on",
+        "access_type",
+        "conditions_url",
+        "summary"
+      ],
+      "properties": {
+        "checked_on": {
+          "type": "string",
+          "format": "date"
+        },
+        "access_type": {
+          "enum": [
+            "open",
+            "registration_required",
+            "application_required",
+            "approval_required",
+            "restricted",
+            "unknown"
+          ]
+        },
+        "conditions_url": {
+          "$ref": "#/$defs/public_url"
+        },
+        "summary": {
+          "$ref": "#/$defs/non_empty_text"
+        }
+      }
+    },
+    "review": {
+      "$ref": "#/$defs/review"
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+    },
+    "non_empty_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "identity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "public_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 4096
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reviewer",
+        "owner",
+        "reviewed_at",
+        "pull_request_url"
+      ],
+      "properties": {
+        "reviewer": {
+          "$ref": "#/$defs/identity"
+        },
+        "owner": {
+          "$ref": "#/$defs/identity"
+        },
+        "reviewed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "pull_request_url": {
+          "$ref": "#/$defs/public_url"
+        }
+      }
+    }
+  }
+}

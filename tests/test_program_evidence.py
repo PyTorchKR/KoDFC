@@ -1067,8 +1067,8 @@ def test_duplicate_record_identity_and_command_result_mismatch_are_rejected(
     assert "중복" in messages
 
 
-# 아직 구현되지 않은 gate 계약 테스트. 파일을 추가하면 이 집합에서 빼야 한다.
-PLANNED_GATE_TEST_PATHS = frozenset({"tests/test_analysis_candidates.py"})
+# 아직 구현되지 않은 gate 계약 테스트. 지금은 없다. 새 계약을 먼저 선언할 때만 여기에 적는다.
+PLANNED_GATE_TEST_PATHS: frozenset[str] = frozenset()
 
 
 def test_canonical_gate_commands_only_reference_existing_or_declared_planned_tests() -> None:

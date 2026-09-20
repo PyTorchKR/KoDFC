@@ -1865,3 +1865,10 @@ def _read_repository_file(
     )
     issue = None if message is None else ValidationIssue(location=relative_path, message=message)
     return present, payload, issue
+
+
+# 다른 고정 ledger validator(예: ``analysis_candidates``)가 같은 읽기·검증 규칙을 재사용한다.
+load_evidence_ledger = _load_jsonl_records
+check_human_identity = _check_human
+check_public_url = _check_public_url
+check_pull_request_url = _check_pull_request_url

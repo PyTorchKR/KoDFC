@@ -318,6 +318,14 @@ def _evidence_status(args: argparse.Namespace) -> int:
     return 0 if report.is_valid else 1
 
 
+def _analysis_candidates_status(args: argparse.Namespace) -> int:
+    from kodfc.analysis_candidates import validate_analysis_candidates
+
+    report = validate_analysis_candidates(Path(cast(str, args.repository_root)))
+    print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
+    return 0 if report.is_valid else 1
+
+
 def _remote_ci_status(args: argparse.Namespace) -> int:
     from kodfc.remote_ci import validate_remote_ci_matrix
 
@@ -657,6 +665,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_repository_root(evidence_status)
     evidence_status.set_defaults(handler=_evidence_status)
+
+    evidence_candidates = evidence_commands.add_parser(
+        "candidates",
+        help="실제 분석 후보와 공개 대체 후보의 접근·이용 조건 ledger 확인",
+    )
+    _add_repository_root(evidence_candidates)
+    evidence_candidates.set_defaults(handler=_analysis_candidates_status)
 
     evidence_remote_ci = evidence_commands.add_parser(
         "remote-ci",

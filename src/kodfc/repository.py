@@ -715,6 +715,17 @@ class DatasetCatalogService:
             raise KODFCError(f"SCHEMA_NOT_FOUND: name은 {choices} 중 하나여야 합니다.")
         return copy.deepcopy(load_schema(name))
 
+    def dataset_access_types(self) -> dict[str, str | None]:
+        """모든 dataset_id의 카탈로그 ``access.type``을 돌려준다.
+
+        검색 결과 수 제한 없이 전체 ID를 대조해야 하는 ledger validator가 쓴다.
+        """
+
+        return {
+            dataset_id: _nested_text(entry, "access", "type")
+            for dataset_id, entry in self._index.items()
+        }
+
     def get_taxonomy(self) -> dict[str, Any]:
         """출처, 도메인, 모달리티와 태스크 분류체계를 반환한다."""
 

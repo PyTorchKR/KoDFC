@@ -81,6 +81,7 @@ _REQUIRED_SDIST_FILES = frozenset(
         "schemas/pytorch-run-report.schema.json",
         "schemas/release-publication-record.schema.json",
         "schemas/remote-ci-matrix-record.schema.json",
+        "schemas/analysis-candidate-record.schema.json",
         "scripts/release_artifacts.py",
         "scripts/smoke_installed_mcp.py",
         "src/kodfc/release_artifacts.py",
@@ -120,6 +121,7 @@ _REQUIRED_WHEEL_FILES = frozenset(
         "kodfc/schemas/pytorch-run-report.schema.json",
         "kodfc/schemas/release-publication-record.schema.json",
         "kodfc/schemas/remote-ci-matrix-record.schema.json",
+        "kodfc/schemas/analysis-candidate-record.schema.json",
     }
 )
 

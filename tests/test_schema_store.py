@@ -17,6 +17,7 @@ def test_available_schemas_are_stable() -> None:
         "monthly-gate-manifest",
         "release-publication-record",
         "remote-ci-matrix-record",
+        "analysis-candidate-record",
     )
 
 

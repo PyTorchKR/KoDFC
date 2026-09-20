@@ -15,6 +15,7 @@
 | `monthly-gates.jsonl` | `monthly-gate-manifest` | 월별 owner·명령 결과·누적 인정 수량 |
 | `release-publications.jsonl` | `release-publication-record` | tag 대상 commit·matrix·배포 파일·독립 승인 |
 | `remote-ci-matrix.json` | `remote-ci-matrix-record` | 동일 commit의 정확한 4-cell 원격 CI와 사람 승인 |
+| `analysis-candidates.jsonl` | `analysis-candidate-record` | 실제 분석 후보와 공개 대체 후보의 접근·이용 조건 확인 |
 
 실제 근거가 생긴 뒤 JSONL은 한 줄에 JSON 객체 하나를, 원격 matrix는 단일 JSON 객체를
 기록합니다. 파일 경로나

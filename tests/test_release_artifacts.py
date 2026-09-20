@@ -36,6 +36,7 @@ INTEGRATED_SDIST_REQUIRED = {
     "schemas/pytorch-run-report.schema.json",
     "schemas/release-publication-record.schema.json",
     "schemas/remote-ci-matrix-record.schema.json",
+    "schemas/analysis-candidate-record.schema.json",
     "src/kodfc/release_artifacts.py",
     "src/kodfc/release_evidence.py",
     "src/kodfc/evidence_references.py",
@@ -88,6 +89,7 @@ INTEGRATED_WHEEL_REQUIRED = {
     "kodfc/schemas/pytorch-run-report.schema.json",
     "kodfc/schemas/release-publication-record.schema.json",
     "kodfc/schemas/remote-ci-matrix-record.schema.json",
+    "kodfc/schemas/analysis-candidate-record.schema.json",
 }
 WHEEL_REQUIRED = {
     "kodfc/__init__.py",

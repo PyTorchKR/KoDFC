@@ -44,6 +44,34 @@ fixture를 통과한 구현은 **승인 후보**일 뿐이며 실제 사람 reco
 경로·SHA가 모두 같으면 같은 승인 증거를 복제한 것으로 거부합니다. 의미 중복이 한 건이라도
 있으면 해당 ledger 전체의 `accepted_count`는 0입니다.
 
+## 분석 후보 record
+
+8월 gate는 9월에 분석할 실제 데이터셋 후보마다 적법한 로컬 접근 경로와, 승인이 늦어질 때 쓸 공개
+대체 후보를 요구합니다. 이 선언은 위 네 파일과 별도인 선택 ledger
+`evidence/program/analysis-candidates.jsonl`에 기록하고 다음 명령으로 검증합니다.
+
+```bash
+uv run kodfc schema show analysis-candidate-record
+uv run kodfc evidence candidates --repository-root .
+```
+
+파일이 없으면 오류가 아니라 후보 0건입니다. 한 record는 다음을 모두 만족해야 인정됩니다.
+
+- `dataset_id`와 `fallback_dataset_id`가 현재 카탈로그에 있고 서로 다릅니다.
+- 두 review의 `access_type`이 현재 카탈로그의 `access.type`과 같습니다. validator는 접근 조건을
+  추론하지 않고 카탈로그에 기록된 값과의 일치만 확인합니다.
+- 대체 후보의 `access_type`은 승인 절차 없이 확보할 수 있는 `open` 또는
+  `registration_required`입니다.
+- `conditions_url`은 인증정보가 없는 공개 HTTP(S) URL입니다.
+- `catalog_commit_sha`가 로컬 Git에 실재하는 commit입니다.
+- reviewer와 owner가 자동화 식별자가 아니고, 검토 근거가 PR 또는 MR URL이며, `reviewed_at`이
+  두 `checked_on` 날짜보다 빠르지 않습니다.
+- 같은 `dataset_id`와 `target_gate` 조합은 한 번만 셉니다.
+
+출력의 `is_ready`는 서로 다른 분석 후보가 2건 이상일 때 참입니다. 종료 코드는 ledger의 유효성만
+반영하며 월별 readiness의 누적 수량에는 들어가지 않습니다. `local_access`가 `confirmed`가 아닌
+후보도 기록할 수 있지만, 승인 전의 제한 데이터를 우회해 확보하면 안 됩니다.
+
 ## 외부 사용자 validation session
 
 `schemas/external-user-session.schema.json`은 다음 정보를 요구합니다.
@@ -71,7 +99,8 @@ shell 연산자, 명령 치환과 `uv run` 기록은 거부합니다. 고정 문
 [clean-room 튜토리얼](end-to-end-tutorial.md)에 있습니다.
 
 participant,
-reviewer와 owner에 bot·automation·Codex 같은 자동화 식별자를 사용할 수 없습니다. 스키마의
+reviewer와 owner에 bot·automation·Codex·Claude·Copilot 같은 자동화 식별자를 사용할 수 없습니다.
+판정 규칙은 acceptance record와 같은 `kodfc.identities`를 씁니다. 스키마의
 `relationship` 선언만으로 독립성을 인증하지 않으므로 evidence URL과 실제 session 기록을 PR에서
 확인해야 합니다.
 `session_id`만 바꾸거나 participant identity의 대소문자만 바꾼 복제를 세지 않습니다. session
