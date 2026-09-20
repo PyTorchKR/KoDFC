@@ -104,3 +104,22 @@ def test_mcp_parser_uses_same_safe_korean_integer_error(
     assert output.err.startswith("사용법: kodfc-mcp ")
     assert "인수 --max-results: 정수가 필요합니다." in output.err
     assert hidden_value not in output.err
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [["--help"], ["catalog", "--help"], ["repository", "search", "--help"]],
+)
+def test_help_screens_use_korean_fixed_text(
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(arguments)
+
+    output = capsys.readouterr().out
+    assert exit_info.value.code == 0
+    assert output.startswith("사용법: kodfc")
+    assert "이 도움말을 보여 주고 종료합니다." in output
+    for english in ("usage:", "positional arguments", "options:", "show this help message"):
+        assert english not in output

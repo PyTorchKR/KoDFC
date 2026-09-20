@@ -382,7 +382,12 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="kodfc",
         description="한국 공공 AI 데이터셋 카탈로그와 Fitness Card를 관리합니다.",
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+        help="버전을 출력하고 종료합니다.",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     schema = commands.add_parser("schema", help="스키마 조회")

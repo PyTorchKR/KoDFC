@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import Never
+from typing import Any, Never
 
 _REQUIRED_PREFIX = "the following arguments are required: "
 _ARGUMENT_PREFIX = "argument "
@@ -20,7 +20,33 @@ _SAFE_ARGUMENT_DETAILS = frozenset(
 
 
 class KoreanArgumentParser(argparse.ArgumentParser):
-    """argparse 사용법 오류를 원래 입력값 없이 한국어로 출력한다."""
+    """argparse 사용법 오류와 도움말의 고정 문구를 한국어로 출력한다.
+
+    오류에는 원래 입력값을 다시 출력하지 않는다. 하위 명령 parser도 같은 class로 만들어지므로
+    ``--help`` 화면의 머리말과 기본 옵션 설명이 모든 명령에서 한국어로 나온다.
+    """
+
+    def __init__(self, *, add_help: bool = True, **kwargs: Any) -> None:
+        # argparse의 하위 parser 생성도 keyword 인수만 쓴다.
+        super().__init__(add_help=False, **kwargs)
+        self._positionals.title = "위치 인수"
+        self._optionals.title = "옵션"
+        if add_help:
+            self.add_argument(
+                "-h",
+                "--help",
+                action="help",
+                default=argparse.SUPPRESS,
+                help="이 도움말을 보여 주고 종료합니다.",
+            )
+
+    def format_help(self) -> str:
+        """도움말 첫 줄의 ``usage:``도 한국어 머리말로 바꾼다."""
+
+        text = super().format_help()
+        if text.startswith("usage: "):
+            return f"사용법: {text.removeprefix('usage: ')}"
+        return text
 
     def format_usage(self) -> str:
         """기본 사용법 머리말을 한국어로 반환한다."""
