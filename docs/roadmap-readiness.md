@@ -21,7 +21,9 @@ uv run kodfc evidence readiness --repository-root .
 `requested_gate_ready`를 추가하고, 그 월 gate의 준비 여부를 종료 코드로 반환합니다. 옵션을
 생략하면 11월 최종 목표 전체를 종료 코드로 판정하는 기존 동작을 유지합니다. CI는
 `monthly-gates.jsonl`이 생긴 PR부터 7월 월별 판정을 실행하고 Git ancestry 검사용 전체 history를
-checkout합니다.
+checkout합니다. readiness는 증명 commit 시점의 판정이므로, CI는 해당 변경이
+`monthly-gates.jsonl`을 고친 경우에만 판정 실패를 CI 실패로 취급합니다. 그 뒤의 일반 commit에서는
+최신 manifest의 audit 지문과 source 상태가 달라지는 것이 정상이어서 결과만 기록합니다.
 
 ## 원격 CI matrix
 
@@ -64,8 +66,8 @@ URL 형식과 프로젝트 일치는 로컬에서 검사하지만 URL을 열어 
 
 최신 manifest의 audit SHA-256은 현재 `repository audit`의 결정적 JSON과 같아야 합니다.
 최신 manifest와 원격 matrix의 commit SHA도 같아야 하며, 11월 gate에서는 같은 commit의
-검증된 `v0.1.0` release publication이 추가로 필요합니다. release validator가 포함되지 않은
-설치본에서는 release 수량을 보수적으로 0으로 둡니다.
+검증된 `v0.1.0` release publication이 추가로 필요합니다. readiness는 원격 matrix를 한 번만 읽어
+release 검증과 gate 판정에 같은 snapshot을 씁니다.
 
 manifest는 대상 commit을 자기 자신 안에 넣을 수 없으므로 대상 source commit 뒤의 별도 증거
 commit에 기록합니다. readiness는 대상 commit이 로컬에 실제로 존재하고 현재 HEAD의 조상이며,

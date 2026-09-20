@@ -63,7 +63,20 @@ jobs:
 
       - name: 7월 gate readiness 검사
         if: ${{ hashFiles('evidence/program/monthly-gates.jsonl') != '' }}
-        run: uv run kodfc evidence readiness --repository-root . --month 2026-07
+        shell: bash
+        run: |
+          # readiness는 증명 commit 시점의 판정입니다. 그 뒤의 일반 commit에서는 최신 manifest의
+          # audit 지문과 source 상태가 달라지는 것이 정상이므로, 이 변경이 monthly gate ledger를
+          # 고친 경우에만 실패를 CI 실패로 취급하고 그 밖에는 결과만 기록합니다.
+          # push는 이전 HEAD부터, PR은 base부터 비교해 여러 commit 중 하나만 ledger를 고쳐도 잡는다.
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then base="HEAD^"; fi
+          if git diff --name-only "$base" HEAD | grep -qx 'evidence/program/monthly-gates.jsonl'; then
+            uv run kodfc evidence readiness --repository-root . --month 2026-07
+          else
+            uv run kodfc evidence readiness --repository-root . --month 2026-07 \
+              || echo "monthly gate ledger를 바꾸지 않은 commit이므로 readiness 결과는 참고용입니다."
+          fi
 
       - name: 배포 아티팩트 빌드
         run: uv build --no-build-isolation --offline
