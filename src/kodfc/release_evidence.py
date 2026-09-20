@@ -83,7 +83,6 @@ MAX_PATH_DEPTH: Final = 32
 MAX_GIT_OUTPUT_BYTES: Final = 1024 * 1024
 
 _PATH_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,254}$")
-_HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _AUTOMATION_IDENTITY_TOKENS: Final = frozenset(
     {
         "agent",
@@ -468,7 +467,6 @@ def _validate_release_record_structure(
         record["repository_url"],
         location=f"{location}:repository_url",
         kind="repository",
-        tag=tag,
         issues=issues,
     )
     for field, kind in (("tag_url", "tag"), ("release_url", "release")):
@@ -476,7 +474,6 @@ def _validate_release_record_structure(
             record[field],
             location=f"{location}:{field}",
             kind=kind,
-            tag=tag,
             issues=issues,
         )
         if repository_parts is not None and candidate_parts is not None:
@@ -507,7 +504,6 @@ def _validate_release_record_structure(
         approval["pull_request_url"],
         location=f"{location}:approval.pull_request_url",
         kind="review",
-        tag=tag,
         issues=issues,
     )
     if approval_url is not None and not reference_matches_repository(
@@ -916,7 +912,6 @@ def _verify_sdist_source_snapshot(
 
     try:
         service = DatasetCatalogService(RepositoryConfig(repository_root=extracted_root))
-        structural_status = service.validate_repository()
         audit = service.audit_repository()
     except (KODFCError, OSError, ValueError):
         return (
@@ -925,7 +920,7 @@ def _verify_sdist_source_snapshot(
                 message="게시 sdist의 catalog·card·profile 구조 검증에 실패했습니다.",
             ),
         )
-    if not structural_status.is_valid or not audit.is_valid:
+    if not audit.is_valid:
         return (
             ValidationIssue(
                 location=f"{location}:artifacts.sdist",
@@ -1166,7 +1161,6 @@ def _check_release_url(
     *,
     location: str,
     kind: str,
-    tag: str,
     issues: list[ValidationIssue],
 ) -> SplitResult | None:
     if not isinstance(value, str):

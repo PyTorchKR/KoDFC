@@ -8,40 +8,17 @@ import sys
 from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from kodfc import __version__
-from kodfc.card_template import (
-    attach_profile_report_to_draft,
-    create_card_draft,
-    default_card_path,
-    write_card_draft,
-)
-from kodfc.catalog import load_catalog, search_catalog
-from kodfc.catalog_links import link_card_in_catalog
 from kodfc.cli_parser import KoreanArgumentParser
-from kodfc.collector_workflow import (
-    CollectionWorkflowResult,
-    collect_aihub_snapshot_from_file,
-    collect_from_files,
-    collect_nia_aihub_catalog_from_file,
-    write_catalog_jsonl,
-)
-from kodfc.collectors import AIHubSnapshotFormat
 from kodfc.errors import KODFCError
-from kodfc.profile_output import (
-    ProfileOutputFormat,
-    render_profile,
-    write_profile_output,
-)
-from kodfc.profilers import ProfileConfig, profile_path
-from kodfc.program_evidence import validate_program_evidence
-from kodfc.release_evidence import validate_release_evidence
-from kodfc.remote_ci import validate_remote_ci_matrix
-from kodfc.repository import DatasetCatalogService, RepositoryConfig
-from kodfc.roadmap_readiness import evaluate_roadmap_readiness
 from kodfc.schema_store import available_schemas, schema_text
-from kodfc.validation import ValidationReport, validate_card_file, validate_catalog_file
+
+if TYPE_CHECKING:
+    from kodfc.collector_workflow import CollectionWorkflowResult
+    from kodfc.repository import DatasetCatalogService
+    from kodfc.validation import ValidationReport
 
 CommandHandler = Callable[[argparse.Namespace], int]
 
@@ -69,11 +46,15 @@ def _schema_show(args: argparse.Namespace) -> int:
 
 
 def _catalog_validate(args: argparse.Namespace) -> int:
+    from kodfc.validation import validate_catalog_file
+
     path = Path(cast(str, args.path))
     return _print_report(validate_catalog_file(path), label=str(path))
 
 
 def _catalog_search(args: argparse.Namespace) -> int:
+    from kodfc.catalog import load_catalog, search_catalog
+
     path = Path(cast(str, args.path))
     entries = load_catalog(path)
     matches = search_catalog(
@@ -91,6 +72,8 @@ def _catalog_search(args: argparse.Namespace) -> int:
 
 
 def _catalog_collect(args: argparse.Namespace) -> int:
+    from kodfc.collector_workflow import collect_from_files
+
     result = collect_from_files(
         Path(cast(str, args.input)),
         Path(cast(str, args.config)),
@@ -104,6 +87,9 @@ def _catalog_collect(args: argparse.Namespace) -> int:
 
 
 def _catalog_collect_aihub(args: argparse.Namespace) -> int:
+    from kodfc.collector_workflow import collect_aihub_snapshot_from_file
+    from kodfc.collectors import AIHubSnapshotFormat
+
     result = collect_aihub_snapshot_from_file(
         Path(cast(str, args.input)),
         input_format=cast(AIHubSnapshotFormat, args.input_format),
@@ -117,6 +103,8 @@ def _catalog_collect_aihub(args: argparse.Namespace) -> int:
 
 
 def _catalog_collect_nia_aihub(args: argparse.Namespace) -> int:
+    from kodfc.collector_workflow import collect_nia_aihub_catalog_from_file
+
     result = collect_nia_aihub_catalog_from_file(
         Path(cast(str, args.input)),
         collected_at=cast(date, args.collected_at),
@@ -130,6 +118,8 @@ def _catalog_collect_nia_aihub(args: argparse.Namespace) -> int:
 
 
 def _catalog_link_card(args: argparse.Namespace) -> int:
+    from kodfc.catalog_links import link_card_in_catalog
+
     output = Path(cast(str, args.output))
     link_card_in_catalog(
         Path(cast(str, args.path)),
@@ -159,17 +149,28 @@ def _emit_collection_result(
     if output is None:
         print(result.jsonl, end="")
     else:
+        from kodfc.collector_workflow import write_catalog_jsonl
+
         write_catalog_jsonl(Path(output), result.jsonl)
         print(f"수집 결과: {len(result.entries)}개 항목", file=sys.stderr)
     return 0
 
 
 def _card_validate(args: argparse.Namespace) -> int:
+    from kodfc.validation import validate_card_file
+
     path = Path(cast(str, args.path))
     return _print_report(validate_card_file(path), label=str(path))
 
 
 def _card_init(args: argparse.Namespace) -> int:
+    from kodfc.card_template import (
+        attach_profile_report_to_draft,
+        create_card_draft,
+        default_card_path,
+        write_card_draft,
+    )
+
     service = _repository_service(args)
     entry = service.get_dataset(cast(str, args.dataset_id))
     draft = create_card_draft(
@@ -197,6 +198,9 @@ def _card_init(args: argparse.Namespace) -> int:
 
 
 def _profile(args: argparse.Namespace) -> int:
+    from kodfc.profile_output import ProfileOutputFormat, render_profile, write_profile_output
+    from kodfc.profilers import ProfileConfig, profile_path
+
     sample_size = cast(int, args.sample_size)
     configured_label_limit = cast(int | None, args.max_label_values)
     max_label_values = (
@@ -248,6 +252,8 @@ def _profile(args: argparse.Namespace) -> int:
 
 
 def _repository_service(args: argparse.Namespace) -> DatasetCatalogService:
+    from kodfc.repository import DatasetCatalogService, RepositoryConfig
+
     return DatasetCatalogService(
         RepositoryConfig(
             repository_root=Path(cast(str, args.repository_root)),
@@ -296,18 +302,24 @@ def _repository_get_card(args: argparse.Namespace) -> int:
 
 
 def _evidence_status(args: argparse.Namespace) -> int:
+    from kodfc.program_evidence import validate_program_evidence
+
     report = validate_program_evidence(Path(cast(str, args.repository_root)))
     print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
     return 0 if report.is_valid else 1
 
 
 def _remote_ci_status(args: argparse.Namespace) -> int:
+    from kodfc.remote_ci import validate_remote_ci_matrix
+
     report = validate_remote_ci_matrix(Path(cast(str, args.repository_root)))
     print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
     return 0 if report.is_valid else 1
 
 
 def _release_evidence_status(args: argparse.Namespace) -> int:
+    from kodfc.release_evidence import validate_release_evidence
+
     report = validate_release_evidence(Path(cast(str, args.repository_root)))
     print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
     if cast(bool, args.strict_publication):
@@ -316,6 +328,8 @@ def _release_evidence_status(args: argparse.Namespace) -> int:
 
 
 def _roadmap_readiness(args: argparse.Namespace) -> int:
+    from kodfc.roadmap_readiness import evaluate_roadmap_readiness
+
     report = evaluate_roadmap_readiness(Path(cast(str, args.repository_root)))
     payload = report.as_dict()
     requested_month = cast(str | None, args.month)
@@ -333,6 +347,7 @@ def _roadmap_readiness(args: argparse.Namespace) -> int:
 
 def _mcp_serve(args: argparse.Namespace) -> int:
     from kodfc.mcp_server import run_mcp_server
+    from kodfc.repository import RepositoryConfig
 
     config = RepositoryConfig(
         repository_root=Path(cast(str, args.repository_root)),

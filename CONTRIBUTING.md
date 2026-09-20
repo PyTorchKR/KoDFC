@@ -18,6 +18,17 @@ uv run mypy
 
 코드를 수정한 뒤에는 위 네 가지 검사를 모두 통과해야 합니다.
 
+## 성능 벤치마크
+
+검증 경로의 성능 변경은 같은 머신에서 다음 표준 라이브러리 벤치마크를 변경 전후로
+실행합니다. 결과 JSON의 중앙값과 처리량을 함께 기록하세요.
+
+```bash
+uv run python benchmarks/benchmark_validation.py
+```
+
+입력 크기와 반복 횟수는 `--catalog-size`, `--card-count`, `--rounds`로 조정할 수 있습니다.
+
 ## 기여 유형
 
 - 카탈로그에 새로운 데이터셋 등록

@@ -449,6 +449,7 @@ class DatasetCatalogService:
         self,
         *,
         _card_snapshots: dict[str, CardFileSnapshot] | None = None,
+        _parsed_cards: dict[str, dict[str, Any]] | None = None,
     ) -> RepositoryReport:
         """연결된 카드와 연결되지 않은 카드 파일의 무결성을 모두 검사한다."""
 
@@ -480,6 +481,12 @@ class DatasetCatalogService:
                 )
                 continue
 
+            if (
+                _parsed_cards is not None
+                and isinstance(document, dict)
+                and document.get("dataset_id") == dataset_id
+            ):
+                _parsed_cards[dataset_id] = cast(dict[str, Any], document)
             if not report.is_valid:
                 issues.append(
                     ValidationIssue(
@@ -563,7 +570,11 @@ class DatasetCatalogService:
         """
 
         card_snapshots: dict[str, CardFileSnapshot] = {}
-        structural_status = self.validate_repository(_card_snapshots=card_snapshots)
+        parsed_cards: dict[str, dict[str, Any]] = {}
+        structural_status = self.validate_repository(
+            _card_snapshots=card_snapshots,
+            _parsed_cards=parsed_cards,
+        )
         acceptance_records = load_acceptance_records(
             self.root,
             known_dataset_ids=set(self._index),
@@ -598,14 +609,9 @@ class DatasetCatalogService:
             if card_snapshot is None:
                 repository_integrity = False
             else:
-                snapshot, suffix, path_parts = card_snapshot
-                document, card_report = parse_and_validate_card_content(
-                    snapshot.content,
-                    suffix=suffix,
-                )
-                if isinstance(document, dict) and document.get("dataset_id") == dataset_id:
-                    card = cast(dict[str, Any], document)
-                if not card_report.is_valid or card is None:
+                snapshot, _suffix, path_parts = card_snapshot
+                card = parsed_cards.get(dataset_id)
+                if card is None:
                     repository_integrity = False
 
             card_record_verified = acceptance_records.fitness_card_verified(dataset_id, card)

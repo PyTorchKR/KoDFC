@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema.protocols import Validator
 from yaml.nodes import MappingNode, Node, SequenceNode
 
 from kodfc.artifact_paths import PROFILE_SUFFIXES, PYTORCH_SUFFIXES, inspect_artifact_path
@@ -71,14 +73,21 @@ def _validate_instance(
     schema_name: str,
     prefix: str = "",
 ) -> list[ValidationIssue]:
-    validator = Draft202012Validator(load_schema(schema_name), format_checker=FormatChecker())
+    validator = _schema_validator(schema_name)
     issues: list[ValidationIssue] = []
-    for error in sorted(validator.iter_errors(instance), key=lambda item: list(item.path)):
+    for error in sorted(
+        validator.iter_errors(cast(Any, instance)), key=lambda item: list(item.path)
+    ):
         location = _format_path(error.path)
         if prefix:
             location = f"{prefix}:{location}"
         issues.append(ValidationIssue(location=location, message=error.message))
     return issues
+
+
+@cache
+def _schema_validator(schema_name: str) -> Validator:
+    return Draft202012Validator(load_schema(schema_name), format_checker=FormatChecker())
 
 
 def _read_text_limited(path: Path, *, max_bytes: int) -> str:
@@ -324,10 +333,16 @@ def load_yaml_document(
     """중복 키와 YAML alias를 거부하며 YAML 문서를 읽는다."""
 
     yaml_content = content if content is not None else _read_text_limited(path, max_bytes=max_bytes)
-    yaml_node = yaml.compose(yaml_content)
-    if yaml_node is not None:
-        _ensure_unique_yaml_keys(yaml_node)
-    document = cast(object, yaml.safe_load(yaml_content))
+    loader: Any = yaml.SafeLoader(yaml_content)
+    try:
+        yaml_node = loader.get_single_node()
+        if yaml_node is None:
+            document = None
+        else:
+            _ensure_unique_yaml_keys(yaml_node)
+            document = cast(object, loader.construct_document(yaml_node))
+    finally:
+        loader.dispose()
     _ensure_document_depth(document)
     ensure_finite_numbers(document)
     return document

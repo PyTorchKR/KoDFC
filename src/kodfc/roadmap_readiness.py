@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -247,7 +246,14 @@ def evaluate_roadmap_readiness(repository_root: Path) -> RoadmapReadinessReport:
     audit_sha256 = _canonical_sha256(audit_payload)
     program = validate_program_evidence(repository_root)
     remote_ci = validate_remote_ci_matrix(repository_root)
-    release = _load_release_evidence(repository_root)
+    release_report = program.release_publications
+    release = _ReleaseEvidenceSummary(
+        validator_available=True,
+        is_valid=release_report.is_valid,
+        accepted_count=release_report.accepted_count,
+        accepted_commits=release_report.accepted_commits,
+        report=release_report.as_dict(),
+    )
     actual_ids, final_targets = _actual_evidence_sets(
         service,
         audit,
@@ -638,34 +644,3 @@ def _canonical_sha256(value: Mapping[str, Any]) -> str:
         separators=(",", ":"),
     ).encode("utf-8")
     return f"sha256:{hashlib.sha256(payload).hexdigest()}"
-
-
-def _load_release_evidence(repository_root: Path) -> _ReleaseEvidenceSummary:
-    """release-evidence 기능이 함께 설치된 경우에만 고정 ledger를 합산한다."""
-
-    try:
-        module = importlib.import_module("kodfc.release_evidence")
-    except ModuleNotFoundError as error:
-        if error.name != "kodfc.release_evidence":
-            raise
-        return _ReleaseEvidenceSummary(False, True, 0, (), None)
-    validator = getattr(module, "validate_release_evidence", None)
-    if not callable(validator):
-        return _ReleaseEvidenceSummary(True, False, 0, (), None)
-    report = validator(repository_root)
-    accepted_count = getattr(report, "accepted_count", 0)
-    accepted_commits = getattr(report, "accepted_commits", ())
-    is_valid = getattr(report, "is_valid", False)
-    serialized = report.as_dict() if callable(getattr(report, "as_dict", None)) else None
-    return _ReleaseEvidenceSummary(
-        validator_available=True,
-        is_valid=is_valid is True,
-        accepted_count=(accepted_count if isinstance(accepted_count, int) else 0),
-        accepted_commits=(
-            tuple(sorted(item for item in accepted_commits if isinstance(item, str)))
-            if isinstance(accepted_commits, Sequence)
-            and not isinstance(accepted_commits, (str, bytes))
-            else ()
-        ),
-        report=(serialized if isinstance(serialized, Mapping) else None),
-    )

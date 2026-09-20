@@ -377,7 +377,7 @@ def test_readiness_cli_can_return_requested_month_gate_status(
         gates=(SimpleNamespace(month="2026-07", ready=True),),
     )
     monkeypatch.setattr(
-        "kodfc.cli.evaluate_roadmap_readiness",
+        "kodfc.roadmap_readiness.evaluate_roadmap_readiness",
         lambda _: fake_report,
     )
 

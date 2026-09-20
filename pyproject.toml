@@ -69,7 +69,6 @@ include = [
   "/catalog",
   "/cards",
   "/docs",
-  "/evidence",
   "/examples",
   "/evidence",
   "/reports",
