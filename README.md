@@ -14,6 +14,18 @@ KODFC는 데이터셋에 단일 점수나 순위를 부여하지 않습니다. �
 > acceptance를 뜻하지 않습니다. 최신 수량과 증거는 [로드맵 구현 상태](docs/roadmap-status.md)를
 > 확인하세요.
 
+프로젝트 목적을 다시 검토하기 위한 자료는
+[기존 설계 현황과 재설계 검토 기준](docs/existing-design-review.md),
+[국내 공개데이터의 메타데이터·접근·외부 공개 조건 검토](docs/dataset-rights-review.md),
+[공개데이터 갱신·로컬 분석·에이전트 MCP 로드맵 조정안](docs/mcp-workflow-roadmap.md)에
+정리되어 있습니다. 조정안은 주기적 변경 확인, 허용된 다운로드·분석, 메타데이터 갱신과
+에이전트용 스킬을 새 제품의 핵심 흐름으로 제안합니다. 아래 기능 목록과 MCP 범위는
+현재 구현을 설명합니다.
+
+사용자가 해결하려는 문제와 데이터의 요구조건을 대조하는 기능은
+[문제별 Fitness 분석 설계](docs/problem-fitness-assessment.md)에 정리했습니다.
+현재 카드의 활용 후보·근거를 확장하는 제안이며, 해당 분석 도구는 아직 구현되지 않았습니다.
+
 ## 주요 기능
 
 - 여러 국내 데이터 제공처의 메타데이터를 공통 형식으로 관리하는 카탈로그
@@ -103,6 +115,7 @@ kodfc repository get --repository-root <path> <dataset-id>
 kodfc repository card --repository-root <path> <dataset-id>
 kodfc evidence status --repository-root <path>
 kodfc evidence remote-ci --repository-root <path>
+kodfc evidence release --repository-root <path> [--strict-publication]
 kodfc evidence readiness --repository-root <path> [--month 2026-07|2026-08|2026-09|2026-10|2026-11]
 kodfc mcp serve --repository-root <path>
 ```
