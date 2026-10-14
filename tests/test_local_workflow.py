@@ -160,12 +160,22 @@ def test_cli_lifecycle_and_no_implicit_authorization(
     assert json.loads(capsys.readouterr().out)["result_available_locally"]
 
 
-def test_real_stdio_agent_plans_then_runs_locally(repository_root: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("preceding_matches", [0, 50, 100])
+def test_real_stdio_agent_plans_then_runs_locally(
+    repository_root: Path, tmp_path: Path, preceding_matches: int
+) -> None:
     import asyncio
     import runpy
 
     agent = runpy.run_path(str(Path(__file__).parents[1] / "scripts/poc_workflow_agent.py"))
     entry = json.loads((repository_root / "catalog/datasets.jsonl").read_text())
+    entries = [
+        entry | {"dataset_id": f"{entry['dataset_id']}-{index}", "card_path": None}
+        for index in range(preceding_matches)
+    ]
+    (repository_root / "catalog/datasets.jsonl").write_text(
+        "".join(json.dumps(item) + "\n" for item in [*entries, entry])
+    )
     document = load_input_contract(FIXTURES / "contract.synthetic.json").to_document()
     document["dataset_id"] = entry["dataset_id"]
     document["source"] = {key: entry["source"][key] for key in document["source"]}

@@ -43,17 +43,25 @@ async def run(
         status = await client.call_tool("get_catalog_status")
         if status.is_error or not (status.structured_content or {}).get("is_valid"):
             raise KODFCError("WORKFLOW_MCP_INVALID: 카탈로그 검증에 실패했습니다.")
-        found = await client.call_tool(
-            "search_datasets",
-            {"query": contract.dataset_id, "source": contract.source_id, "limit": 50},
-        )
-        if (
-            found.is_error
-            or not found.structured_content
-            or contract.dataset_id
-            not in {item["dataset_id"] for item in found.structured_content["items"]}
-        ):
-            raise KODFCError("WORKFLOW_DATASET_NOT_FOUND: 계약의 항목을 검색할 수 없습니다.")
+        offset = 0
+        while True:
+            found = await client.call_tool(
+                "search_datasets",
+                {
+                    "query": contract.dataset_id,
+                    "source": contract.source_id,
+                    "offset": offset,
+                    "limit": 50,
+                },
+            )
+            if found.is_error or not found.structured_content:
+                raise KODFCError("WORKFLOW_DATASET_NOT_FOUND: 계약의 항목을 검색할 수 없습니다.")
+            page = found.structured_content
+            if contract.dataset_id in {item["dataset_id"] for item in page["items"]}:
+                break
+            offset += len(page["items"])
+            if not page["items"] or offset >= page["total"]:
+                raise KODFCError("WORKFLOW_DATASET_NOT_FOUND: 계약의 항목을 검색할 수 없습니다.")
         detail = await client.call_tool("get_dataset", {"dataset_id": contract.dataset_id})
         if detail.is_error or not detail.structured_content:
             raise KODFCError("WORKFLOW_MCP_INVALID: 출처 근거를 조회할 수 없습니다.")

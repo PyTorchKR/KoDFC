@@ -40,7 +40,11 @@ def validate_cpu_contract(document: object) -> dict[str, Any]:
         or value["training_rows"] >= value["expected_rows"]
     ):
         raise KODFCError("CPU_CONTRACT_INVALID: 입력 열과 학습·평가 분할을 확인하세요.")
-    return dict(value)
+    return {
+        **value,
+        "expected_rows": int(value["expected_rows"]),
+        "training_rows": int(value["training_rows"]),
+    }
 
 
 def evaluate_cpu_baseline(data: bytes, contract: object) -> dict[str, Any]:

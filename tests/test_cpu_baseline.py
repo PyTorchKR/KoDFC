@@ -37,6 +37,21 @@ def test_holdout_does_not_change_fit() -> None:
     assert changed["fitness"] == "not_assessed" and not changed["units_verified"]
 
 
+def test_integer_valued_json_numbers_are_normalized_after_validation() -> None:
+    contract = CONTRACT | {"expected_rows": 5.0, "training_rows": 3.0}
+    normalized = validate_cpu_contract(contract)
+    assert type(normalized["expected_rows"]) is int
+    assert type(normalized["training_rows"]) is int
+    assert evaluate_cpu_baseline(DATA, contract) == evaluate_cpu_baseline(DATA, CONTRACT)
+
+
+@pytest.mark.parametrize("field", ["expected_rows", "training_rows"])
+@pytest.mark.parametrize("value", [3.5, True, "3"])
+def test_row_counts_are_not_coerced_before_validation(field: str, value: object) -> None:
+    with pytest.raises(KODFCError, match="CPU_CONTRACT_INVALID"):
+        validate_cpu_contract(CONTRACT | {field: value})
+
+
 @pytest.mark.parametrize(
     "data",
     [

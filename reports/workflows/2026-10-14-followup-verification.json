@@ -1,0 +1,66 @@
+{
+  "schema_version": "1.0",
+  "verified_at": "2026-10-14T04:12:08.416294+00:00",
+  "scope": "F09/F10 follow-up corrections; local checks, no data acquisition",
+  "source_base_commit": "481fa5642d99249a562c815a5656bbf91b2b9951",
+  "checked_files": [
+    {
+      "path": "src/kodfc/cpu_baseline.py",
+      "sha256": "9c3d8f275c84d2bbccd49255ba7797836f71464d5007cf0e7a379f7a7da2a32a"
+    },
+    {
+      "path": "scripts/poc_workflow_agent.py",
+      "sha256": "50d5453c8cde1e19b2815471f083478ac51d20fefbbc36888866f83b96997554"
+    },
+    {
+      "path": "tests/test_cpu_baseline.py",
+      "sha256": "4d95f57aa096012c01706499c22717b13b7476b014dae14e3de08eac004970ee"
+    },
+    {
+      "path": "tests/test_local_workflow.py",
+      "sha256": "e4ac96b5091e79e391a486cb100d97870d33e75c074efa9d58163dc2d1c71adc"
+    }
+  ],
+  "corrections": [
+    "Normalize schema-valid integer-valued CPU row counts after validation.",
+    "Search every required MCP result page before declaring an exact dataset ID absent."
+  ],
+  "regressions": [
+    "CPU 5.0/3.0 row counts execute identically to integer counts; fractional, boolean, and string counts remain invalid.",
+    "Actual stdio workflow planning and local execution pass with 0, 50, and 100 preceding substring matches."
+  ],
+  "checks": {
+    "uv_sync_all_groups": "passed_offline",
+    "ruff_check": "passed",
+    "ruff_format": {
+      "status": "passed",
+      "files": 166
+    },
+    "mypy": {
+      "status": "passed",
+      "source_files": 55
+    },
+    "pytest": {
+      "passed": 968,
+      "skipped": 2,
+      "elapsed_seconds": 43.56,
+      "skip_reason": "Optional torch dependency is not installed."
+    },
+    "catalog": {
+      "valid": true,
+      "records": 3
+    },
+    "cards": {
+      "valid": true,
+      "count": 2
+    },
+    "repository": {
+      "is_valid": true,
+      "issue_count": 0
+    }
+  },
+  "package_verification": "The fd30df8 package evidence remains historical; rebuild for this patch is pending.",
+  "F02_status": "running; full acquisition, retry, integration and MCP verification pending",
+  "goal_complete": false,
+  "raw_dataset_values_included": false
+}
