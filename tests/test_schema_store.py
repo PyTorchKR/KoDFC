@@ -10,6 +10,8 @@ def test_available_schemas_are_stable() -> None:
         "catalog",
         "fitness-card",
         "profile-report",
+        "local-input",
+        "cpu-baseline",
         "pytorch-run-report",
         "acceptance-record",
         "adapter-approval-record",

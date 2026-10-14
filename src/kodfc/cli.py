@@ -362,10 +362,47 @@ def _roadmap_readiness(args: argparse.Namespace) -> int:
     return 0 if requested_gate_ready else 1
 
 
+def _workflow(args: argparse.Namespace) -> int:
+    from kodfc.cpu_baseline import load_cpu_contract
+    from kodfc.local_input import load_input_contract
+    from kodfc.local_workflow import LocalWorkflow
+
+    workflow = LocalWorkflow(Path(args.job_root))
+    if args.workflow_command == "plan":
+        contract = load_input_contract(Path(args.contract))
+        entry = _repository_service(args).get_dataset(contract.dataset_id)
+        model = load_cpu_contract(Path(args.model_contract)) if args.model_contract else None
+        result = workflow.plan(
+            contract,
+            allowed_root=Path(args.allowed_root),
+            catalog_entry=entry,
+            model_contract=model,
+        )
+    elif args.workflow_command == "run":
+        result = workflow.run(args.job_id, authorized=args.allow_local_processing)
+    else:
+        actions = {
+            "status": workflow.status,
+            "cancel": workflow.cancel,
+            "retry": workflow.retry,
+        }
+        result = actions[args.workflow_command](args.job_id)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 1 if result["status"] == "failed" else 0
+
+
 def _mcp_serve(args: argparse.Namespace) -> int:
+    from kodfc.inventory_index import InventoryIndexConfig
     from kodfc.mcp_server import run_mcp_server
 
-    run_mcp_server(_repository_config(args))
+    if args.inventory_index:
+        try:
+            config = InventoryIndexConfig(Path(args.inventory_index), args.max_results)
+        except ValueError as error:
+            raise KODFCError(f"INVALID_MAX_RESULTS: {error}") from None
+        run_mcp_server(config)
+    else:
+        run_mcp_server(_repository_config(args))
     return 0
 
 
@@ -709,10 +746,45 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     evidence_readiness.set_defaults(handler=_roadmap_readiness)
 
+    workflow = commands.add_parser("workflow", help="별도 로컬 프로파일·CPU 작업·취소·재시도")
+    workflow_commands = workflow.add_subparsers(dest="workflow_command", required=True)
+    for command, help_text in (
+        ("plan", "입력 파일을 읽지 않고 작업 계획"),
+        ("run", "허용한 로컬 프로파일 또는 CPU 작업 실행"),
+        ("status", "경로·원문을 제외한 작업 상태"),
+        ("cancel", "작업 취소 또는 결과 게시 취소 요청"),
+        ("retry", "종료·실패 작업을 다시 계획"),
+    ):
+        action = workflow_commands.add_parser(command, help=help_text)
+        action.add_argument(
+            "--job-root", required=True, help="입력 루트 밖의 전용 비공개 작업 폴더"
+        )
+        action.set_defaults(handler=_workflow)
+        if command == "plan":
+            _add_repository_root(action)
+            action.add_argument("--contract", required=True, help="확보한 입력의 로컬 JSON 계약")
+            action.add_argument("--model-contract", help="CPU 실행용 JSON 계약; 생략 시 프로파일")
+            action.add_argument("--allowed-root", required=True, help="명시적으로 허용한 입력 폴더")
+        else:
+            action.add_argument("--job-id", required=True, help="plan이 반환한 작업 ID")
+        if command == "run":
+            action.add_argument(
+                "--allow-local-processing",
+                action="store_true",
+                required=True,
+                help="이 입력·작업을 로컬에서 처리할 권한을 확인한 경우에만 지정",
+            )
+
     mcp = commands.add_parser("mcp", help="읽기 전용 MCP 실험판")
     mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)
     mcp_serve = mcp_commands.add_parser("serve", help="로컬 stdio MCP 서버 실행")
-    _add_repository_root(mcp_serve)
+    mcp_location = mcp_serve.add_mutually_exclusive_group(required=True)
+    mcp_location.add_argument(
+        "--repository-root", help="catalog/와 cards/가 있는 KODFC 저장소 루트"
+    )
+    mcp_location.add_argument(
+        "--inventory-index", help="완료 manifest가 있는 로컬 수집 색인 디렉터리"
+    )
     mcp_serve.add_argument("--max-results", type=int, default=50)
     mcp_serve.set_defaults(handler=_mcp_serve)
 

@@ -12,7 +12,747 @@ sources:
     name: 서울 열린데이터광장
     homepage: https://data.seoul.go.kr/
     kind: local_public_data_portal
+  - id: busan-open-data
+    name: 부산 Big-데이터웨이브
+    homepage: https://data.busan.go.kr/
+    kind: local_public_data_portal
   - id: community
     name: 커뮤니티 추천 공개 데이터셋
     homepage: https://github.com/PyTorchKorea
     kind: community_curated
+  - id: mafra-open-data
+    name: 농식품 공공데이터 포털
+    homepage: https://data.mafra.go.kr/
+    kind: public_data_portal
+  - id: kisti-aida
+    name: KISTI 인공지능 데이터 공유·활용 서비스 AIDA
+    homepage: https://aida.kisti.re.kr/
+    kind: public_ai_dataset_portal
+  - id: kli-corpus
+    name: 국립국어원 모두의 말뭉치
+    homepage: https://kli.korean.go.kr/main/requestMain.do
+    kind: public_ai_dataset_portal
+  - id: kosis
+    name: KOSIS 국가통계포털
+    homepage: https://kosis.kr/
+    kind: statistics_portal
+  - id: incheon-open-data
+    name: 인천데이터포털
+    homepage: https://www.incheon.go.kr/data
+    kind: local_public_data_portal
+  - id: jeju-data-hub
+    name: 제주데이터허브
+    homepage: https://www.jejudatahub.net/
+    kind: local_public_data_portal
+  - id: data-go-kr-linked
+    name: 공공데이터포털 연계 목록
+    homepage: https://www.data.go.kr/tcs/dss/selectDataSetList.do?dType=LINKED
+    kind: public_data_portal
+  - id: mdis
+    name: MDIS 마이크로데이터 통합서비스
+    homepage: https://mdis.mods.go.kr/
+    kind: statistics_portal
+  - id: kma-catalog
+    name: 기상자료개방포털 데이터 카탈로그
+    homepage: https://data.kma.go.kr/
+    kind: public_data_portal
+  - id: gyeongnam-open-data
+    name: 경상남도 빅데이터허브플랫폼
+    homepage: https://bigdata.gyeongnam.go.kr/
+    kind: local_public_data_portal
+  - id: vworld
+    name: 브이월드 통합 공간정보 다운로드
+    homepage: https://www.vworld.kr/
+    kind: public_data_portal
+  - id: kgeop-dataset-catalog
+    name: K-GeoP 공간정보 데이터셋 목록
+    homepage: https://kgeop.go.kr/exmn/list/dset/getListView.do
+    kind: public_metadata_registry
+  - id: kgeop-layer-catalog
+    name: K-GeoP 공간정보 레이어 목록
+    homepage: https://kgeop.go.kr/exmn/list/lyr/getListView.do
+    kind: public_metadata_registry
+  - id: vadahub
+    name: 해양수산 빅데이터 플랫폼
+    homepage: https://www.vadahub.go.kr/
+    kind: public_data_portal
+  - id: environment-bigdata
+    name: 환경 빅데이터 플랫폼
+    homepage: https://www.bigdata-environment.kr/
+    kind: public_data_portal
+  - id: culture-open-data
+    name: 문화공공데이터광장
+    homepage: https://www.culture.go.kr/data/
+    kind: public_data_portal
+  - id: jeonbuk-open-data
+    name: 전북 데이터 허브
+    homepage: https://www.bigdatahub.go.kr/
+    kind: local_public_data_portal
+  - id: fire-bigdata
+    name: 소방안전 빅데이터 플랫폼
+    homepage: https://www.bigdata-119.kr/
+    kind: public_data_portal
+  - id: smartfarm-korea
+    name: 스마트팜코리아
+    homepage: https://www.smartfarmkorea.net/
+    kind: public_data_portal
+  - id: transport-bigdata
+    name: 교통 빅데이터 플랫폼
+    homepage: https://www.bigdata-transportation.kr/
+    kind: public_data_portal
+  - id: lifelog-bigdata
+    name: 라이프로그 빅데이터 플랫폼
+    homepage: https://bigdata-lifelog.kr/portal
+    kind: public_data_portal
+  - id: cancer-bigdata
+    name: 암 빅데이터 플랫폼 공개 테이블 현황
+    homepage: https://www.bigdata-cancer.kr/
+    kind: public_data_portal
+  - id: one-window
+    name: 원윈도우 국가데이터통합플랫폼
+    homepage: https://www.data1window.kr/
+    kind: public_data_portal
+  - id: culture-bigdata
+    name: 문화 빅데이터 플랫폼
+    homepage: https://www.bigdata-culture.kr/
+    kind: public_data_portal
+  - id: daegu-open-data
+    name: 대구 D-데이터허브
+    homepage: https://data.daegu.go.kr/open/data/dataList.do
+    kind: local_public_data_portal
+  - id: datacite-kr-public
+    name: DataCite KISTI·KIGAM 공개 DOI 등록 목록
+    homepage: https://api.datacite.org/dois?provider-id=kisti,ogcd
+    kind: public_metadata_registry
+  - id: kbds-bioproject
+    name: 국가바이오데이터스테이션 BioProject 공개 프로젝트 목록
+    homepage: https://kbds.re.kr/
+    kind: public_metadata_registry
+  - id: kbds-marketplace
+    name: K-BDS 바이오 마켓플레이스 공개 데이터셋 목록
+    homepage: https://marketplace.kbds.re.kr/
+    kind: public_data_portal
+  - id: ecobank-public
+    name: 국립생태원 EcoBank 데이터 공개현황
+    homepage: https://www.nie-ecobank.kr/cmmn/Index.do?lang=ko
+    kind: public_data_portal
+  - id: ecobank-doi
+    name: 국립생태원 EcoBank DOI발행자료 목록
+    homepage: https://www.nie-ecobank.kr/rdm/rsrchdoi/selectRsrchDtaListVw.do
+    kind: research_data_portal
+  - id: enara-indicators
+    name: e-나라지표
+    homepage: https://www.index.go.kr/
+    kind: public_data_portal
+  - id: national-development-indicators
+    name: 국가발전지표
+    homepage: https://www.index.go.kr/
+    kind: public_data_portal
+  - id: neis-open-data
+    name: 나이스 교육정보 개방 포털
+    homepage: https://open.neis.go.kr/
+    kind: public_data_portal
+  - id: ulsan-open-data
+    name: 울산광역시 데이터포털
+    homepage: https://data.ulsan.go.kr/
+    kind: local_public_data_portal
+  - id: nl-aiocr
+    name: 국립중앙도서관 공유서재
+    homepage: https://nl.go.kr/aiocr/
+    kind: public_ai_dataset_portal
+  - id: fairdata
+    name: 공정위 데이터포털
+    homepage: https://www.fairdata.go.kr/ext/index.do
+    kind: public_data_portal
+  - id: openfiscal-data
+    name: 열린재정
+    homepage: https://www.openfiscaldata.go.kr/op/ko/index
+    kind: public_data_portal
+  - id: rda-data
+    name: 농업기술 데이터 플랫폼
+    homepage: https://adp.rda.go.kr/
+    kind: public_data_portal
+  - id: ktdb
+    name: 국가교통DB
+    homepage: https://www.ktdb.go.kr/
+    kind: public_data_portal
+  - id: kwater-open-data
+    name: K-water 공공데이터 개방포털
+    homepage: https://opendata.kwater.or.kr/
+    kind: public_data_portal
+  - id: kipris-plus
+    name: KIPRIS Plus 지식재산정보 활용 서비스
+    homepage: https://plus.kipris.or.kr/
+    kind: public_data_portal
+  - id: kpx-epsis
+    name: 전력거래소 전력통계정보시스템
+    homepage: https://epsis.kpx.or.kr/
+    kind: public_data_portal
+  - id: lh-compas
+    name: LH COMPAS
+    homepage: https://compas.lh.or.kr/
+    kind: public_data_portal
+  - id: mfds-data
+    name: 식의약 데이터 포털
+    homepage: https://data.mfds.go.kr/
+    kind: public_data_portal
+  - id: tasis-stats
+    name: 국세통계포털 TASIS
+    homepage: https://tasis.nts.go.kr/
+    kind: public_data_portal
+  - id: khs-digital
+    name: 국가유산 디지털 서비스
+    homepage: https://digital.khs.go.kr/
+    kind: public_data_portal
+  - id: ibs-climate-data
+    name: IBS 기후물리연구단 Climate Data
+    homepage: https://climatedata.ibs.re.kr/
+    kind: public_data_portal
+  - id: kriss-srd
+    name: 국가참조표준센터
+    homepage: https://www.srd.re.kr/
+    kind: public_data_portal
+  - id: cheongju-transport
+    name: 청주교통 빅데이터 플랫폼
+    homepage: https://tdata.cheongju.go.kr/
+    kind: public_data_portal
+  - id: coast-bigdata
+    name: 연안 빅데이터 플랫폼
+    homepage: https://www.bigdata-coast.kr/
+    kind: public_data_portal
+  - id: molit-stats
+    name: 국토교통부 통계누리
+    homepage: https://stat.molit.go.kr/portal/main/portalMain.do
+    kind: statistics_portal
+  - id: hwaseong-dataro
+    name: 화성 데이터로
+    homepage: https://data.hscity.go.kr/external/dataList/dataListView.do
+    kind: local_public_data_portal
+  - id: kesis-energy
+    name: 국가에너지통계 종합정보시스템 KESIS
+    homepage: https://kesis.keei.re.kr/
+    kind: statistics_portal
+  - id: sgis-thematic
+    name: SGIS 통계주제도
+    homepage: https://sgis.mods.go.kr/
+    kind: statistics_portal
+  - id: kstat-metadata
+    name: K-stat 통계설명자료
+    homepage: https://www.k-stat.go.kr/metasvc/main
+    kind: statistics_portal
+  - id: wamis-water
+    name: 국가수자원관리종합정보시스템 WAMIS
+    homepage: https://www.wamis.go.kr/
+    kind: public_data_portal
+  - id: goyang-statistics
+    name: 고양 통계연보 DB
+    homepage: https://www.goyang.go.kr/bigdata/statsanlrptList/statsanlrptList.do?selected=2
+    kind: local_public_data_portal
+  - id: foodsafety-data
+    name: 식품안전나라 데이터활용서비스
+    homepage: https://www.foodsafetykorea.go.kr/apiMain.do
+    kind: public_data_portal
+  - id: moel-laborstat
+    name: 고용노동통계조사 통계목록
+    homepage: https://laborstat.moel.go.kr/
+    kind: statistics_portal
+  - id: khoa-badanuri
+    name: 바다누리 해양정보 오픈API 목록
+    homepage: https://www.khoa.go.kr/oceandata/main.do
+    kind: public_data_portal
+  - id: anyang-api-guides
+    name: 안양시 Open API 서비스 목록
+    homepage: https://www.anyang.go.kr/main/selectBbsNttList.do?bbsNo=1824&key=4347
+    kind: local_public_data_portal
+  - id: kwdi-gsis
+    name: 성인지통계시스템 GSIS
+    homepage: https://gsis.kwdi.re.kr/
+    kind: statistics_portal
+  - id: nyj-open-data
+    name: 남양주시 데이터 통합 플랫폼 공공데이터 목록
+    homepage: https://data.nyj.go.kr/
+    kind: local_public_data_portal
+  - id: chuncheon-statistics
+    name: 춘천시통계 통계자료검색
+    homepage: https://www.chuncheon.go.kr/statistics/search/search-statistics/
+    kind: statistics_portal
+  - id: seoul-bigdata-campus
+    name: 서울특별시 빅데이터 캠퍼스
+    homepage: https://bigdata.seoul.go.kr/
+    kind: local_public_data_portal
+  - id: yangsan-openapi
+    name: 양산시 OpenAPI 목록
+    homepage: https://www.yangsan.go.kr/portal/contents.do?mid=0411050000
+    kind: local_public_data_portal
+  - id: istans-industry
+    name: 산업통계분석시스템 ISTANS
+    homepage: https://www.istans.or.kr/main.html
+    kind: statistics_portal
+  - id: istans-topics
+    name: 산업통계분석시스템 ISTANS 주제별 통계
+    homepage: https://www.istans.or.kr/main.html
+    kind: statistics_portal
+  - id: yongin-statistics
+    name: 용인시 통계연보 DB
+    homepage: https://www.yongin.go.kr/estat/index.do
+    kind: statistics_portal
+  - id: istans-international
+    name: 산업통계분석시스템 ISTANS 국제 통계
+    homepage: https://www.istans.or.kr/main.html
+    kind: statistics_portal
+  - id: ecos-key-indicators
+    name: 한국은행 ECOS 100대 통계지표
+    homepage: https://ecos.bok.or.kr/
+    kind: statistics_portal
+  - id: safetydata
+    name: 재난안전데이터 공유플랫폼
+    homepage: https://www.safetydata.go.kr/
+    kind: public_data_portal
+  - id: kfss-forest
+    name: 산림청 산림임업통계플랫폼
+    homepage: https://kfss.forest.go.kr/
+    kind: statistics_portal
+  - id: jeonju-statistics
+    name: 전주시 통계DB
+    homepage: https://openapi.jeonju.go.kr/index.jeonju?menuCd=DOM_000000709000000000
+    kind: statistics_portal
+  - id: eg-tips-statistics
+    name: EG-TIPS 100대 에너지통계 목록
+    homepage: https://tips.energy.or.kr/
+    kind: statistics_portal
+  - id: seosan-statistics
+    name: 서산시 통계DB
+    homepage: https://www.seosan.go.kr/stat/index.do
+    kind: statistics_portal
+  - id: kspo-data-map
+    name: KSPO 데이터 지도
+    homepage: https://www.kspo.or.kr/
+    kind: public_data_portal
+  - id: geumsan-statistics
+    name: 금산군 통계DB
+    homepage: https://www.geumsan.go.kr/statistics/
+    kind: statistics_portal
+  - id: hira-open-data
+    name: HIRA 보건의료빅데이터개방시스템 공공데이터 목록
+    homepage: https://opendata.hira.or.kr/
+    kind: public_data_portal
+  - id: opendart-api
+    name: 금융감독원 OpenDART API 목록
+    homepage: https://opendart.fss.or.kr/
+    kind: public_data_portal
+  - id: jeonnam-bigdata
+    name: 전라남도 빅데이터 허브
+    homepage: https://data.jeonnam.go.kr/index.do
+    kind: local_public_data_portal
+  - id: eduinfo-open-data
+    name: 지방교육재정알리미 공개 서비스 목록
+    homepage: https://www.eduinfo.go.kr/
+    kind: public_data_portal
+  - id: gangwon-statistics
+    name: 강원통계정보
+    homepage: https://stat.gwd.go.kr/gwstat
+    kind: statistics_portal
+  - id: kepco-open-api
+    name: 한국전력 전력데이터 OPEN API 안내
+    homepage: https://bigdata.kepco.co.kr/cmsmain.do?scode=S01&pcode=000493
+    kind: public_data_portal
+  - id: kipa-statistics
+    name: 한국행정연구원 통계DB
+    homepage: https://www.kipa.re.kr/html/kor/stt/stat/statDbTab.do
+    kind: statistics_portal
+  - id: kess-statistics
+    name: 교육통계서비스 KESS 통계표 목록
+    homepage: https://kess.kedi.re.kr/
+    kind: statistics_portal
+  - id: busan-statistics
+    name: 부산 Big-데이터웨이브 통계 DB
+    homepage: https://data.busan.go.kr/
+    kind: statistics_portal
+  - id: air-project-data
+    name: AIR 과제 데이터셋 공개 목록
+    homepage: https://ai4robot.github.io/datasets/
+    kind: research_data_portal
+  - id: nypi-survey-introductions
+    name: 한국청소년정책연구원 공개 조사 소개
+    homepage: https://www.nypi.re.kr/archive/mps
+    kind: research_data_portal
+  - id: klips-survey-introduction
+    name: 한국노동연구원 한국노동패널조사 소개
+    homepage: https://www.kli.re.kr/klips
+    kind: research_data_portal
+  - id: kedi-survey-introductions
+    name: 한국교육개발원 공개 조사자료 소개
+    homepage: https://www.kedi.re.kr/
+    kind: research_data_portal
+  - id: krivet-panel-introductions
+    name: 한국직업능력연구원 패널조사 소개
+    homepage: https://www.krivet.re.kr/kor/index.do
+    kind: research_data_portal
+  - id: keis-survey-catalog
+    name: 한국고용정보원 공개 조사자료 목록
+    homepage: https://survey.keis.or.kr/
+    kind: research_data_portal
+  - id: wps-survey-introduction
+    name: 한국노동연구원 사업체패널조사 소개
+    homepage: https://www.kli.re.kr/wps
+    kind: research_data_portal
+  - id: kdca-chs-introduction
+    name: 질병관리청 지역사회건강조사 원시자료 소개
+    homepage: https://chronic.kdca.go.kr/chs/main.do
+    kind: research_data_portal
+  - id: kihasa-survey-metadata
+    name: 보건복지데이터포털 공개 조사자료 메타정보
+    homepage: https://data.kihasa.re.kr/dataportal/main.html
+    kind: research_data_portal
+  - id: kreis-data-catalog
+    name: 국민연금연구원 국민노후보장패널 Data 목록
+    homepage: https://institute.nps.or.kr/ntnlolyrasrnexmn/submain/getOHBF0001M0.do?menuId=MN25000156
+    kind: research_data_portal
+  - id: knhanes-rawdata-catalog
+    name: 국민건강영양조사 공개 원시자료 목록
+    homepage: https://knhanes.kdca.go.kr/knhanes/main.do
+    kind: research_data_portal
+  - id: kicce-panel-catalog
+    name: 육아정책연구소 패널 공개 자료 목록
+    homepage: https://panel.kicce.re.kr/pskc/index.do
+    kind: research_data_portal
+  - id: klowf-file-catalog
+    name: 여성가족패널 공개 파일목록
+    homepage: https://gsis.kwdi.re.kr/klowf/portal/klowfIntroPage.do
+    kind: research_data_portal
+  - id: kwmp-file-catalog
+    name: 여성관리자패널 공개 파일목록
+    homepage: https://gsis.kwdi.re.kr/kwmp/about/kwmpIntro.do
+    kind: research_data_portal
+  - id: kdata-safe-catalog
+    name: 데이터안심구역 공개 제공데이터 목록
+    homepage: https://dsz.kdata.or.kr/svc/main/main.do
+    kind: public_data_portal
+  - id: kead-panel-introduction
+    name: 한국장애인고용공단 장애인고용패널 조사소개
+    homepage: https://www.kead.or.kr/stats/menu2/intro2.html
+    kind: research_data_portal
+  - id: kipf-panel-catalog
+    name: 한국조세재정연구원 재정패널 공개 데이터 목록
+    homepage: https://www.kipf.re.kr/panel/
+    kind: research_data_portal
+  - id: itstat-statistics
+    name: ICT 통계포털 ITSTAT 출처별 통계
+    homepage: https://www.itstat.go.kr/itstat/main.html
+    kind: statistics_portal
+  - id: kisdi-media-panel-statistics
+    name: 미디어통계포털 한국미디어패널 통계표
+    homepage: https://stat.kisdi.re.kr/main.html
+    kind: statistics_portal
+  - id: kisdi-media-statistics
+    name: 미디어통계포털 주제·기관·국가비교·해외수용자 통계
+    homepage: https://stat.kisdi.re.kr/main.html
+    kind: statistics_portal
+  - id: eis-statistics-materials
+    name: 고용행정통계 공개 통계자료 목록
+    homepage: https://eis.work24.go.kr/
+    kind: statistics_portal
+  - id: gyeongbuk-statistical-surveys
+    name: 경상북도 통계조사안내
+    homepage: https://www.gb.go.kr/Sub/open_contents/section/datastat/index.do
+    kind: statistics_portal
+  - id: k2base-statistics
+    name: KISTEP 발간통계 공개 목록
+    homepage: https://www.k2base.re.kr/
+    kind: statistics_portal
+  - id: ecos-statistical-tables
+    name: 한국은행 ECOS 일반 통계표 목록
+    homepage: https://ecos.bok.or.kr/
+    kind: statistics_portal
+  - id: chungbuk-statistical-publications
+    name: 충청북도 통계연보 발간물 목록
+    homepage: https://www.chungbuk.go.kr/stat/index.do
+    kind: statistics_portal
+  - id: chungbuk-statistical-reports
+    name: 충청북도 통계보고서 목록
+    homepage: https://www.chungbuk.go.kr/stat/index.do
+    kind: statistics_portal
+  - id: stats-data-center
+    name: 통계데이터센터 제공자료 목록
+    homepage: https://data.mods.go.kr/sbchome/index.do
+    kind: statistics_portal
+  - id: meis-documents
+    name: 해양환경정보포털 문서자료 목록
+    homepage: https://www.meis.go.kr/portal/portalIntro.do
+    kind: public_data_portal
+  - id: tourgo-survey-data
+    name: 관광지식정보시스템 공개 조사자료 목록
+    homepage: https://know.tour.go.kr/
+    kind: research_data_portal
+  - id: daejeon-statistical-reports
+    name: 대전광역시 통계자료 목록
+    homepage: https://www.daejeon.go.kr/sta/index.do
+    kind: statistics_portal
+  - id: daejeon-openlab
+    name: 대전 BIG DATA OPEN LAB 공개 상품 목록
+    homepage: https://openlab.daejeon.go.kr/
+    kind: local_public_data_portal
+  - id: daejeon-api-guides
+    name: 대전 빅데이터포털 OpenAPI 개발가이드 목록
+    homepage: https://bigdata.daejeon.go.kr/
+    kind: local_public_data_portal
+  - id: seongnam-data
+    name: 성남시 데이터활용 시스템 공개 목록
+    homepage: https://data.seongnam.go.kr/
+    kind: local_public_data_portal
+  - id: kpdc-research-data
+    name: 한국극지데이터센터 KPDC 연구 데이터 목록
+    homepage: https://kpdc.kopri.re.kr/search/
+    kind: research_data_portal
+  - id: kamp-ai
+    name: KAMP 무료·실증·지역 제조AI데이터셋 공개 목록
+    homepage: https://www.kamp-ai.kr/main
+    kind: public_ai_dataset_portal
+  - id: kamp-library
+    name: KAMP 제조데이터 라이브러리 공개 상품 목록
+    homepage: https://mdata.kamp-ai.kr/market/main
+    kind: public_ai_dataset_portal
+  - id: kamp-aisquare
+    name: KAMP AI스퀘어 제조AI 체험 설명
+    homepage: https://aisquare.kamp-ai.kr/index.ai
+    kind: public_metadata_registry
+  - id: kigam-public
+    name: 지오빅데이터 오픈플랫폼 공개 데이터 목록
+    homepage: https://data.kigam.re.kr/search
+    kind: research_data_portal
+  - id: etri-data
+    name: ETRI 기술체험 플랫폼 DATA 공개 목록
+    homepage: https://epretx.etri.re.kr/dataList?lang=ko
+    kind: public_ai_dataset_portal
+  - id: etri-model-descriptions
+    name: ETRI 기술체험 플랫폼 MODEL 공개 설명
+    homepage: https://epretx.etri.re.kr/modelList
+    kind: public_metadata_registry
+  - id: kadx-products
+    name: KADX 농식품 빅데이터 거래소 상품 목록
+    homepage: https://kadx.co.kr/opmk/frn/productList/dataMarket
+    kind: public_metadata_registry
+  - id: kadx-public-links
+    name: KADX 농식품 공공 데이터 연계 목록
+    homepage: https://kadx.co.kr/opmk/frn/productList/openApi
+    kind: public_metadata_registry
+  - id: kadx-packages
+    name: KADX 농식품 데이터패키지 목록
+    homepage: https://kadx.co.kr/opmk/frn/productList/dataPackage
+    kind: public_metadata_registry
+  - id: kadx-other-links
+    name: KADX 타분야 데이터 연계 목록
+    homepage: https://kadx.co.kr/opmk/frn/productList/etcData
+    kind: public_metadata_registry
+  - id: etri-api-descriptions
+    name: ETRI 기술체험 플랫폼 API 공개 설명
+    homepage: https://epretx.etri.re.kr/apiList
+    kind: public_metadata_registry
+  - id: etri-vdi-descriptions
+    name: ETRI 기술체험 플랫폼 VDI 공개 설명
+    homepage: https://epretx.etri.re.kr/vdiList
+    kind: public_metadata_registry
+  - id: sme-data
+    name: 중소·중견기업 데이터유통포털 공개 데이터 목록
+    homepage: https://www.bigdata-sme.kr/#/datastore/search
+    kind: public_metadata_registry
+  - id: sme-model-descriptions
+    name: 중소·중견기업 데이터유통포털 모델 공개 설명
+    homepage: https://www.bigdata-sme.kr/#/datastore/search
+    kind: public_metadata_registry
+  - id: kamp-solution-descriptions
+    name: AI스퀘어 제조AI솔루션 공개 설명
+    homepage: https://aisquare.kamp-ai.kr/index.ai?menuCd=DOM_000000103002000000
+    kind: public_metadata_registry
+  - id: dataon-public
+    name: DataON 공개 연구데이터 목록
+    homepage: https://dataon.kisti.re.kr/
+    kind: public_metadata_registry
+  - id: kossda-public
+    name: 한국사회과학자료원 KOSSDA 공개 자료 목록
+    homepage: https://kossda.snu.ac.kr/
+    kind: public_metadata_registry
+  - id: gyeonggi-data-dream
+    name: 경기데이터드림 공개 데이터 목록
+    homepage: https://data.gg.go.kr/
+    kind: public_metadata_registry
+  - id: gwangju-bigdata
+    name: 광주 빅데이터 통합플랫폼 공개 데이터셋
+    homepage: https://bigdata.jeonnam-gwangju.go.kr/usr/main/goMain.rd
+    kind: public_metadata_registry
+  - id: sejong-public-data
+    name: 세종특별자치시 세담터 공개 데이터 목록
+    homepage: https://www2.sejong.go.kr/bigdata/
+    kind: public_metadata_registry
+  - id: chungnam-alldam
+    name: 충청남도 올담 공개 데이터 목록
+    homepage: https://alldam.chungnam.go.kr/index.chungnam
+    kind: public_metadata_registry
+  - id: chungbuk-bigdata
+    name: 충청북도 빅데이터 허브 공개 데이터 목록
+    homepage: https://data.chungbuk.go.kr/
+    kind: public_metadata_registry
+  - id: gyeongbuk-gbmoa
+    name: 경상북도 GB모아 공개 데이터 목록
+    homepage: https://gbdata.kr/contents/main.do
+    kind: public_metadata_registry
+  - id: geomarket
+    name: 공간데이터마켓 공개 상품 목록
+    homepage: https://geomarket.kr/user/main.do
+    kind: public_metadata_registry
+  - id: finance-bigdata
+    name: 금융빅데이터플랫폼 공개 데이터마켓
+    homepage: https://abp.bccard.com/dataMarket/dataMarketPageList
+    kind: public_metadata_registry
+  - id: nps-open-data
+    name: 국민연금공단 빅데이터포털 공공데이터 목록
+    homepage: https://data.nps.or.kr/pportal/main/listOpenData.do?arg=list&cmsid=102010300000
+    kind: public_metadata_registry
+  - id: its-open-data
+    name: 국가교통정보센터 공개 데이터 목록·API 문서
+    homepage: https://www.its.go.kr/opendata/opendataList
+    kind: public_metadata_registry
+  - id: eshare-open-data
+    name: 공유누리 공개 API 목록·문서
+    homepage: https://www.eshare.go.kr/OpenApi/Info/list.do
+    kind: public_metadata_registry
+  - id: krx-open-api
+    name: 한국거래소 공개 API 목록·명세
+    homepage: https://openapi.krx.co.kr/contents/OPP/INFO/service/OPPINFO004.cmd
+    kind: public_metadata_registry
+  - id: law-open-api
+    name: 국가법령정보 공동활용 공개 API 가이드
+    homepage: https://open.law.go.kr/LSO/openApi/guideList.do
+    kind: public_metadata_registry
+  - id: opinet-open-api
+    name: 한국석유공사 오피넷 공개 API 목록·명세
+    homepage: https://www.opinet.co.kr/user/custapi/openApiInfo.do
+    kind: public_metadata_registry
+  - id: kma-api-hub
+    name: 기상청 API허브 공개 활용가이드 목록
+    homepage: https://apihub.kma.go.kr/
+    kind: public_metadata_registry
+  - id: hcdl-public-catalog
+    name: 보건의료 빅데이터 통합플랫폼 공개 카탈로그
+    homepage: https://hcdl.mohw.go.kr/catalog
+    kind: public_metadata_registry
+  - id: tourapi-public-catalog
+    name: 한국관광콘텐츠랩 OpenAPI 공개 목록
+    homepage: https://api.visitkorea.or.kr/#/useUtilExercises
+    kind: public_metadata_registry
+  - id: taas-public-catalog
+    name: TAAS 교통사고정보 개방시스템 공개 API 목록·명세
+    homepage: https://opendata.koroad.or.kr/api/selectOpenApi.do
+    kind: public_metadata_registry
+  - id: assembly-public-catalog
+    name: 열린국회정보 공개 정보·API 연계 목록
+    homepage: https://open.assembly.go.kr/portal/infs/list/infsListPage.do
+    kind: public_metadata_registry
+  - id: nabostats-public-catalog
+    name: 국회예산정책처 재정경제통계 공개 목록·API 명세
+    homepage: https://www.nabostats.go.kr/portal/stat/directStatPage.do
+    kind: public_metadata_registry
+  - id: hrdk-open-api
+    name: 한국산업인력공단 공개 API 목록
+    homepage: https://openapi.hrdkorea.or.kr/main
+    kind: public_metadata_registry
+  - id: childcare-public-catalog
+    name: 어린이집정보공개포털 공개 서비스 목록
+    homepage: https://info.childcare.go.kr/info_html5/oais/openapi/OpenApiSlL.jsp
+    kind: public_metadata_registry
+  - id: data4library-public-catalog
+    name: 도서관 정보나루 장서·대출 공개 목록
+    homepage: https://www.data4library.kr/openDataL
+    kind: public_metadata_registry
+  - id: kobis-open-api
+    name: 영화진흥위원회 KOBIS 공개 API 목록·명세
+    homepage: https://www.kobis.or.kr/kobisopenapi/homepg/apiservice/searchServiceInfo.do
+    kind: public_metadata_registry
+  - id: kopis-open-api
+    name: 예술경영지원센터 KOPIS 공개 API 목록·명세
+    homepage: https://kopis.or.kr/por/cs/openapi/openApiList.do?menuId=MNU_00074
+    kind: public_metadata_registry
+  - id: nikl-krdict-api
+    name: 국립국어원 한국어기초사전 공개 API 명세
+    homepage: https://krdict.korean.go.kr/kor/openApi/openApiInfo
+    kind: public_metadata_registry
+  - id: nikl-stdict-api
+    name: 국립국어원 표준국어대사전 공개 API 명세
+    homepage: https://stdict.korean.go.kr/openapi/openApiInfo.do
+    kind: public_metadata_registry
+  - id: nikl-opendict-api
+    name: 국립국어원 우리말샘 공개 API 명세
+    homepage: https://opendict.korean.go.kr/service/openApiInfo
+    kind: public_metadata_registry
+  - id: nikl-history-api
+    name: 국립국어원 우리말어휘역사사전 공개 API 명세
+    homepage: https://kdict.korean.go.kr/history/openapi/apiInfo
+    kind: public_metadata_registry
+  - id: nikl-terms-api
+    name: 국립국어원 온용어 공개 API 명세
+    homepage: https://kli.korean.go.kr/term/bbs/indexOpenApiInfo.do
+    kind: public_metadata_registry
+  - id: nikl-kornorms-api
+    name: 국립국어원 한국어 어문 규범 공개 API 명세
+    homepage: https://www.korean.go.kr/kornorms/main/openAPI.do
+    kind: public_metadata_registry
+  - id: nongsaro-public-catalog
+    name: 농촌진흥청 농사로 공공데이터 공개 목록
+    homepage: https://www.nongsaro.go.kr/portal/ps/psn/psnj/openApiLst.ps
+    kind: public_metadata_registry
+  - id: kamis-open-api
+    name: 한국농수산식품유통공사 KAMIS 공개 API 목록·명세
+    homepage: https://www.kamis.or.kr/customer/reference/openapi_list.do
+    kind: public_metadata_registry
+  - id: scienceon-open-api
+    name: 한국과학기술정보연구원 ScienceON 공개 API 목록·명세
+    homepage: https://scienceon.kisti.re.kr/por/api/intro/about.do
+    kind: public_metadata_registry
+  - id: ntis-open-api
+    name: 한국과학기술정보연구원 NTIS 공개 API 목록·명세
+    homepage: https://www.ntis.go.kr/rndopen/api/mng/apiMain.do
+    kind: public_metadata_registry
+  - id: aida-model-metadata
+    name: AIDA 공개 모델 설명 목록
+    homepage: https://aida.kisti.re.kr/model/
+    kind: public_metadata_registry
+  - id: aida-open-api
+    name: AIDA 공개 API 문서 명세
+    homepage: https://aida.kisti.re.kr/about/openapi
+    kind: public_metadata_registry
+  - id: airkorea-public-files
+    name: 에어코리아 공개 측정자료·연보·월보 파일 목록
+    homepage: https://www.airkorea.or.kr/web/detailViewDown?pMENU_NO=125
+    kind: public_metadata_registry
+  - id: mcee-digital-library
+    name: 기후에너지환경부 디지털도서관 공개 서지 목록
+    homepage: https://library.mcee.go.kr/
+    kind: public_metadata_registry
+  - id: naris-open-api
+    name: 국립중앙과학관 NARIS 공개 API 목록·명세
+    homepage: https://naris.science.go.kr/intd/sym/selectOpenApiIntroduce.do
+    kind: public_metadata_registry
+  - id: nl-open-api
+    name: 국립중앙도서관 공개 API 목록·명세
+    homepage: https://nl.go.kr/NL/contents/N31101030700.do
+    kind: public_metadata_registry
+  - id: point-open-api
+    name: 정책정보포털 POINT 공개 API 안내
+    homepage: https://policy.nl.go.kr/pages/point/api.jsp
+    kind: public_metadata_registry
+  - id: archives-open-api
+    name: 국가기록원 공개 API 안내·명세
+    homepage: https://www.archives.go.kr/next/newsearch/openAPI01.do
+    kind: public_metadata_registry
+  - id: kci-open-api
+    name: 한국연구재단 KCI 공개 API 안내·명세
+    homepage: https://www.kci.go.kr/kciportal/po/openapi/openApiConnSamp.kci
+    kind: public_metadata_registry
+  - id: ncmik-open-api
+    name: 국립의과학지식센터 공개 API 안내·명세
+    homepage: https://library.nih.go.kr/ncmiklib/elib/listOpenAPI.do
+    kind: public_metadata_registry
+  - id: tourism-datalab-document
+    name: 한국관광 데이터랩 공개 데이터 설명 문서
+    homepage: https://datalab.visitkorea.or.kr/datalab/portal/getMetaInfoList.do
+    kind: public_metadata_registry

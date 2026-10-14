@@ -1,0 +1,21 @@
+{
+  "schema_version": "0.1.0",
+  "dataset_id": "synthetic-local-input",
+  "source": {
+    "id": "community",
+    "source_dataset_id": "synthetic-local-input",
+    "dataset_url": "https://example.org/synthetic-local-input"
+  },
+  "version": "synthetic-v1",
+  "input": {
+    "path": "input.synthetic.csv",
+    "sha256": "f6982fa62b007cf8f52bc5df1f743ee91abb87efe94ababa756674ac48f589f1",
+    "size_bytes": 119
+  },
+  "permitted_actions": [
+    "profile"
+  ],
+  "rights_evidence_urls": [
+    "https://example.org/synthetic-rights"
+  ]
+}

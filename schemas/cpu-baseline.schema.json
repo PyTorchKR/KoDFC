@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.1/cpu-baseline.schema.json",
+  "title": "KODFC Local CPU Baseline Contract v0.1",
+  "description": "두 열 CSV의 단변량 시계열 입력과 고정 분할 선언. 단위·목적 적합성은 별도 검토.",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "recipe", "feature_column", "target_column", "feature_unit", "target_unit", "expected_rows", "training_rows"],
+  "properties": {
+    "schema_version": {"const": "0.1.0"},
+    "recipe": {"const": "linear_time_trend"},
+    "feature_column": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S"},
+    "target_column": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S"},
+    "feature_unit": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S"},
+    "target_unit": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S"},
+    "expected_rows": {"type": "integer", "minimum": 3, "maximum": 1000000},
+    "training_rows": {"type": "integer", "minimum": 2, "maximum": 999999}
+  }
+}

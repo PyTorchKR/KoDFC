@@ -3,9 +3,13 @@
 KODFC MCP는 카탈로그와 Fitness Card를 AI 개발 도구에서 안전하게 조회할 수 있는지
 검증하기 위한 로컬 실험판입니다. 운영형 데이터 서비스나 자동 품질 판정기는 아닙니다.
 
+공식 공개 목록의 로컬 snapshot과 기존 서버를 연결한 실행 예제는
+[공개 목록 수집·에이전트 PoC](public-inventory-poc.md)를 참고하세요.
+
 주기적 변경 확인·허용된 다운로드·분석 작업과 에이전트용 스킬을 추가하는 방향은
 [MCP 제품 로드맵 조정안](mcp-workflow-roadmap.md)에 정리했습니다. 해당 실행 기능은
-아직 구현되지 않았으며, 이 문서는 현재의 읽기 전용 실험판 계약을 설명합니다.
+현재 MCP 계약에는 포함하지 않습니다. 별도 [로컬 작업 CLI·에이전트](local-workflow.md)는
+입력 계약을 확인한 프로파일과 고정 CPU 작업만 실행합니다. 이 문서는 읽기 전용 MCP 계약을 설명합니다.
 
 ## 실행 조건
 
@@ -26,6 +30,100 @@ KODFC_REPOSITORY_ROOT=/absolute/path/to/KoDFC uv run kodfc-mcp
 ```
 
 기본 전송 방식은 stdio입니다. 서버 표준 출력은 MCP JSON-RPC 통신에만 사용합니다.
+
+### 여러 수집 보고서 조회
+
+확보한 로컬 snapshot은 `scripts/poc_catalog_agent.py`에서 `--inventory-report`를 반복해
+함께 조회합니다. `--source`는 입력한 보고서 전체에서 출처를 선택하며, 생략하면 모두 선택합니다.
+같은 snapshot의 중복 선택이나 manifest·카탈로그 지문 불일치는 MCP 실행 전에 거부합니다.
+기존 단일 보고서 명령도 그대로 사용할 수 있습니다.
+
+```bash
+uv run python scripts/poc_catalog_agent.py \
+  --inventory-report reports/inventory/2026-10-05-58.json \
+  --inventory-report reports/inventory/2026-10-05-kpdc-science-services.json \
+  --inventory-report reports/inventory/2026-10-05-kpdc-kvh-catalog.json \
+  --inventory-report reports/inventory/2026-10-05-kpdc-kaos-catalog.json \
+  --source kpdc-research-data \
+  --source kopri-antagen-projects --source kopri-meteorite-references \
+  --source kopri-rock-references --source kopri-kvh-specimens \
+  --source kopri-kaos-query-references --query ""
+```
+
+빈 검색어는 선택한 목록 전체의 건수와 snapshot별 상세 예시 최대 3개를 반환합니다.
+각 목록의 출처·검증 범위를 따로 유지하며, 표본·관측자료 참조를 독립 데이터셋으로 합산하지 않습니다.
+로컬 `data/`의 수집 결과가 필요하고, 서버는 원천 다운로드나 모델 실행을 수행하지 않습니다.
+
+### 단일 서버에서 수집 목록 검색
+
+여러 snapshot을 한 서버에서 조회하려면 별도 준비 명령으로 로컬 SQLite 색인을 만듭니다.
+Python 표준 라이브러리를 사용하며 추가 서비스나 패키지는 필요하지 않습니다.
+
+```bash
+uv run python -m kodfc.inventory_index \
+  --project-root . \
+  --inventory-report reports/inventory/2026-10-11-17.json \
+  --output data/preview/2026-10-11/inventory-index-all-v3
+
+uv run kodfc mcp serve \
+  --inventory-index data/preview/2026-10-11/inventory-index-all-v3
+```
+
+2026-10-13 [국가포털9월 월간98,738개](../reports/inventory/2026-10-13-national-monthly-export-20260930.json)를 [별도5개 서버](../data/preview/2026-10-13/national-monthly-20260930/mcp-host.example.json)에서 전체 객체 검증했다. [주15개 서버](../data/inventory/2026-10-13/national-monthly-export-recheck/integration/mcp-host.with-inventory-index.example.json)는 신규3개를 포함한1,311,579개 등록이다. [조회 범위 안내](public-inventory-poc.md#공공데이터포털-2026년9월-월간-목록)를 참고한다. 광주 관계55,000개와 별도 월간98,738개는 주 합계에서 제외한다. 원천·모델 실행·전국 현재 전수는 미검증이다.
+
+이전 [전체 인덱스 검증](../reports/inventory/2026-10-11-inventory-index-refresh.json)은 **451개 snapshot·141개 활성 출처의 1,296,487개 목록 항목**을 단일 서버에 연결한다. 원본1,296,487개 JSON 객체와 모든 검색 필드를 대조했다. MCP에서는 전체 건수·141개 출처 건수, 각 snapshot 첫·마지막 상세, 통합 검색 페이지와 공개 CLI 실행을 검증했다. 전국 현재 전수성과 원천 자료의 동일성·모델 적합성을 검증한 것은 아니다.
+
+현재 전체 인덱스는 약2.30GiB다. 이번 로컬 관측에서 서버 기동12.6초, 전체 부분문자열 검색은 페이지당15.2~32.3초였다. 실행 시간은 검색어·필터와 로컬 환경에 따라 달라진다.
+
+완성된 색인은 기존 에이전트 예제에서도 조회할 수 있다.
+
+```bash
+uv run python scripts/poc_catalog_agent.py \
+  --inventory-index data/preview/2026-10-11/inventory-index-all-v3 \
+  --query '한국어'
+
+uv run python scripts/poc_catalog_agent.py \
+  --inventory-index data/preview/2026-10-11/inventory-index-all-v3 \
+  --source chungbuk-bigdata \
+  --query 'tdw_road_mlrd_trfc_acdnt_anls_rgn_cb_whol'
+```
+
+색인 모드는 `input_index`에 완료 manifest·DB 지문과 입력 건수, `matches_in_index`에 필터 적용 결과 건수를 반환한다. `--source`는 하나까지 지정하며 생략하면 전체 출처를 검색한다. 기존 `--repository-root`·`--inventory-report` 모드와 `matches_in_shard`는 유지한다. `--card-repository-root`는 색인에서도 같은 출처·원본 ID가 일치하는 별도 카드를 참조하며 입력 버전이나 모델 적합성을 검증된 상태로 바꾸지 않는다. 색인 manifest가 조회 도중 바뀌면 결과를 거부한다.
+
+`kodfc-mcp --inventory-index ...`도 같은 서버를 실행합니다. `--repository-root`와
+`--inventory-index`는 동시에 지정할 수 없습니다. 기존 저장소 방식은 그대로 지원합니다.
+색인 생성의 `--inventory-report`와 `--source`는 여러 번 지정할 수 있습니다.
+
+색인 생성은 보고서·manifest·카탈로그 지문, 카탈로그 스키마·분류체계, 카드의 구조·연결을
+검사합니다. 중복 dataset ID와 현재 등록부에 없는 출처 또는 다른 주소·종류는 오류로 처리합니다.
+조회용 출처 사전은 project root의 현재 등록부를 사용합니다. 같은 출처의 과거 이름은
+manifest의 `source_name_variants`에 기록하고 개별 카탈로그 레코드의 원래 표기는 보존합니다.
+완료 manifest를 마지막에 쓰며 기존 디렉터리를 덮어쓰지 않습니다. 실패한 디렉터리는
+완료 색인으로 사용할 수 없으므로 원인을 해결한 뒤 새 출력 디렉터리로 생성합니다.
+
+서버는 시작할 때 DB 전체 SHA-256을 확인하고 읽기 전용으로 엽니다. 조회 중 파일의
+교체·크기·수정 시각·링크 수 변경을 감지하면 반환을 거부합니다. 색인은 생성 시점에 검증한
+카탈로그·카드 문서를 보존합니다. 원래 snapshot이 바뀌어도 자동 반영하지 않으며,
+갱신하려면 새 색인을 만들고 서버를 재시작합니다. 색인과 manifest는 신뢰하는 로컬
+준비 명령으로 생성해야 하며, 지문 일치는 제공처의 최신성이나 진위를 대신하지 않습니다.
+
+여섯 도구, 리소스와 prompt, 검색 필터·응답 형식·최대 반환 수는 기존 방식과 같습니다.
+검색 순서는 보고서에 나열된 snapshot 순서와 각 카탈로그의 행 순서입니다. `offset`은
+이 합쳐진 순서에서 적용됩니다. 검색어는 기존과 같은 대소문자 무시 부분 문자열이며,
+관련도 순위나 추천 점수는 생성하지 않습니다. 색인 생성만 로컬 파일을 쓰고 MCP 조회는
+파일·원격 서비스·모델 실행을 변경하지 않습니다.
+
+```mermaid
+flowchart LR
+    A[수집 보고서와 고정 snapshot] --> B[스키마·참조·지문 검사]
+    B --> C[로컬 검색 색인과 완료 manifest]
+    C --> D[stdio 서버 하나]
+    D --> E[agent: 기존 여섯 조회 도구]
+```
+
+공통 카탈로그·카드 스키마 버전은 바뀌지 않습니다. 색인의 내부 형식은 `0.1.0`이며
+DB만 복사하지 말고 완료 manifest와 함께 보관합니다. 실제 원천 행, 프로파일링과 모델
+학습은 이 색인의 대상이 아닙니다.
 
 ## Tools
 
@@ -105,3 +203,56 @@ uv run pytest tests/test_mcp_server.py
 인메모리 테스트는 도구·리소스·프롬프트 목록, 구조화된 결과와 오류를 확인합니다.
 stdio 테스트는 실제 `python -m kodfc.mcp_server` 프로세스를 시작하여 초기화와 도구
 호출이 가능한지 확인합니다.
+
+## 기능 문서 조회 에이전트 PoC
+
+공식 기능 문서를 보존한 카드에서는 데이터셋 ID와 기능 ID를 지정해 입력·출력 항목
+정의를 구조화된 JSON으로 조회할 수 있습니다. 수집한 로컬 카드 저장소가 필요합니다.
+
+```bash
+uv run python scripts/poc_operation_agent.py \
+  --repository-root data/preview/2026-10-07/ulsan-api-operation-cards-after-346 \
+  --dataset-id data-go-kr-15099676 --operation-sequence 42558
+```
+
+이 클라이언트는 기존 `get_dataset`과 `get_fitness_card`만 호출합니다. MCP 도구 수는
+6개로 유지하며, 서비스 API 주소를 열거나 모델을 실행하지 않습니다. 반환값의
+`scope`는 `documentation_only`이고 적합성·모델 입력 매핑은 `not_assessed`입니다.
+요청주소의 빈 표시, 항목크기, 필수 여부 표기는 출처 문자열 그대로 반환합니다.
+
+카드와 카탈로그의 ID, 문서의 원본 ID·출처 URL, 기능 ID의 유일성, 근거 참조와 표의
+구조를 확인합니다. 문서가 없거나 검증에 실패하면 추정 결과 대신 오류를 반환합니다.
+`official_operation_documentation` 관측을 읽는 별도 PoC이며 기존 카탈로그·카드
+스키마와 MCP 응답은 바꾸지 않습니다. 새 클라이언트의 JSON 형식 버전은 `0.1.0`입니다.
+
+## 표준데이터 항목 정의 조회 PoC
+
+표준 상세의 요청변수·출력결과 문서를 보존한 카드에서는 다음 명령으로 항목 표시와
+설명을 JSON으로 조회합니다. 해당 로컬 카드 저장소가 필요합니다.
+
+```bash
+uv run python scripts/poc_standard_agent.py \
+  --repository-root data/preview/2026-10-09/standard-api-parameter-cards-after-346 \
+  --dataset-id data-go-kr-15114136
+```
+
+기존 `get_dataset`, `get_fitness_card`만 사용하며 MCP 도구는 6개를 유지합니다.
+문서의 출처 ID·URL, 요청·출력 구역 제목, 허용 열, 근거 참조를 확인합니다.
+문서가 없거나 다른 데이터셋의 문서이면 오류를 반환합니다.
+
+출처 열 제목이 `항목명(국문)`이어도 실제 값은 영문 식별자 형식일 수 있어
+`item_display`로 그대로 반환합니다. 샘플 값은 포함하지 않으며 타입·필수 여부나
+모델 입력 호환성을 추정하지 않습니다. `scope`는 `documentation_only`이고
+서비스·모델 실행은 `not_executed`입니다. 이 별도 클라이언트의 형식 버전은
+`0.1.0`이며 기존 카탈로그·카드 스키마와 MCP 응답은 변경하지 않습니다.
+
+## 공개 통계와 로컬 CPU 실행 연결 예제
+
+[KOSIS 인구 통계 예제](../examples/kosis-population/README.md)는 기존 `get_dataset`으로
+고정 통계표의 출처를 확인하고, 별도로 확보한 CSV를 명시한 `allowed_root` 내부에서
+검사한 뒤 로컬 CPU 회귀 모델을 학습·평가합니다. 입력 지문·기간·단위·집계 관계를
+확인하고 평가 구간을 학습에서 제외합니다.
+
+CSV 원천 행은 MCP에 전달하지 않습니다. 다운로드·모델 실행은 별도 예제 프로그램의
+작업이며 MCP 서버는 읽기 전용 도구 6개를 유지합니다. 새로운 MCP 실행 도구,
+외부 LLM·GPU·원격 전송, 추천·비교 기능은 추가하지 않습니다.

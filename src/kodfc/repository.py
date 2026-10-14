@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import re
 import stat
@@ -305,6 +306,7 @@ class DatasetCatalogService:
             invalid_code="REPOSITORY_INVALID",
             label="데이터셋 카탈로그",
         )
+        self.catalog_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
         entries, report = parse_and_validate_catalog_content(content)
         if not report.is_valid:
             raise KODFCError(

@@ -133,7 +133,53 @@ def _parse_public_url(
         or parsed.password is not None
     ):
         raise _invalid_url(field)
-    if any(_is_sensitive_query_key(key) for key, _ in query_pairs):
+    # KTDB 통계 화면의 key=32는 공식 메뉴 선택 값이다. 다른 경로·값에는 적용하지 않는다.
+    ktdb_public_menu = (
+        parsed.scheme == "https"
+        and hostname == "www.ktdb.go.kr"
+        and port in (None, 443)
+        and parsed.path == "/www/selectTrnsportTreeView.do"
+    )
+    # 안양 Open API 게시판의 key=4347도 공개 메뉴 값이며 게시판 번호까지 한정한다.
+    anyang_public_menu = (
+        parsed.scheme == "https"
+        and hostname == "www.anyang.go.kr"
+        and port in (None, 443)
+        and parsed.path in {"/main/selectBbsNttList.do", "/main/selectBbsNttView.do"}
+        and [value for key, value in query_pairs if key == "bbsNo"] == ["1824"]
+    )
+    # 충북 통계보고서도 공식 목록 폼에서 확인한 메뉴·게시판 조합만 허용한다.
+    chungbuk_public_menu = (
+        parsed.scheme == "https"
+        and hostname == "www.chungbuk.go.kr"
+        and port in (None, 443)
+        and parsed.path in {"/stat/selectBbsNttList.do", "/stat/selectBbsNttView.do"}
+    )
+    chungbuk_board_keys: dict[tuple[str, ...], str] = {
+        ("181",): "1406",
+        ("182",): "1407",
+        ("183",): "1408",
+        ("184",): "1409",
+        ("185",): "1410",
+        ("186",): "1411",
+        ("187",): "1412",
+        ("188",): "1413",
+    }
+    chungbuk_menu_key = chungbuk_board_keys.get(
+        tuple(value for key, value in query_pairs if key == "bbsNo")
+    )
+    if any(
+        _is_sensitive_query_key(key)
+        and not (
+            key == "key"
+            and (
+                (ktdb_public_menu and value == "32")
+                or (anyang_public_menu and value == "4347")
+                or (chungbuk_public_menu and value == chungbuk_menu_key)
+            )
+        )
+        for key, value in query_pairs
+    ):
         raise UnsafeURLError(f"{field}에는 인증정보가 포함된 query parameter를 사용할 수 없습니다.")
     return stripped, parsed, port, query_pairs
 

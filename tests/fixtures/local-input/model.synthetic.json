@@ -1,0 +1,10 @@
+{
+  "schema_version": "0.1.0",
+  "recipe": "linear_time_trend",
+  "feature_column": "month_index",
+  "target_column": "count",
+  "feature_unit": "month",
+  "target_unit": "synthetic_count",
+  "expected_rows": 5,
+  "training_rows": 3
+}

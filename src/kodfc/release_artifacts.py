@@ -82,6 +82,14 @@ _REQUIRED_SDIST_FILES = frozenset(
         "schemas/release-publication-record.schema.json",
         "schemas/remote-ci-matrix-record.schema.json",
         "schemas/analysis-candidate-record.schema.json",
+        "schemas/local-input.schema.json",
+        "schemas/cpu-baseline.schema.json",
+        "docs/local-input-contract.md",
+        "docs/local-workflow.md",
+        "scripts/poc_workflow_agent.py",
+        "src/kodfc/local_input.py",
+        "src/kodfc/local_workflow.py",
+        "src/kodfc/cpu_baseline.py",
         "scripts/release_artifacts.py",
         "scripts/smoke_installed_mcp.py",
         "src/kodfc/release_artifacts.py",
@@ -122,6 +130,11 @@ _REQUIRED_WHEEL_FILES = frozenset(
         "kodfc/schemas/release-publication-record.schema.json",
         "kodfc/schemas/remote-ci-matrix-record.schema.json",
         "kodfc/schemas/analysis-candidate-record.schema.json",
+        "kodfc/schemas/local-input.schema.json",
+        "kodfc/schemas/cpu-baseline.schema.json",
+        "kodfc/local_input.py",
+        "kodfc/local_workflow.py",
+        "kodfc/cpu_baseline.py",
     }
 )
 

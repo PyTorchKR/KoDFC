@@ -15,6 +15,7 @@ from mcp.types import ToolAnnotations
 from kodfc import __version__
 from kodfc.cli_parser import KoreanArgumentParser
 from kodfc.errors import KODFCError
+from kodfc.inventory_index import IndexedCatalogService, InventoryIndexConfig
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
@@ -25,10 +26,14 @@ READ_ONLY_ANNOTATIONS = ToolAnnotations(
 )
 
 
-def create_mcp_server(config: RepositoryConfig) -> MCPServer[None]:
+def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPServer[None]:
     """명시적으로 주입된 저장소를 사용하는 MCP 서버를 생성한다."""
 
-    service = DatasetCatalogService(config)
+    service = (
+        IndexedCatalogService(config)
+        if isinstance(config, InventoryIndexConfig)
+        else DatasetCatalogService(config)
+    )
     server: MCPServer[None] = MCPServer(
         "kodfc",
         title="KODFC Dataset Discovery",
@@ -214,7 +219,7 @@ def create_mcp_server(config: RepositoryConfig) -> MCPServer[None]:
     return server
 
 
-def run_mcp_server(config: RepositoryConfig) -> None:
+def run_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> None:
     """MCP 서버를 로컬 stdio 전송으로 실행한다."""
 
     create_mcp_server(config).run()
@@ -238,11 +243,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="kodfc-mcp",
         description="KODFC 읽기 전용 MCP 실험판을 stdio로 실행합니다.",
     )
-    parser.add_argument(
+    location = parser.add_mutually_exclusive_group()
+    location.add_argument(
         "--repository-root",
-        default=os.environ.get("KODFC_REPOSITORY_ROOT"),
         help="catalog/와 cards/가 있는 KODFC 저장소 루트",
     )
+    location.add_argument("--inventory-index", help="완료 manifest가 있는 로컬 수집 색인 디렉터리")
     parser.add_argument(
         "--max-results",
         type=int,
@@ -250,13 +256,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="검색 1회 최대 결과 수(기본 50, 최대 100)",
     )
     args = parser.parse_args(argv)
-    if not args.repository_root:
-        parser.error("--repository-root 또는 KODFC_REPOSITORY_ROOT 환경 변수를 지정해야 합니다.")
+    repository_root = args.repository_root or os.environ.get("KODFC_REPOSITORY_ROOT")
+    if not repository_root and not args.inventory_index:
+        parser.error(
+            "--repository-root, --inventory-index 또는 KODFC_REPOSITORY_ROOT를 지정해야 합니다."
+        )
 
     try:
-        config = RepositoryConfig(
-            repository_root=Path(args.repository_root),
-            max_results=args.max_results,
+        config = (
+            InventoryIndexConfig(Path(args.inventory_index), args.max_results)
+            if args.inventory_index
+            else RepositoryConfig(Path(str(repository_root)), args.max_results)
         )
         run_mcp_server(config)
     except (KODFCError, ValueError) as error:

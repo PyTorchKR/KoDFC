@@ -4,6 +4,10 @@
 카탈로그 v0.1 JSONL로 변환합니다. 이 명령은 네트워크에 접속하거나 원본 데이터셋을
 다운로드하지 않습니다.
 
+공식 대용량 전체 목록을 제공처별 검증·분할해 같은 MCP preview에 연결하는 별도
+오프라인 명령 `uv run python -m kodfc.inventory`는
+[공개 목록 수집·에이전트 PoC](public-inventory-poc.md)에 정리되어 있습니다.
+
 ## 빠른 실행
 
 ```bash
@@ -194,6 +198,15 @@ Python에서는 `kodfc.collectors.NIAAIHubCatalogCsvAdapter`와
 - ID가 스키마에 바로 맞지 않거나 URL만 있을 때는 정규화 slug와 해시를 사용합니다.
 - 공개 URL은 hostname이 있는 HTTP(S)만 허용하고 userinfo와 token·API key·서명 등
   인증정보성 query parameter를 거부합니다. query 값은 ID의 표시용 slug에 넣지 않습니다.
+  공식 메뉴 값으로 확인한 `https://www.ktdb.go.kr/www/selectTrnsportTreeView.do`의
+  `key=32`와 안양시 `https://www.anyang.go.kr/main/selectBbsNttList.do`·
+  `selectBbsNttView.do`의 `bbsNo=1824`가 한 번 명시된 `key=4347`을 예외로 허용합니다.
+  충북 통계보고서 `https://www.chungbuk.go.kr/stat/selectBbsNttList.do`·
+  `selectBbsNttView.do`도 실제 폼에서 확인한 `bbsNo`/`key` 조합만 허용합니다:
+  `181/1406`, `182/1407`, `183/1408`, `184/1409`, `185/1410`, `186/1411`,
+  `187/1412`, `188/1413`. `bbsNo`는 한 번만 명시해야 합니다.
+  이 예외는 HTTPS 기본 포트에만 적용하며 다른 호스트·경로·값이나 함께 전달한 인증
+  query는 계속 거부합니다. URL 원문과 기존 ID 규칙은 바꾸지 않으며 스키마 변경은 없습니다.
 - 검증된 항목이 0개인 수집 결과는 빈 카탈로그 파일로 게시하지 않습니다.
 - 출력은 스키마와 중복 검사를 통과한 뒤 생성하며 기존 파일을 덮어쓰지 않습니다.
 - 출력 JSONL은 바로 병합하지 말고 공식 출처와 날짜, 접근·이용 조건을 사람이 검토합니다.

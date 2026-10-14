@@ -19,6 +19,7 @@ from kodfc.collectors import (
     duplicate_dataset_ids,
     stable_dataset_id,
 )
+from kodfc.urls import canonical_public_url, validate_public_url
 
 
 @pytest.fixture
@@ -289,6 +290,114 @@ def test_sensitive_query_keys_are_rejected_without_secret(query_key: str) -> Non
 
     assert secret not in str(captured.value)
     assert query_key not in str(captured.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.ktdb.go.kr/www/selectTrnsportTreeView.do?key=32",
+        "https://www.ktdb.go.kr/www/selectTrnsportTreeView.do?key=32&idx=48546",
+        "https://www.ktdb.go.kr:443/www/selectTrnsportTreeView.do?idx=48546&key=32",
+    ],
+)
+def test_ktdb_public_menu_selector_is_preserved(url: str) -> None:
+    assert validate_public_url(url, field="dataset_url") == url
+    canonical = canonical_public_url(url, field="dataset_url")
+    assert stable_dataset_id("ktdb", dataset_url=url) == stable_dataset_id(
+        "ktdb", dataset_url=canonical
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/www/selectTrnsportTreeView.do?key=32",
+        "https://www.ktdb.go.kr.example.com/www/selectTrnsportTreeView.do?key=32",
+        "http://www.ktdb.go.kr/www/selectTrnsportTreeView.do?key=32",
+        "https://www.ktdb.go.kr:8443/www/selectTrnsportTreeView.do?key=32",
+        "https://www.ktdb.go.kr/api?key=32",
+        "https://www.ktdb.go.kr/www/selectTrnsportTreeView.do?key=33",
+        "https://www.ktdb.go.kr/www/selectTrnsportTreeView.do?apiKey=32",
+        "https://www.ktdb.go.kr/www/selectTrnsportTreeView.do?key=32&token=SECRET",
+        "https://www.ktdb.go.kr/www/selectTrnsportTreeView.do?key=32&key=SECRET",
+        "https://www.ktdb.go.kr/www/selectTrnsportTreeView.do?key=32&%6Bey=SECRET",
+    ],
+)
+def test_ktdb_menu_exception_does_not_allow_credentials_or_other_routes(url: str) -> None:
+    with pytest.raises(NormalizationError) as captured:
+        stable_dataset_id("ktdb", source_dataset_id="48546", dataset_url=url)
+    assert url not in str(captured.value)
+    assert "SECRET" not in str(captured.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.anyang.go.kr/main/selectBbsNttList.do?bbsNo=1824&key=4347",
+        "https://www.anyang.go.kr/main/selectBbsNttView.do?key=4347&bbsNo=1824&nttNo=373582",
+        "https://www.anyang.go.kr:443/main/selectBbsNttView.do?bbsNo=1824&nttNo=373582&key=4347",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttList.do?key=1407&bbsNo=182",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?key=1407&bbsNo=182&nttNo=418236",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttList.do?key=1406&bbsNo=181",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttList.do?key=1408&bbsNo=183",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttList.do?key=1409&bbsNo=184",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttList.do?key=1410&bbsNo=185",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttList.do?key=1411&bbsNo=186",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttList.do?key=1412&bbsNo=187",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttList.do?key=1413&bbsNo=188",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?key=1406&bbsNo=181&nttNo=442216",
+        "https://www.chungbuk.go.kr:443/stat/selectBbsNttView.do?bbsNo=188&key=1413&nttNo=1",
+    ],
+)
+def test_public_board_menu_selector_is_preserved(url: str) -> None:
+    assert validate_public_url(url, field="dataset_url") == url
+    canonical = canonical_public_url(url, field="dataset_url")
+    assert stable_dataset_id("public-board", dataset_url=url) == stable_dataset_id(
+        "public-board", dataset_url=canonical
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/main/selectBbsNttView.do?bbsNo=1824&key=4347",
+        "https://www.anyang.go.kr.example.com/main/selectBbsNttView.do?bbsNo=1824&key=4347",
+        "http://www.anyang.go.kr/main/selectBbsNttView.do?bbsNo=1824&key=4347",
+        "https://www.anyang.go.kr:8443/main/selectBbsNttView.do?bbsNo=1824&key=4347",
+        "https://www.anyang.go.kr/api?bbsNo=1824&key=4347",
+        "https://www.anyang.go.kr/main/selectBbsNttView.do?bbsNo=1824&key=4348",
+        "https://www.anyang.go.kr/main/selectBbsNttView.do?key=4347",
+        "https://www.anyang.go.kr/main/selectBbsNttView.do?bbsNo=1825&key=4347",
+        "https://www.anyang.go.kr/main/selectBbsNttView.do?bbsNo=1824&bbsNo=1825&key=4347",
+        "https://www.anyang.go.kr/main/selectBbsNttView.do?bbsNo=1824&apiKey=4347",
+        "https://www.anyang.go.kr/main/selectBbsNttView.do?bbsNo=1824&key=4347&token=SECRET",
+        "https://www.anyang.go.kr/main/selectBbsNttView.do?bbsNo=1824&key=4347&%6Bey=SECRET",
+        "https://example.com/stat/selectBbsNttView.do?bbsNo=182&key=1407",
+        "https://www.chungbuk.go.kr.example.com/stat/selectBbsNttView.do?bbsNo=182&key=1407",
+        "http://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=182&key=1407",
+        "https://www.chungbuk.go.kr:8443/stat/selectBbsNttView.do?bbsNo=182&key=1407",
+        "https://www.chungbuk.go.kr/api?bbsNo=182&key=1407",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=182&key=1408",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?key=1407",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=183&key=1407",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=182&bbsNo=183&key=1407",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=182&apiKey=1407",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=182&key=1407&token=SECRET",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=182&key=1407&key=SECRET",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=182&key=1407&%6Bey=SECRET",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=181&key=1413",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=188&key=1406",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=189&key=1414",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=181&bbsNo=181&key=1406",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=181&key=1406&token=SECRET",
+        "https://www.chungbuk.go.kr/stat/selectBbsNttView.do?bbsNo=188&key=1413&key=SECRET",
+    ],
+)
+def test_public_board_exception_does_not_allow_credentials_or_other_routes(url: str) -> None:
+    with pytest.raises(NormalizationError) as captured:
+        stable_dataset_id("public-board", source_dataset_id="entry-1", dataset_url=url)
+    assert url not in str(captured.value)
+    assert "SECRET" not in str(captured.value)
 
 
 @pytest.mark.parametrize(

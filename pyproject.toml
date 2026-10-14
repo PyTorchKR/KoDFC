@@ -62,6 +62,7 @@ packages = ["src/kodfc"]
 "schemas" = "kodfc/schemas"
 
 [tool.hatch.build.targets.sdist]
+exclude = ["/reports/inventory"]
 include = [
   "/.github",
   "/AGENTS.md",
