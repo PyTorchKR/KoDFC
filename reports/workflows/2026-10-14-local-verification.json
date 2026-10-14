@@ -1,0 +1,88 @@
+{
+  "format_version": "0.1.0",
+  "verified_at": "2026-10-14T01:16:56.299443+00:00",
+  "source_commit": "fd30df8e6c2b28b9ea0efb6c3c6dcf84adf4803b",
+  "status": "local_implementation_verified_f02_pending",
+  "environment": {
+    "os": "macOS",
+    "python": "3.12.13",
+    "remote_CI_verified": false
+  },
+  "checks": {
+    "uv_sync_all_groups": "passed",
+    "uv_lock_check": "passed",
+    "ruff_check": "passed",
+    "ruff_format_check": "passed",
+    "mypy": "passed",
+    "pytest": {
+      "passed": 959,
+      "skipped": 2,
+      "skip_reason": "optional torch not installed"
+    },
+    "catalog_validate": "passed",
+    "card_validate": "passed",
+    "repository_status": "passed",
+    "wheel_and_sdist_build": "passed",
+    "checksums": "passed",
+    "wheel_inspect": "passed",
+    "sdist_inspect": "passed",
+    "sdist_repository_status": "passed",
+    "sdist_repository_audit_structure": "passed",
+    "sdist_evidence_status_structure": "passed",
+    "isolated_installed_wheel_CLI_and_stdio_MCP": "passed",
+    "new_schemas_in_installed_wheel": 2
+  },
+  "F01": {
+    "status": "verified",
+    "primary_metadata_records": 1311581,
+    "snapshots": 515,
+    "active_sources": 182,
+    "registered_sources": 189,
+    "AIHub_records": 1053,
+    "existing_records_added": 2,
+    "new_network_collection_requests": 0,
+    "both_prior_indexes_preserved": true,
+    "separate_views_not_double_counted": true
+  },
+  "local_workflow": {
+    "synthetic_boundaries_tested": true,
+    "existing_KOSIS_profile_and_CPU": "passed",
+    "existing_series_rows": 36,
+    "training_rows": 24,
+    "evaluation_rows": 12,
+    "new_raw_downloads": 0,
+    "LLM_calls": 0,
+    "raw_rows_sent_to_MCP": 0,
+    "other_real_datasets_tested": false,
+    "fitness": "not_assessed",
+    "automatic_publication": false
+  },
+  "artifacts": [
+    {
+      "name": "kodfc-0.1.0-py3-none-any.whl",
+      "size_bytes": 258959,
+      "sha256": "7bf6a7676895b355bc08d3480910e216f35233a2a966e518bbd813568962dfcb"
+    },
+    {
+      "name": "kodfc-0.1.0.tar.gz",
+      "size_bytes": 812860,
+      "sha256": "b0942c7a7389f043bf7890234b81289bd1246cf25ec0185b77ef474236508f4e"
+    }
+  ],
+  "F02": {
+    "status": "running",
+    "scope": "remaining 102574 official ID relationships after completed 55000",
+    "cached_observations_reused": 3235,
+    "integrated": false
+  },
+  "limits": {
+    "national_full_coverage": "not_verified",
+    "individual_rights_review": "incomplete",
+    "other_provider_collection": "not_resumed",
+    "new_dataset_acquisition": "excluded",
+    "release_publication": "not_performed",
+    "release_acceptance": "not_satisfied",
+    "git_remote_configured": false,
+    "raw_files_and_local_inventory_archives_committed": false
+  }
+}
