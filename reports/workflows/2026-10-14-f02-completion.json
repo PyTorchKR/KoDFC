@@ -1,0 +1,86 @@
+{
+  "format_version": "0.1.0",
+  "verified_at": "2026-10-14T11:40:40.979599+00:00",
+  "status": "F02_official_ID_cohort_and_primary_integration_complete",
+  "scope": "보존된 제목 일치 후보의 공식 outgoing ID 관계 대조와 지역 공개 메타데이터 통합; 전국 전수 또는 원천 데이터 적합성 검증이 아님",
+  "counts": {
+    "reviewed_records_this_resume": 102574,
+    "cumulative_reviewed_records": 157574,
+    "prior_observations_reused": 3235,
+    "new_regional_IDs": 378,
+    "title_candidate_disagreements_this_resume": 471,
+    "unresolved_links": 0,
+    "primary_records": 1311959,
+    "primary_snapshots": 516,
+    "primary_servers": 17,
+    "primary_ID_URL_conflicts": 0
+  },
+  "collection": {
+    "first_attempt_exit_code": 2,
+    "first_attempt_unresolved_timeouts": 11,
+    "retry_exit_code": 0,
+    "final_successful_observations": 102574,
+    "national_metadata_requests_all_resume_attempts": 99350,
+    "regional_metadata_requests_all_resume_attempts": 378,
+    "request_scope": "재개 attempt 합계이며 기존 3,235개 관측의 과거 요청 제외; acquisition을 중복 가산하지 않음"
+  },
+  "checks": {
+    "full_reference_MCP_objects_equal": 102574,
+    "new_regional_MCP_objects_equal": 378,
+    "independent_observation_field_comparisons": 102574,
+    "independent_new_regional_field_comparisons": 378,
+    "reference_view_not_double_counted": true,
+    "prior_indexes_and_catalogs_preserved": true,
+    "national_and_AIHub_views_preserved": true,
+    "unknown_rights_not_promoted": true,
+    "sample_cannot_pass_full_publication_gate": true
+  },
+  "evidence": {
+    "completion": {
+      "path": "data/inventory/2026-10-14/f02-resume/full-view-candidate/publication/completion.json",
+      "bytes": 2844,
+      "sha256": "b49aa6ef07c2f9c64f0ffed93d1d1ced5784d8d3ea0d11be2323da4b85cc7be1"
+    },
+    "independent_verification": {
+      "path": "data/inventory/2026-10-14/f02-resume/full-view-candidate/publication/independent-verification.json",
+      "bytes": 889,
+      "sha256": "3618c3dad481fda45fbab024d57408751bd6d0932b23edb1bd7feb6a3c32f3ba"
+    },
+    "full_reference_MCP_verification": {
+      "path": "data/inventory/2026-10-14/f02-resume/full-view-candidate/verification.json",
+      "bytes": 27823,
+      "sha256": "df9425d835f35dd6c7f5c3e41adccc74b444e2ac8b7c304ef5b03418e7a3cd24"
+    },
+    "full_audit": {
+      "path": "data/inventory/2026-10-14/f02-resume/audit.json",
+      "bytes": 98945,
+      "sha256": "445b9248e3576d52f8ebe4f3b7325e88dfda83962179e0235e244338133571f9"
+    },
+    "collector_terminal": {
+      "path": "data/inventory/2026-10-14/f02-resume/collector-terminal.json",
+      "bytes": 1185,
+      "sha256": "8713aecd1f464a12279321a4bddb23dc74e9bd10f6586bb26ff07ec116f72e8a"
+    },
+    "first_attempt_terminal": {
+      "path": "data/inventory/2026-10-14/f02-resume/attempt-preservation/first-session-60463/terminal.json",
+      "bytes": 7859,
+      "sha256": "e881c9f903261f427a08ebb04047c93bb16b2b28c1bee2c992dbba7ccd497e80"
+    },
+    "phase_report": {
+      "path": "reports/inventory/2026-10-14-f02-official-ID-completion.json",
+      "bytes": 25998,
+      "sha256": "5ff66d641c960a3e166184630d4ce0f87947f6ad03c53164677c32974977c6bb"
+    }
+  },
+  "boundaries": {
+    "new_raw_dataset_downloads": 0,
+    "actual_data_API_calls": 0,
+    "LLM_calls": 0,
+    "source_file_identity": "not_assessed",
+    "model_input_binding": "not_assessed",
+    "national_coverage": "incomplete",
+    "F09_non_KOSIS_real_task_verified": false,
+    "goal_complete": false
+  },
+  "final_project_host_verification": "2026-10-14-f02-final-host-verification.json"
+}

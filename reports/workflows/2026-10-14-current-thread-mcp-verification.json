@@ -1,0 +1,91 @@
+{
+  "format_version": "0.1.0",
+  "observed_at": "2026-10-14T11:03:42+00:00",
+  "status": "current_thread_direct_mcp_calls_verified",
+  "scope": "F01 완료 주 조회본의 현재 Codex Desktop 대화 내 직접 MCP 도구 노출·호출과 서버별 첫 원본 객체 대조",
+  "execution_surface": "current_codex_desktop_conversation_exposed_mcp_tools",
+  "catalog_scope": {
+    "reported_primary_records": 1311581,
+    "configured_primary_snapshots": 515,
+    "servers": 16,
+    "tools_per_server": 6,
+    "exposed_tools": 96,
+    "unfinished_F02_observations_included": false
+  },
+  "checks": {
+    "configured_server_names_and_exposed_tools_match": true,
+    "successful_recorded_tool_calls": 48,
+    "called_tools_per_server": [
+      "get_catalog_status",
+      "search_datasets",
+      "get_dataset"
+    ],
+    "status_valid_and_read_only_for_all_servers": true,
+    "status_and_search_count_sum_matches_local_manifests": true,
+    "unique_first_source_objects_compared": 16,
+    "first_search_and_same_id_detail_full_object_comparisons": 32,
+    "first_search_and_detail_equal_saved_source_objects": true,
+    "project_configuration_unchanged": true,
+    "private_evidence_files_mode": "0600",
+    "private_evidence_directory_mode": "0700"
+  },
+  "evidence": {
+    "saved_direct_tool_responses": {
+      "path": "data/inventory/2026-10-14/f12-host-verification/current-thread-20261014T110342Z/responses.json",
+      "bytes": 614812,
+      "sha256": "f3786c96645ad736da65936b825041d5ad28591a598a32a203e26519189d7a97"
+    },
+    "independently_observed_exposed_tools": {
+      "path": "data/inventory/2026-10-14/f12-host-verification/current-thread-20261014T110342Z/exposed-tools-independent.json",
+      "bytes": 6738,
+      "sha256": "930dff5c47da9d4a73eb60cab6dfcc1c5fef8cd3530a5888d6c7f684019cd899"
+    },
+    "private_verification": {
+      "path": "data/inventory/2026-10-14/f12-host-verification/current-thread-20261014T110342Z/verification.json",
+      "bytes": 18858,
+      "sha256": "9f1151bfbc3a3bcfae5ada1f9b6ed12c21b43c736ed522f1c7d881d2e13c8d3c"
+    },
+    "verification_script": {
+      "path": "data/inventory/2026-10-14/f12-host-verification/current-thread-20261014T110342Z/verify_saved_calls.py",
+      "bytes": 8666,
+      "sha256": "286601516cc495bba61e18dfa0156e5bed2bec8e84e986e59a21a0564f88cdd4"
+    },
+    "focused_checks_and_fingerprints": {
+      "path": "data/inventory/2026-10-14/f12-host-verification/current-thread-20261014T110342Z/checks.json",
+      "bytes": 2101,
+      "sha256": "856e8e52619d7a1004e5dd5f41bce86c8a702f88eb07f88a18956e222a74193f"
+    },
+    "installed_project_config": {
+      "path": ".codex/config.toml",
+      "bytes": 7519,
+      "sha256": "bf76156c3a3e1fbb3cd3da4dbf9d71fb4a3b8633a3b3dfc035bf53443ea49c50"
+    },
+    "preserved_prior_standalone_host_summary": {
+      "path": "reports/workflows/2026-10-14-f12-host-verification.json",
+      "bytes": 2623,
+      "sha256": "780be8964b37a0fe2b7131915716ef058f41d756992a04daddd9a9ebe570cfd4"
+    }
+  },
+  "boundaries": {
+    "current_conversation_direct_MCP_calls_verified": true,
+    "GUI_click_verification": false,
+    "all_dataset_objects_checked_this_run": false,
+    "fitness_card_schema_taxonomy_calls_checked_this_run": false,
+    "new_host_processes_started_for_this_verification": 0,
+    "new_dataset_collection_requests": 0,
+    "provider_network_requests": 0,
+    "database_copies_or_rebuilds": 0,
+    "existing_index_read_scope": "각 기존 색인을 읽기 전용 immutable 모드로 열어 첫 객체 한 건씩 조회; 전체 파일 지문 재계산은 미수행",
+    "public_response_objects_or_local_absolute_paths_included": false,
+    "F02_final_primary_host_application_and_verification": "required_after_integration",
+    "remote_CI_verified": false,
+    "public_release_performed": false,
+    "goal_complete": false
+  },
+  "limitations": [
+    "1,311,581은 로컬 manifest와 대조한 상태 응답의 합계다. 모든 객체를 검증한 수가 아니며 서버별 첫 객체 16개만 전체 필드를 대조했다.",
+    "서버별 여섯 도구의 노출을 확인했으나 직접 호출은 상태·검색·상세 세 도구다. 카드·스키마·분류체계 도구 호출과 GUI 클릭은 이번 근거에 포함하지 않는다.",
+    "기존 별도 호스트 검증 및 최초 연결 실패 기록은 역사적 근거로 보존한다. 이번 추가 근거가 원격 CI·공개 릴리스·사람의 수락을 의미하지 않는다.",
+    "F02 통합 후 최종 주 조회본의 프로젝트 설정 적용과 실제 호스트 검증을 다시 수행해야 한다."
+  ]
+}

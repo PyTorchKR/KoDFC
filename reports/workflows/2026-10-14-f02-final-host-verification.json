@@ -1,0 +1,78 @@
+{
+  "format_version": "0.1.0",
+  "verified_on": "2026-10-14",
+  "status": "F02_final_project_config_and_actual_standalone_codex_host_verified",
+  "scope": "F02 통합 후 최종 주 조회본의 프로젝트 설정 적용과 별도 bundled Codex app-server의 도구 발견·조회 검증",
+  "host": {
+    "transport": "bundled_codex_app_server_stdio",
+    "separate_verification_process": true,
+    "GUI_session_attached": false,
+    "ephemeral_thread": true,
+    "thread_unsubscribed": true,
+    "process_exit_code": 0
+  },
+  "catalog_scope": {
+    "primary_records": 1311959,
+    "primary_snapshots": 516,
+    "servers": 17,
+    "tools_per_server": 6,
+    "discovered_read_only_tools": 102
+  },
+  "checks": {
+    "actual_host_discovery": true,
+    "status_search_detail_tool_calls": 51,
+    "status_and_search_count_sum_matches": true,
+    "canonical_first_source_objects_equal": 17,
+    "first_search_and_detail_full_object_matches": 17,
+    "all_dataset_objects_checked_this_run": false
+  },
+  "evidence": {
+    "private_verification": {
+      "path": "data/inventory/2026-10-14/f12-host-after-f02/standalone-run-20261014T114313Z-bcc4ae16/verification.json",
+      "bytes": 8135,
+      "sha256": "4188f9472e3a371f7acc31373875a003b3708335cfb93151ec0c21f2870e4075"
+    },
+    "installed_project_config": {
+      "path": ".codex/config.toml",
+      "bytes": 8096,
+      "sha256": "1c0064b893464af709cc5cb8bc9a2b6186b8c467f4e7aecf42f75308e8811c33"
+    },
+    "candidate_proof": {
+      "path": "data/inventory/2026-10-14/f12-host-after-f02/candidate-proof.json",
+      "bytes": 29119,
+      "sha256": "c2490f6e171f6d9c8ee248157a5864ec633c5985ffa47bc8d4c2ce888a346f22"
+    },
+    "saved_server_responses": {
+      "path": "data/inventory/2026-10-14/f12-host-after-f02/standalone-run-20261014T114313Z-bcc4ae16/target-server-responses.jsonl",
+      "bytes": 1344685,
+      "sha256": "6000d613044fed7905982e63527f66e1e4dd6adfbb88348f7fb66b42906363e0"
+    },
+    "verification_script": {
+      "path": "data/inventory/2026-10-14/f12-host-after-f02/after_f02.py",
+      "bytes": 19997,
+      "sha256": "de38df8163cbf810fe885e235357e5321c1aa93ba4e5a640aa41959dafbfe6e4"
+    },
+    "preserved_F01_current_thread_summary": {
+      "path": "reports/workflows/2026-10-14-current-thread-mcp-verification.json",
+      "bytes": 4616,
+      "sha256": "72311dfcfe6c546e89496829f66e978afe4c94b7d6358114726a0c99d4708536"
+    }
+  },
+  "boundaries": {
+    "F01_current_thread_direct_call_scope": "16개 서버·96개 노출 도구·48개 직접 호출의 이전 근거를 보존",
+    "new_F02_namespace_exposed_in_current_conversation": false,
+    "GUI_click_verification": false,
+    "fitness_card_schema_taxonomy_calls_checked_this_run": false,
+    "LLM_turn_starts": 0,
+    "new_dataset_collection_requests": 0,
+    "database_copies_or_rebuilds": 0,
+    "remote_CI_verified": false,
+    "public_release_accepted": false,
+    "F09_non_KOSIS_real_task_verified": false,
+    "goal_complete": false
+  },
+  "limitations": [
+    "1,311,959는 상태·검색 응답에서 확인한 주 목록 합계다. 이 호스트 실행에서 모든 객체를 대조한 것은 아니며 서버별 첫 원본 객체 17개만 전체 필드를 비교했다.",
+    "최종 17개 서버는 별도 실제 Codex 호스트 검증이다. 현재 대화의 직접 호출 근거는 F01 시점 16개 서버에 한정한다."
+  ]
+}

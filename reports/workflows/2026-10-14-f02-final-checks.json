@@ -1,0 +1,86 @@
+{
+  "format_version": "0.1.0",
+  "recorded_at": "2026-10-14T11:51:09.855242+00:00",
+  "status": "passed_final_local_checks_after_F02",
+  "tested_head": "a767ec8311dd639935a27143b451928f07ed5751",
+  "scope": "F02 통합·최종 17개 서버 호스트 검증 후 로컬 필수 검사. 검사 이후 변경은 문서와 검증 요약에 한정한다.",
+  "checks": [
+    {
+      "command": "UV_CACHE_DIR=/tmp/kodfc-uv-cache UV_OFFLINE=1 uv run ruff check .",
+      "exit_code": 0
+    },
+    {
+      "command": "UV_CACHE_DIR=/tmp/kodfc-uv-cache UV_OFFLINE=1 uv run ruff format --check .",
+      "exit_code": 0
+    },
+    {
+      "command": "UV_CACHE_DIR=/tmp/kodfc-uv-cache UV_OFFLINE=1 uv run mypy",
+      "exit_code": 0
+    },
+    {
+      "command": "UV_CACHE_DIR=/tmp/kodfc-uv-cache UV_OFFLINE=1 uv run pytest",
+      "exit_code": 0
+    },
+    {
+      "command": "uv run kodfc catalog validate catalog/datasets.jsonl",
+      "exit_code": 0
+    },
+    {
+      "command": "uv run kodfc card validate cards/aihub/aihub-569.yaml",
+      "exit_code": 0
+    },
+    {
+      "command": "uv run kodfc card validate cards/aihub/aihub-71565.yaml",
+      "exit_code": 0
+    },
+    {
+      "command": "uv run kodfc repository status --repository-root .",
+      "exit_code": 0
+    }
+  ],
+  "results": {
+    "pytest_passed": 968,
+    "pytest_skipped": 2,
+    "skip_reason": "선택 PyTorch 테스트: torch 미설치",
+    "ruff_formatted_files": 166,
+    "mypy_source_files": 55,
+    "repository_catalog_records": 3,
+    "repository_valid_cards": 2,
+    "repository_issues": 0
+  },
+  "evidence": {
+    "actual_tool_receipts": {
+      "path": "data/inventory/2026-10-14/f02-resume/full-run-evidence/final-checks-tool-receipts.json",
+      "bytes": 4812,
+      "sha256": "847fed7886f88350f2fbe77f645e0270a8ab21ac911040052728875769c83ec5"
+    },
+    "F02_completion": {
+      "path": "reports/workflows/2026-10-14-f02-completion.json",
+      "bytes": 3647,
+      "sha256": "0c1f08a123671ca846f6ee18c2447969ebc738998bd4527dc4446eda59984e32"
+    },
+    "final_host": {
+      "path": "reports/workflows/2026-10-14-f02-final-host-verification.json",
+      "bytes": 3385,
+      "sha256": "ccbb7759d8046b11fd6c4986349031ef890988edd07dc11a4bd88d86a9cdb838"
+    },
+    "F01_current_thread": {
+      "path": "reports/workflows/2026-10-14-current-thread-mcp-verification.json",
+      "bytes": 4616,
+      "sha256": "72311dfcfe6c546e89496829f66e978afe4c94b7d6358114726a0c99d4708536"
+    },
+    "preserved_F01_project_config": {
+      "path": "data/inventory/2026-10-14/f12-host-after-f02/project-config.before-f02.toml",
+      "bytes": 7519,
+      "sha256": "bf76156c3a3e1fbb3cd3da4dbf9d71fb4a3b8633a3b3dfc035bf53443ea49c50"
+    }
+  },
+  "limitations": [
+    "저장소 기본 catalog/card 검사는 3개 항목·2개 카드 대상이다. 전체 수집 목록과 F02 MCP 대조 근거는 별도 완료 보고서에 보존한다.",
+    "이 검사에서 wheel·sdist를 새로 빌드하지 않았다. 기존 코드 커밋의 패키지 검증 증빙을 유지한다.",
+    "F09의 KOSIS 밖 실제 로컬 입력 검증은 입력 경로·출처·사용 범위 확인 대기다.",
+    "원격 CI·공개 릴리스·사람의 카드 검토 또는 지원사업 수락 완료를 의미하지 않는다.",
+    "F01 직접 호출 보고서의 설정 지문은 당시 16개 서버 설정이다. 현재 설정과 달라진 원본은 project-config.before-f02.toml에 보존하며 이 보고서에서 지문을 확인한다."
+  ],
+  "goal_complete": false
+}
