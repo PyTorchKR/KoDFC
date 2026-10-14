@@ -59,7 +59,43 @@
       "issue_count": 0
     }
   },
-  "package_verification": "The fd30df8 package evidence remains historical; rebuild for this patch is pending.",
+  "package_verification": {
+    "status": "passed_local_package_verification",
+    "source_commit": "cf071d8f414772dddb3b11fd2c057936c00eb7af",
+    "verified_at": "2026-10-14T04:14:52.520385+00:00",
+    "proof": {
+      "path": "data/inventory/2026-10-14/release-verification/cf071d8/verification.json",
+      "size_bytes": 8856,
+      "sha256": "5a880bfb047b6dc843c80cd6a05a261d0c0dd21ddaaeb01f7d2ecdccc7d6793f"
+    },
+    "source_files_matched_to_commit": 226,
+    "sdist_files_matched_to_source": 223,
+    "successful_commands": 23,
+    "checks": [
+      "Build wheel and sdist from the exact git archive.",
+      "Verify checksums, package contents and extracted repository structure.",
+      "Install the wheel offline in a separate Python 3.12.13 environment without torch.",
+      "Verify installed CLI, two added schemas, synthetic profiling and actual stdio MCP.",
+      "Verify all 27 source, artifact and command-log fingerprints."
+    ],
+    "artifacts": [
+      {
+        "filename": "kodfc-0.1.0-py3-none-any.whl",
+        "size_bytes": 258982,
+        "sha256": "76a578e145efccfc1b988f2cfdf378c8b0e82c92590cc9c8a43bb937aee93409"
+      },
+      {
+        "filename": "kodfc-0.1.0.tar.gz",
+        "size_bytes": 815593,
+        "sha256": "62ff794f31588e74a328e55dc7d996a3846fb767f9daf8abbc7212e4b6391227"
+      }
+    ],
+    "remote_CI_verified": false,
+    "release_publication": "not_performed",
+    "release_ready": false,
+    "acceptance_counts_changed": false,
+    "prior_package_proof_preserved": true
+  },
   "F02_status": "running; full acquisition, retry, integration and MCP verification pending",
   "goal_complete": false,
   "raw_dataset_values_included": false

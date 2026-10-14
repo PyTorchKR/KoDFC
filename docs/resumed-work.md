@@ -70,6 +70,13 @@ F07의 원천 신규 확보와 F03~F06의 대량 목록·상세 수집은 이번
   optional PyTorch 미설치로 2 skipped. ruff·format·mypy·catalog·card·repository 검사 통과.
   같은 커밋의 wheel·sdist를 빌드하고 체크섬·내용·추출본 구조와 별도 설치 환경의
   CLI·실제 stdio MCP를 확인했다. 원격 CI 및 운영 릴리스 성공으로 표시하지 않는다.
+- 후속 수정 커밋: `cf071d8f414772dddb3b11fd2c057936c00eb7af`.
+  CPU 계약의 정수값 정상화와 MCP 검색 페이지 순회를 보완했다.
+  [후속 검증 요약](../reports/workflows/2026-10-14-followup-verification.json):
+  **968 tests passed, 2 skipped**, ruff·format·mypy·catalog·card·repository 검사 통과.
+  해당 커밋의 wheel·sdist를 새로 빌드하고, 별도 Python 3.12 설치 환경에서
+  CLI·스키마·합성 프로파일·실제 stdio MCP를 확인했다. 이전 패키지 증빙도 보존했다.
+  이 결과는 로컬 구현·패키지 검증이며 사람의 acceptance나 운영 배포 완료를 뜻하지 않는다.
 - Git에는 코드·문서·합성 fixture와 비원문 검증 요약만 포함한다. 대량 로컬 수집 이력,
   원천·승인 입력·키와 수집 색인은 포함하지 않는다. 기존 조사 문서의 `data/` 및
   `reports/inventory/` 링크는 해당 로컬 기록이 있을 때만 열린다.
