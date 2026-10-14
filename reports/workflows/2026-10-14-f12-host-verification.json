@@ -1,0 +1,69 @@
+{
+  "format_version": "0.1.0",
+  "verified_at": "2026-10-14T07:25:04.862422+00:00",
+  "source_commit": "22c3b54d4d0946439be3be0430a70740fedc4229",
+  "status": "project_config_applied_and_standalone_codex_host_verified",
+  "scope": "F01 완료 주 목록의 16개 서버를 프로젝트 설정에 적용하고 실제 bundled Codex app-server에서 검증",
+  "host": {
+    "product": "Codex Desktop app-server",
+    "version": "0.162.0-alpha.17.2",
+    "transport": "stdio",
+    "separate_verification_process": true,
+    "gui_session_attached": false,
+    "ephemeral_thread": true,
+    "thread_unsubscribed": true,
+    "process_exit_code": 0
+  },
+  "project_config": {
+    "path": ".codex/config.toml",
+    "bytes": 7519,
+    "sha256": "bf76156c3a3e1fbb3cd3da4dbf9d71fb4a3b8633a3b3dfc035bf53443ea49c50"
+  },
+  "catalog_scope": {
+    "primary_records": 1311581,
+    "primary_snapshots": 515,
+    "servers": 16,
+    "tools_per_server": 6,
+    "existing_SQLite_indexes_reused": 2,
+    "new_primary_servers_from_snapshots": 14,
+    "separate_reference_views_included": false,
+    "unfinished_F02_observations_included": false
+  },
+  "checks": {
+    "actual_host_discovery": true,
+    "six_read_only_tools_per_server": true,
+    "status_and_search_counts": true,
+    "search_and_detail_full_object_matches": 16,
+    "canonical_first_object_hash_matches": 16,
+    "all_dataset_objects_checked_this_run": false,
+    "independent_response_log_entries_checked": 64,
+    "bound_evidence_fingerprints_checked": 6
+  },
+  "private_verification": {
+    "path": "data/inventory/2026-10-14/f12-host-verification/standalone-run-20261014T072201Z-bef3d956/verification.json",
+    "bytes": 9043,
+    "sha256": "c8f7a118a36e4a30d01f44a4fae918c7f2820e2a54bd3f34a738f0ec406cca25"
+  },
+  "initial_proxy_attempt": {
+    "status": "failed_before_initialize",
+    "reason": "Default app-server control socket did not exist.",
+    "evidence": {
+      "path": "data/inventory/2026-10-14/f12-host-verification/run-20261014T071748Z-5a43c942/verification.json",
+      "bytes": 1768,
+      "sha256": "ff9043a804584a93e431b186343fd51d28e9b1c8cdd62075b3c74763448622ca"
+    },
+    "preserved": true
+  },
+  "boundaries": {
+    "LLM_turn_starts": 0,
+    "new_dataset_collection_requests": 0,
+    "database_copies_or_rebuilds": 0,
+    "global_config_modified": false,
+    "approval_or_safety_policy_overrides": false,
+    "current_GUI_host_connection_verified": false,
+    "remote_CI_verified": false,
+    "public_release_performed": false,
+    "goal_complete": false
+  },
+  "official_configuration_reference": "https://developers.openai.com/codex/extend/mcp"
+}

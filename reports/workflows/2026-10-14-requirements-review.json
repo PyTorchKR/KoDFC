@@ -1,0 +1,55 @@
+{
+  "format_version": "0.1.0",
+  "reviewed_at": "2026-10-14T07:25:04.863702+00:00",
+  "source_base_commit": "22c3b54d4d0946439be3be0430a70740fedc4229",
+  "original_requirements": "docs/deferred-work.md",
+  "current_status": "docs/resumed-work.md",
+  "corrections": [
+    "원래 F09의 KOSIS 밖 실제 태스크 조건을 복원하고 미완료로 표시",
+    "F03~F06의 관측 단위·분모·알려진 미확보 범위·명세와 권리 근거를 기존 증거에 연결",
+    "F08의 기존 실제 프로파일을 비공개 draft 카드에 연결하고 반환 대조",
+    "F12의 프로젝트 설정과 실제 standalone Codex 호스트 검증을 수행"
+  ],
+  "evidence": {
+    "scope_document": "docs/source-research-followup.md",
+    "register": "docs/source-research-register.md",
+    "F08": {
+      "path": "reports/workflows/2026-10-14-f08-card-verification.json",
+      "bytes": 3057,
+      "sha256": "1b6e425f2c44d3092e3a94dd38064f736f1c82b3e027ce41213cd601b40ec0a5"
+    },
+    "F12": {
+      "path": "reports/workflows/2026-10-14-f12-host-verification.json",
+      "bytes": 2623,
+      "sha256": "780be8964b37a0fe2b7131915716ef058f41d756992a04daddd9a9ebe570cfd4"
+    },
+    "required_checks": {
+      "path": "data/inventory/2026-10-14/requirements-verification/checks.json",
+      "bytes": 5109,
+      "sha256": "1f00f6167d2071ffd48e64b68ba4c9d2c9d480e1a849fa23c9adef6386cf1db9"
+    }
+  },
+  "checks": {
+    "ruff_check": "passed",
+    "ruff_format": "passed; 166 files",
+    "mypy": "passed; 55 source files",
+    "pytest": {
+      "passed": 968,
+      "skipped": 2,
+      "elapsed_seconds": 40.47,
+      "skip_reason": "Optional torch is not installed"
+    },
+    "catalog_records_validated": 3,
+    "cards_validated": 2,
+    "repository_issues": 0
+  },
+  "remaining": {
+    "F02": "수집 진행 중; 실제 종결·일시 오류 재시도·전체 검증·통합 대기",
+    "F09": "기존에 확보하고 사용이 허용된 KOSIS 밖 실제 입력·목표 태스크 확인 대기",
+    "human_card_review": "미수행",
+    "remote_publication": "미수행; 사용자에게 로컬 배포 준비 범위인지 실제 게시인지 확인 중"
+  },
+  "goal_complete": false,
+  "new_collection_outside_F02": false,
+  "raw_dataset_values_included": false
+}

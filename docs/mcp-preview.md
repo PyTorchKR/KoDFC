@@ -125,6 +125,37 @@ flowchart LR
 DB만 복사하지 말고 완료 manifest와 함께 보관합니다. 실제 원천 행, 프로파일링과 모델
 학습은 이 색인의 대상이 아닙니다.
 
+## Codex 프로젝트 호스트 적용
+
+2026-10-14에 이 컴퓨터의 프로젝트 `.codex/config.toml`에 F01 완료 주 조회본의
+16개 서버를 적용했다. 기존 SQLite 색인 2개와 추가 snapshot 서버 14개를 그대로 참조하며,
+합계는 **1,311,581개 항목·515개 snapshot**이다. 별도 관계·월간 조회본과 수집 중인
+F02 부분 관측은 이 설정의 합계에 포함하지 않는다. 컴퓨터별 절대경로가 담긴 설정은 Git에서 제외한다.
+
+[OpenAI의 MCP 설정 문서](https://developers.openai.com/codex/extend/mcp)에 따라
+신뢰된 프로젝트의 `.codex/config.toml`을 사용했다. 명령은 이 저장소의 Python 환경에서
+`-m kodfc.mcp_server`를 실행하며, `enabled_tools`는 아래 여섯 조회 도구로 제한한다.
+색인 시작 지문 검사에 필요한 시간을 고려해 `startup_timeout_sec = 120`,
+`tool_timeout_sec = 60`으로 설정했다. 전역 설정과 승인 정책은 변경하지 않았다.
+
+[실제 호스트 검증 요약](../reports/workflows/2026-10-14-f12-host-verification.json)은
+설치된 **Codex Desktop app-server 0.162.0-alpha.17.2**의 별도 stdio 프로세스에서 얻었다.
+프로젝트 설정을 읽는 임시 thread를 만들고 각 서버의 도구 발견·읽기 전용 annotation·상태·
+검색·상세 조회를 검증했다. 서버별 첫 객체 16개의 검색·상세·고정 원본 지문을 대조했고,
+전체 건수 합계도 확인했다. 이 실행에서 전체 1,311,581개 객체를 다시 대조한 것은 아니다.
+모델 `turn/start`는 호출하지 않았고 임시 thread 구독과 검증용 호스트는 정상 종료했다.
+
+실행 중인 GUI 앱의 기본 제어 소켓은 없어 최초 연결 시도가 실패했다. 해당 기록을 보존하고
+별도 Codex 호스트로 검증했으므로, 현재 GUI 대화에 도구가 추가됐다는 증거로 사용하지 않는다.
+원격 CI·공개 릴리스·운영 담당자 수락도 이 검증에 포함하지 않는다.
+
+이 컴퓨터에서 같은 고정 조회본을 재검증하는 명령은 다음과 같다. 로컬 `data/`의
+조회본·설치 증빙과 프로젝트 설정이 필요하며 새 수집이나 색인 재생성은 수행하지 않는다.
+
+```bash
+uv run --offline python data/inventory/2026-10-14/f12-host-verification/verify_standalone_host.py
+```
+
 ## Tools
 
 | 이름 | 역할 |

@@ -1,0 +1,73 @@
+{
+  "format_version": "0.1.0",
+  "verified_at": "2026-10-14T07:05:49.358209+00:00",
+  "source_commit": "22c3b54d4d0946439be3be0430a70740fedc4229",
+  "status": "private_existing_profile_card_link_verified",
+  "dataset_id": "kosis-101-dt_1b040a3-6ad2db19d9f3",
+  "scope": "기존 KOSIS 2023~2025년 전국 총인구 36개월 파생 입력의 집계 프로파일을 별도 비공개 카드 초안에 연결",
+  "existing_profile_job_id": "4a3764edf22f4bf19cc9dedcb6367efa",
+  "private_evidence_directory": "data/inventory/2026-10-14/f08-card-verification",
+  "checks": {
+    "existing_authorized_input_fingerprint": "passed",
+    "profile_schema_and_invariants": "passed",
+    "profile_copy_and_card_evidence_hash": "passed",
+    "profile_limits_sampling_and_reproduction_preserved": true,
+    "catalog_validate": "passed",
+    "card_validate": "passed",
+    "repository_status": "passed",
+    "stdio_MCP_six_read_only_tools": "passed",
+    "stdio_MCP_dataset_full_object": "passed",
+    "stdio_MCP_card_full_object": "passed",
+    "existing_source_artifacts_unchanged": true
+  },
+  "profile": {
+    "record_count": 36,
+    "input_fingerprint": "sha256:97f8b824abf77874e02b38ad4f28a51e21b01aa279470c4a7a4f6b8aa4e35eca",
+    "sha256": "43e87aa016398056509480de83dbcea67a3a17b21f4c4af1d78204acda5002b4",
+    "column_name_mode": "sha256",
+    "label_value_mode": "sha256",
+    "reused_without_new_profile_run": true
+  },
+  "private_card": {
+    "sha256": "523c14e4e0d58c6285ee021ddce5043dc4b70ac1ae13671c70e1a785cd4d2cfc",
+    "review_status": "draft",
+    "review_level": "local_profile",
+    "reviewer_kind": "automated_draft",
+    "rights_assessment": "not_assessed",
+    "redistribution": "unknown",
+    "commercial_use": "unknown",
+    "quality_assessment": "not_assessed",
+    "pytorch_status": "not_assessed",
+    "human_review_performed": false,
+    "publication_approved": false
+  },
+  "rights_evidence": {
+    "url": "https://stat.kosis.kr/nsistN/kosisUseGuide.do",
+    "existing_record_date": "2026-10-09",
+    "rechecked_online_this_run": false,
+    "scope": "기존 확보 기록의 해당 국내 집계표와 출처 표시·예외 안내에 한정하며 다른 통계·제3자 자료의 이용허락으로 확대하지 않음"
+  },
+  "boundaries": {
+    "new_network_collection_requests": 0,
+    "new_raw_downloads": 0,
+    "new_profile_runs": 0,
+    "new_model_runs": 0,
+    "LLM_calls": 0,
+    "raw_rows_sent_to_MCP": 0,
+    "canonical_catalog_or_card_modified": false,
+    "private_card_or_profile_committed": false,
+    "F09_non_KOSIS_real_task_verified": false,
+    "release_acceptance_satisfied": false
+  },
+  "private_verification": {
+    "path": "data/inventory/2026-10-14/f08-card-verification/verification.json",
+    "size_bytes": 4664,
+    "sha256": "451f9fe9900209a948419e8c6a187be792f523bd4f5c13ddb7cfc55abf8f6337"
+  },
+  "independent_review": {
+    "private_source_fingerprints_checked": 8,
+    "CLI_logs_and_hashes_checked": 3,
+    "saved_MCP_card_and_dataset_equal_local_objects": true,
+    "private_permissions_checked": true
+  }
+}
