@@ -16,7 +16,7 @@ from kodfc.collectors.models import (
     NormalizationError,
     SourceAdapter,
 )
-from kodfc.collectors.normalize import MappingNormalizer
+from kodfc.collectors.normalize import COLLECTOR_CATALOG_SCHEMA_VERSION, MappingNormalizer
 from kodfc.schema_store import load_schema
 
 
@@ -50,7 +50,9 @@ def collect_catalog_entries(
     errors: list[CollectionError] = []
     seen_ids = set(existing_dataset_ids)
     processed_count = 0
-    validator = Draft202012Validator(load_schema("catalog"), format_checker=FormatChecker())
+    validator = Draft202012Validator(
+        load_schema("catalog", COLLECTOR_CATALOG_SCHEMA_VERSION), format_checker=FormatChecker()
+    )
 
     try:
         iterator = iter(adapter.records())

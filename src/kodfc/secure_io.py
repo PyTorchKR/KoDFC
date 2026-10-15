@@ -4,7 +4,25 @@ from __future__ import annotations
 
 import os
 import stat
+from dataclasses import dataclass
 from pathlib import Path
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactTextSnapshot:
+    """고정 루트 FD에서 읽은 텍스트와 파일 시스템 식별자."""
+
+    content: str
+    identity: tuple[int, int]
+    state: tuple[int, int, int, int, int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactFileSnapshot:
+    """내용을 읽지 않고 확인한 일반 파일의 파일 시스템 식별자."""
+
+    identity: tuple[int, int]
+    state: tuple[int, int, int, int, int] | None = None
 
 
 def read_repository_file(

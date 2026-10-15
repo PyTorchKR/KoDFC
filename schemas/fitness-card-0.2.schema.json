@@ -1,0 +1,798 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.2/fitness-card.schema.json",
+  "title": "KODFC Dataset Fitness Card v0.2",
+  "description": "한국 공공 AI 데이터셋의 활용 조건, 검토 범위, 품질 신호와 PyTorch 활용성을 기록하는 카드. 0.2.0은 각 판정의 근거 종류(basis)와 카드가 기준으로 삼은 카탈로그 항목(subject)을 기록한다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "card_id",
+    "dataset_id",
+    "subject",
+    "title",
+    "summary",
+    "review",
+    "access",
+    "usage_rights",
+    "documentation",
+    "data_profile",
+    "quality_signals",
+    "pytorch",
+    "use_cases",
+    "caveats",
+    "references"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri-reference"
+    },
+    "schema_version": {
+      "const": "0.2.0"
+    },
+    "card_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+    },
+    "dataset_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$",
+      "description": "catalog의 dataset_id와 일치해야 함"
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "catalog_schema_version",
+        "catalog_entry_sha256"
+      ],
+      "description": "카드가 기준으로 삼은 카탈로그 항목. 항목 내용이 바뀌면 카드는 갱신 대상이다",
+      "properties": {
+        "dataset_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+        },
+        "catalog_schema_version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "catalog_entry_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "card_path와 $schema를 뺀 카탈로그 항목의 정렬 JSON SHA-256"
+        }
+      }
+    },
+    "title": {
+      "$ref": "#/$defs/localized_text"
+    },
+    "summary": {
+      "$ref": "#/$defs/localized_text"
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "level",
+        "reviewed_at",
+        "reviewers",
+        "evidence",
+        "limitations"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "draft",
+            "in_review",
+            "published",
+            "needs_update"
+          ]
+        },
+        "level": {
+          "enum": [
+            "metadata",
+            "documentation",
+            "public_sample",
+            "local_profile",
+            "baseline"
+          ],
+          "description": "실제로 수행한 가장 높은 검토 수준"
+        },
+        "reviewed_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "reviewers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "published"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reviewers": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "access": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/assessment"
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "usage_rights": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/assessment"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "redistribution": {
+              "enum": [
+                "allowed",
+                "conditional",
+                "prohibited",
+                "unknown"
+              ]
+            },
+            "commercial_use": {
+              "enum": [
+                "allowed",
+                "conditional",
+                "prohibited",
+                "unknown"
+              ]
+            },
+            "attribution_required": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "redistribution",
+            "commercial_use",
+            "attribution_required"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "documentation": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/assessment"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "available_items": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "overview",
+                  "schema",
+                  "label_specification",
+                  "collection_method",
+                  "quality_process",
+                  "license",
+                  "sample",
+                  "baseline",
+                  "other"
+                ]
+              }
+            },
+            "missing_items": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "overview",
+                  "schema",
+                  "label_specification",
+                  "collection_method",
+                  "quality_process",
+                  "license",
+                  "sample",
+                  "baseline",
+                  "other"
+                ]
+              }
+            }
+          },
+          "required": [
+            "available_items",
+            "missing_items"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "data_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "observations"
+      ],
+      "properties": {
+        "scope": {
+          "enum": [
+            "not_assessed",
+            "metadata_only",
+            "public_sample",
+            "local_sample",
+            "full_dataset"
+          ]
+        },
+        "sample_strategy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sample_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value",
+              "basis"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9._-]*$"
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "number",
+                  "integer",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "unit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "method": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "evidence_refs": {
+                "$ref": "#/$defs/evidence_refs"
+              },
+              "basis": {
+                "$ref": "#/$defs/observation_basis"
+              }
+            }
+          }
+        }
+      }
+    },
+    "quality_signals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "summary",
+        "findings",
+        "basis"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/assessment_status"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "level",
+              "summary",
+              "method",
+              "evidence_refs",
+              "basis"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "missing_file",
+                  "corrupted_file",
+                  "duplicate",
+                  "near_duplicate",
+                  "outlier",
+                  "class_imbalance",
+                  "label_mismatch",
+                  "schema_inconsistency",
+                  "privacy",
+                  "other"
+                ]
+              },
+              "level": {
+                "enum": [
+                  "observation",
+                  "caution",
+                  "risk"
+                ]
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1
+              },
+              "method": {
+                "type": "string",
+                "minLength": 1
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "number",
+                  "integer",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "evidence_refs": {
+                "$ref": "#/$defs/evidence_refs"
+              },
+              "basis": {
+                "$ref": "#/$defs/observation_basis"
+              }
+            }
+          }
+        },
+        "basis": {
+          "$ref": "#/$defs/basis"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/basis_rules"
+        }
+      ]
+    },
+    "pytorch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "supported_tasks",
+        "tested_environments",
+        "artifacts",
+        "notes"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "not_assessed",
+            "planned",
+            "loader_verified",
+            "baseline_verified"
+          ]
+        },
+        "supported_tasks": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "tested_environments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "python",
+              "pytorch",
+              "device"
+            ],
+            "properties": {
+              "python": {
+                "type": "string",
+                "minLength": 1
+              },
+              "pytorch": {
+                "type": "string",
+                "minLength": 1
+              },
+              "device": {
+                "enum": [
+                  "cpu",
+                  "cuda",
+                  "mps",
+                  "other"
+                ]
+              },
+              "notes": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "path"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "dataset",
+                  "dataloader",
+                  "notebook",
+                  "baseline",
+                  "report",
+                  "other"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "use_cases": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recommended",
+        "not_recommended"
+      ],
+      "properties": {
+        "recommended": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "근거가 확인된 권장 활용처. 근거가 없으면 빈 배열로 둔다"
+        },
+        "not_recommended": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "caveats": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "references": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "url",
+          "accessed_at"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "accessed_at": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "localized_text": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "ko": {
+          "type": "string",
+          "minLength": 1
+        },
+        "en": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "ko"
+          ]
+        },
+        {
+          "required": [
+            "en"
+          ]
+        }
+      ]
+    },
+    "assessment_status": {
+      "enum": [
+        "verified",
+        "partially_verified",
+        "not_verified",
+        "not_assessed",
+        "not_applicable"
+      ]
+    },
+    "evidence_refs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
+      }
+    },
+    "assessment": {
+      "type": "object",
+      "required": [
+        "status",
+        "summary",
+        "requirements",
+        "evidence_refs",
+        "basis"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/assessment_status"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        },
+        "basis": {
+          "$ref": "#/$defs/basis"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/basis_rules"
+        }
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "description"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
+        },
+        "type": {
+          "enum": [
+            "source_documentation",
+            "public_sample",
+            "local_profile",
+            "baseline",
+            "reviewer_observation",
+            "other"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uri": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri-reference"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "local_profile"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "uri",
+              "sha256"
+            ],
+            "properties": {
+              "uri": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "basis": {
+      "enum": [
+        "provider_declared",
+        "reviewer_checked",
+        "measured",
+        "not_assessed"
+      ],
+      "description": "provider_declared: 제공처 문서·표기만 근거. reviewer_checked: 사람이 원문·자료를 확인. measured: KODFC 프로파일·실행 등 재현 가능한 측정. not_assessed: 평가하지 않음"
+    },
+    "observation_basis": {
+      "enum": [
+        "provider_declared",
+        "reviewer_checked",
+        "measured"
+      ]
+    },
+    "basis_rules": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "verified",
+                  "partially_verified"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "basis": {
+                "enum": [
+                  "reviewer_checked",
+                  "measured"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "basis": {
+                "const": "not_assessed"
+              }
+            },
+            "required": [
+              "basis"
+            ]
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "not_assessed",
+                  "not_applicable"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

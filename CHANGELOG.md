@@ -4,6 +4,50 @@
 
 ## 0.1.0 - 개발 중
 
+### 2026-10-15 수집 목록 단일 MCP 서버 전환
+
+- `python -m kodfc.inventory_index`에 `--resume`·`--time-budget`: snapshot 단위·검색 표 5만 행
+  단위 커밋, 이어 갈 때 계획과 완료 snapshot 지문 재확인, 생성 중 다른 작업 잠금
+- 검색 표 삭제·생성을 한 트랜잭션으로 묶고, 완료 전과 색인을 열 때 검색 표 행 수를 항목 수와
+  대조(중단된 실행이 남긴 빈 검색 표가 완료로 처리되던 결함 수정). 생성 중 FTS 자동 병합 중지
+- F02 완료 보고서 516개 snapshot을 0.2.0 inventory로 변환한 단일 색인(1,311,959개) 생성.
+  이전 17개 서버 항목 누락 0건 대조 후 프로젝트 Codex 설정을 서버 하나로 전환
+
+### 2026-10-15 스키마 버전 정책과 catalog·card 0.2.0
+
+- 스키마별 semver 등록부 `SCHEMA_VERSIONS`, 버전별 파일·`$id`, 문서 선언 버전으로 검증.
+  0.1.0 파일은 동결. `kodfc schema show --schema-version`, MCP `get_schema(version)`
+- catalog 0.2.0: `tier`(inventory·curated), 빈 분류 배열(미분류), `provider_metadata`,
+  `access.basis`·`license.basis`. `reviewer_checked`는 `last_verified_at` 필요, inventory 금지
+- Fitness Card 0.2.0: 판정·관찰·발견의 `basis`, `subject`(카탈로그 항목 해시), `recommended`
+  빈 배열 허용, `published`는 사람 reviewer만. 제공처 문서만 근거면 `verified` 불가
+- 오래된 0.2.0 카드는 저장소 상태 문제와 `CARD_STALE` 오류로 보고
+- `kodfc catalog migrate --tier`, `kodfc card migrate --catalog`: 새 파일만 쓰는 결정적 변환
+- `python -m kodfc.inventory_index --migrate-tier inventory`: snapshot은 그대로 두고 색인만 0.2.0
+- `kodfc card init` 초안을 0.2.0으로 생성(카탈로그 값은 `not_verified`·`provider_declared`)
+- 검색·MCP·CLI에 `tier` 필터, MCP 요약에 `tier`
+- 저장소 catalog 3건을 `curated` 0.2.0으로, AIHub 카드 2건을 0.2.0으로 변환. 제공처 페이지만
+  근거인 `access`·`documentation` 판정을 `not_verified`로 낮춤
+- `poc_model_metadata_agent`가 0.2.0 `provider_metadata`를 우선 사용
+
+### 2026-10-15 설계 리뷰 P1 후속
+
+- `kodfc.catalog_backend`: 저장소·수집 색인 공통 `CatalogBackend` Protocol, 검색 인자 검증
+  `validate_search_window`, `open_catalog_backend`. MCP 서버와 workflow가 이 계약만 사용
+- `inventory_index`가 `repository`·`catalog`의 비공개 함수를 import하지 않도록
+  `normalize_sources_document`·`normalize_taxonomy_document`·`catalog_search_text`로 공개
+- 검색 필터 `domain`·`status`·`has_card`를 두 백엔드·MCP·CLI `repository search`에 추가
+- 새 수집 색인에 FTS5 trigram 표를 만들어 3자 이상 검색어에 사용. 결과는 기존 부분 문자열
+  검색과 같고, 2자 이하 검색어와 이전 색인은 기존 스캔을 사용
+- `workflow plan --inventory-index`, 읽기 전용 MCP 리소스
+  `kodfc://datasets/{dataset_id}/local-input-template`, instructions·prompt의 로컬 처리 안내
+- workflow 실패 시 고정 코드(`error.code`·`retryable`)를 기록하고 `retry`에서 지움. 상태
+  요약에 `error`·`result` 추가, `workflow list`·`workflow result`(지문 대조) 명령, `--action`
+- 작업 종류별 실행기 표(`_ACTIONS`)로 profile·cpu_baseline 분기를 정리
+- MCP 서버 기동 시 수락·증거·수집기 모듈을 불러오지 않도록 `repository`의 감사 의존성을
+  지연 import하고 `MAX_SHARD_BYTES`·artifact snapshot 타입을 하위 모듈로 이동(38 → 19 모듈)
+- 리뷰 처리 현황은 `docs/design-review-2026-10-15.md`에 정리(P1-1·6·9는 위 0.2.0 항목)
+
 ### 2026-10-15 MCP 응답 계약 v0.2
 
 - 도구 6개·읽기 전용 경계는 유지하고 MCP 경계의 응답 형태만 변경. 서비스·CLI 출력은 그대로

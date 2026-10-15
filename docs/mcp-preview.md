@@ -127,6 +127,17 @@ DB만 복사하지 말고 완료 manifest와 함께 보관합니다. 실제 원�
 
 ## Codex 프로젝트 호스트 적용
 
+**2026-10-15 단일 서버 전환.** F02 완료 보고서의 516개 snapshot을 카탈로그 0.2.0
+`inventory` 계층으로 변환하고 FTS5 검색 표를 포함한 색인 하나
+(`data/preview/2026-10-15/inventory-index-v0.2`, 1,311,959개 항목)를 만들어, 프로젝트
+`.codex/config.toml`의 17개 서버를 `kodfc-inventory` 서버 하나로 바꿨다. 이전 17개 서버가
+제공하던 항목을 모두 대조해 누락 0건·합계 일치를 확인했고, 이전 설정은
+`data/preview/2026-10-15/codex-config.17-servers.bak.toml`에 보존했다. 같은 stdio 명령으로
+도구 6개, 상태 1,311,959개, 검색·상세·`tier` 필터·로컬 입력 템플릿을 확인했다. 3자 이상
+검색어는 FTS5로 0.06~0.7초, 2자 검색어와 `tier`·분류 필터만 쓰는 질의는 전체 스캔으로 약
+7~8초다. Codex Desktop 앱 안에서의 호스트 재검증은 아직 하지 않았으며, 앱을 다시 시작해야
+새 설정이 적용된다. 아래 기록은 전환 전 상태다.
+
 2026-10-14에 이 컴퓨터의 프로젝트 `.codex/config.toml`에 F01 완료 주 조회본의
 16개 서버를 적용했다. 당시 합계는 **1,311,581개 항목·515개 snapshot**이었다.
 이후 [F02 공식 ID 대조·통합](../reports/workflows/2026-10-14-f02-completion.json)을 완료하고
@@ -163,7 +174,8 @@ bundled Codex app-server에서 **17개 서버·102개 읽기 전용 도구**의 
 원격 CI·공개 릴리스·운영 담당자 수락도 완료로 표시하지 않는다.
 
 아래 명령은 이 컴퓨터의 로컬 데이터·프로젝트 설정·보존 증빙을 이용해 F02 최종
-17개 서버 호스트 검증을 재현한다. 실행·설정 근거는 위 최종 호스트 검증 요약에 보존한다.
+17개 서버 호스트 검증을 재현한다. 2026-10-15 단일 서버 전환 뒤에는 보존한 이전 설정을
+기준으로 해야 한다. 실행·설정 근거는 위 최종 호스트 검증 요약에 보존한다.
 
 ```bash
 uv run --offline python -B data/inventory/2026-10-14/f12-host-after-f02/after_f02.py verify
@@ -198,13 +210,27 @@ CLI(`kodfc repository search` 등) 출력은 v0.1과 같습니다. 구현은 `ko
   `next_offset`, `has_more`입니다. 다음 페이지는 `next_offset`을 `offset`으로 넘기고,
   `has_more`가 `false`(`next_offset`이 `null`)면 끝입니다.
 - **요약 보기**: `view`의 기본값은 `summary`이며 항목마다 `dataset_id`, `name`, `source`
-  (`id`·`name`·`provider`), `status`, `access_type`, `license_name`, `domains`,
+  (`id`·`name`·`provider`), `status`, `tier`, `access_type`, `license_name`, `domains`,
   `modalities`, `tasks`, `languages`, `updated_at`, `has_card`만 돌려줍니다. 값은 원 항목에서
   그대로 옮기며 없으면 `null`·빈 배열입니다. 전체 항목이 필요하면 `view: "full"`을 쓰거나
   `get_dataset`을 호출합니다. 2026-10-11 전체 색인 기준 20건 응답은 17.4KB에서 9.2KB로 줍니다.
-- **필터 검증**: 분류체계에 없는 `source`·`modality`·`task`·`access_type`은 v0.1처럼 0건을
-  돌려주지 않고 `INVALID_FILTER`로 거부하며 허용 값(최대 20개)을 알려 줍니다. 빈 문자열과
-  `null`은 필터 없음입니다.
+- **필터 검증**: 분류체계에 없는 `source`·`modality`·`task`·`domain`·`access_type`·`status`는
+  v0.1처럼 0건을 돌려주지 않고 `INVALID_FILTER`로 거부하며 허용 값(최대 20개)을 알려 줍니다.
+  빈 문자열과 `null`은 필터 없음입니다.
+- **카탈로그 0.2.0**: `tier`(`inventory`·`curated`) 필터와 요약의 `tier` 필드가 있습니다.
+  0.1.0 항목은 `tier`가 `null`이며 `tier` 필터에 걸리지 않습니다. `get_schema`는 `version`
+  인자(생략 시 최신)로 0.1.0 스키마도 돌려주며, 0.2.0 카드가 현재 카탈로그 항목과 다르면
+  `get_fitness_card`는 `CARD_STALE` 오류를 냅니다. 자세한 규칙은
+  [스키마 버전 정책](schema-versioning.md)을 봅니다.
+- **추가 필터**: `domain`, `status`(`draft`·`indexed`·`reviewed`·`deprecated`),
+  `has_card`(`true`면 카드가 연결된 항목만, `false`면 없는 항목만)를 받습니다. 저장소와 수집
+  색인이 같은 결과를 냅니다. CLI `kodfc repository search`도 `--domain`, `--status`,
+  `--has-card`/`--no-has-card`를 받습니다.
+- **수집 색인 검색**: 새로 만드는 색인(`python -m kodfc.inventory_index`)은 FTS5 trigram 표를
+  함께 만들고, 3자 이상 검색어는 이 표로 찾습니다. 결과는 기존 부분 문자열 검색과 같고
+  2자 이하 검색어와 이전 색인은 기존 전체 스캔을 씁니다. 실제 색인 40만 건 표본에서
+  검색은 0.12초에서 0.01초 이하로 줄고 DB 크기는 약 21% 늘었습니다. 이 SQLite가
+  trigram을 지원하지 않으면 표 없이 만듭니다. 이미 만든 색인을 바꾸려면 새로 만들어야 합니다.
 - **출력 스키마**: `search_datasets`, `get_catalog_status`, `get_taxonomy`는 고정 필드의
   `outputSchema`를 가집니다. `get_catalog_status`에는 `contract_version`이 추가됩니다.
   `get_dataset`·`get_fitness_card`·`get_schema`는 각각 `catalog`·`fitness-card` 스키마나 JSON
@@ -219,8 +245,8 @@ CLI(`kodfc repository search` 등) 출력은 v0.1과 같습니다. 구현은 `ko
 ```
 
 주요 오류 코드는 `INVALID_LIMIT`, `INVALID_OFFSET`, `INVALID_QUERY`, `INVALID_FILTER`,
-`INVALID_DATASET_ID`, `DATASET_NOT_FOUND`, `CARD_NOT_AVAILABLE`, `CARD_INVALID`,
-`SCHEMA_NOT_FOUND`, `INDEX_INVALID`입니다. 코드가 없는 내부 메시지는 `KODFC_ERROR`로 표시합니다.
+`INVALID_DATASET_ID`, `DATASET_NOT_FOUND`, `CARD_NOT_AVAILABLE`, `CARD_INVALID`, `CARD_STALE`,
+`SCHEMA_NOT_FOUND`, `SCHEMA_VERSION_UNSUPPORTED`, `INDEX_INVALID`입니다. 코드가 없는 내부 메시지는 `KODFC_ERROR`로 표시합니다.
 
 **v0.1에서 바뀌는 점**: 검색 항목의 기본 형태가 요약이고, 페이지 필드가 늘었으며, 등록되지
 않은 필터 값이 오류가 됩니다. 검색 결과에서 `dataset_id`만 쓰고 상세를 `get_dataset`으로
@@ -235,7 +261,15 @@ CLI(`kodfc repository search` 등) 출력은 v0.1과 같습니다. 구현은 `ko
 - `kodfc://taxonomy`
 - `kodfc://datasets/{dataset_id}`
 - `kodfc://cards/{dataset_id}`
+- `kodfc://datasets/{dataset_id}/local-input-template`
 - `plan_dataset_selection` prompt
+
+`local-input-template`은 카탈로그 항목의 `dataset_id`와 출처 식별 필드(`source.id`,
+`source_dataset_id`, `dataset_url`)만 채운 [로컬 입력 계약](local-input-contract.md) 템플릿과
+채울 칸(`fill_in`), 허용 작업, 카탈로그에 없어 계획이 거부될 필드(`missing_catalog_fields`,
+`plannable`)를 돌려줍니다. 버전·파일·허용 작업·권리 근거 URL은 비워 두며 카탈로그에서
+추정하지 않습니다. 이 리소스는 읽기 전용이며 파일을 읽거나 작업을 실행하지 않습니다.
+에이전트는 이를 채운 뒤 사용자 승인 아래 MCP 밖의 `kodfc workflow` CLI로 계획·실행합니다.
 
 `get_schema`는 `catalog`, `fitness-card`, `profile-report`, `pytorch-run-report`,
 `acceptance-record`, `adapter-approval-record`, `external-user-session`,

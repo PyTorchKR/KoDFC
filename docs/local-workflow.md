@@ -35,6 +35,10 @@ MCP 연결을 닫은 뒤 별도 로컬 처리를 수행한다.
 SHA-256·허용 작업을 선언한다. 계약 파일 자체에는 원천 데이터나 키를 넣지 않는다.
 작업 폴더는 입력 루트 밖의 전용 `0700` 디렉터리다. 부모 폴더는 먼저 준비한다.
 
+MCP 서버의 `kodfc://datasets/{dataset_id}/local-input-template` 리소스가 출처 식별 필드를 채운
+템플릿을 주므로, 사용자는 버전·파일 지문·허용 작업·권리 근거만 채운다. 카탈로그 대조는
+MCP와 같은 저장소(`--repository-root`)나 수집 색인(`--inventory-index`) 중 하나로 한다.
+
 ```bash
 uv sync --all-groups
 uv run kodfc workflow plan \
@@ -52,7 +56,25 @@ uv run kodfc workflow run --job-root /private/path/jobs \
 uv run kodfc workflow status --job-root /private/path/jobs --job-id JOB_ID
 uv run kodfc workflow cancel --job-root /private/path/jobs --job-id JOB_ID
 uv run kodfc workflow retry --job-root /private/path/jobs --job-id JOB_ID
+uv run kodfc workflow list --job-root /private/path/jobs
+uv run kodfc workflow result --job-root /private/path/jobs --job-id JOB_ID
 ```
+
+`plan`의 `--action profile|cpu_baseline`으로 작업을 명시할 수 있다. 생략하면 이전처럼 모델
+계약이 있으면 `cpu_baseline`, 없으면 `profile`이며, 명시한 작업과 모델 계약 유무가 다르면
+`WORKFLOW_ACTION_INVALID`다. 작업 종류는 `kodfc.local_workflow`의 실행기 표(`_ACTIONS`)와
+local-input 스키마의 `permitted_actions`에 함께 추가한다.
+
+모든 출력은 JSON이다. 상태 요약에는 `error`(실패 시 `{"code", "retryable"}`)와 `result`
+(성공 시 비공개 결과 파일 이름과 SHA-256)가 있다. 실패 코드는 원문·경로가 섞이지 않는 고정
+값이다: `LOCAL_INPUT_CHANGED`·`LOCAL_INPUT_UNREADABLE`(입력을 되돌린 뒤 재시도 가능),
+`LOCAL_INPUT_INVALID`, `LOCAL_INPUT_SOURCE_MISMATCH`, `CPU_CONTRACT_INVALID`,
+`CPU_INPUT_INVALID`, `PROFILE_INPUT_REJECTED`(지원하지 않는 형식·한도 초과 등),
+`PROFILE_OUTPUT_*`, `PROFILE_REPORT_INVALID`, `LOCAL_PROCESSING_FAILED`(그 밖). `retry`는
+`error`를 지운다. `list`는 작업 폴더의 모든 작업 요약을 갱신 순서로 주며 읽을 수 없는 기록은
+`WORKFLOW_STATE_INVALID`로 표시한다. `result`는 성공한 작업의 결과 파일을 기록된 지문과
+대조한 뒤 출력하며, 다르면 `WORKFLOW_RESULT_INVALID`다. 결과는 비공개 집계이며 공개하거나
+카드 검토 상태를 승격하지 않는다.
 
 `run`은 현재 프로세스에서 동기 실행한다. 취소는 실행 전 계획을 취소하거나 실행 중인
 결과의 저장을 취소한다. 이미 진행 중인 파일 읽기·계산을 즉시 강제 종료하지 않는다.

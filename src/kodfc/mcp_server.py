@@ -13,9 +13,17 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from kodfc import __version__
+from kodfc.catalog_backend import (
+    CATALOG_STATUSES,
+    CATALOG_TIERS,
+    DEFAULT_RESULT_LIMIT,
+    MAX_QUERY_LENGTH,
+    CatalogBackend,
+    open_catalog_backend,
+)
 from kodfc.cli_parser import KoreanArgumentParser
 from kodfc.errors import KODFCError
-from kodfc.inventory_index import IndexedCatalogService, InventoryIndexConfig
+from kodfc.inventory_index import InventoryIndexConfig
 from kodfc.mcp_contract import (
     MCP_CONTRACT_VERSION,
     SEARCH_VIEWS,
@@ -23,17 +31,12 @@ from kodfc.mcp_contract import (
     SearchPage,
     TaxonomyDocument,
     catalog_status,
+    local_input_template,
     search_page,
     tool_error_text,
 )
-from kodfc.repository import (
-    DATASET_ID_PATTERN,
-    DEFAULT_RESULT_LIMIT,
-    MAX_QUERY_LENGTH,
-    DatasetCatalogService,
-    RepositoryConfig,
-)
-from kodfc.schema_store import available_schemas, load_schema
+from kodfc.repository import DATASET_ID_PATTERN, RepositoryConfig
+from kodfc.schema_store import available_schemas, load_schema, schema_versions
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
@@ -50,18 +53,17 @@ INSTRUCTIONS = (
     "다음 페이지는 응답의 next_offset을 offset으로 넘깁니다(has_more=false면 끝). "
     "2) get_dataset으로 출처·접근 조건·라이선스 원문을, get_fitness_card로 검토 수준·근거·"
     "한계를 확인합니다. 3) unknown, not_assessed 또는 카드에 없는 내용은 추정하지 마세요. "
-    '4) 도구 오류 본문은 {"error": {"code", "message", "retryable", "next_action"}} JSON입니다.'
+    "4) 사용자가 확보한 파일을 로컬에서 처리하려면 리소스 "
+    "kodfc://datasets/{dataset_id}/local-input-template로 계약을 채우고, 사용자 승인 뒤 "
+    "MCP 밖의 kodfc workflow CLI로 실행합니다. MCP는 파일을 읽거나 실행하지 않습니다. "
+    '5) 도구 오류 본문은 {"error": {"code", "message", "retryable", "next_action"}} JSON입니다.'
 )
 
 
 def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPServer[None]:
     """명시적으로 주입된 저장소를 사용하는 MCP 서버를 생성한다."""
 
-    service = (
-        IndexedCatalogService(config)
-        if isinstance(config, InventoryIndexConfig)
-        else DatasetCatalogService(config)
-    )
+    service: CatalogBackend = open_catalog_backend(config)
     server: MCPServer[None] = MCPServer(
         "kodfc",
         title="KODFC Dataset Discovery",
@@ -75,6 +77,7 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
     source_ids = _source_ids(taxonomy)
     modalities = _taxonomy_values(taxonomy, "modalities")
     tasks = _taxonomy_values(taxonomy, "tasks")
+    domains = _taxonomy_values(taxonomy, "domains")
     access_types = _access_types()
     schema_names = list(available_schemas())
     default_limit = min(DEFAULT_RESULT_LIMIT, config.max_results)
@@ -112,6 +115,20 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
     access_type_type = Annotated[
         str | None, _choice_field("접근 조건(catalog 스키마의 access.type)", access_types)
     ]
+    domain_type = Annotated[str | None, _choice_field("도메인", domains)]
+    status_type = Annotated[str | None, _choice_field("카탈로그 항목 상태", list(CATALOG_STATUSES))]
+    tier_type = Annotated[
+        str | None,
+        _choice_field(
+            "카탈로그 0.2.0 계층(inventory: 제공처 목록 발견용, curated: 분류·검토 범위를 "
+            "정한 항목). 0.1.0 항목에는 계층이 없어 이 필터에 걸리지 않습니다",
+            list(CATALOG_TIERS),
+        ),
+    ]
+    has_card_type = Annotated[
+        bool | None,
+        Field(description="true면 Fitness Card가 연결된 항목만, false면 없는 항목만"),
+    ]
     language_type = Annotated[
         str | None,
         Field(description="BCP 47 언어 태그(예: ko, en, und)"),
@@ -137,11 +154,23 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
         str,
         Field(description="스키마 이름", json_schema_extra={"enum": schema_names}),
     ]
+    all_versions = sorted({v for name in schema_names for v in schema_versions(name)})
+    version_listing = "; ".join(
+        f"{name}: {', '.join(schema_versions(name))}" for name in schema_names
+    )
+    schema_version_type = Annotated[
+        str | None,
+        Field(
+            description="스키마 버전(생략 시 최신). 문서의 schema_version과 같은 버전을 고릅니다",
+            json_schema_extra={"enum": [*all_versions, None]},
+        ),
+    ]
 
     @server.tool(
         name="search_datasets",
         description=(
-            "검색어와 출처·모달리티·태스크·언어·접근 조건으로 데이터셋을 검색합니다. "
+            "검색어와 출처·모달리티·태스크·도메인·언어·접근 조건·상태·카드 유무로 "
+            "데이터셋을 검색합니다. "
             "결과는 카탈로그 순서이며 total·next_offset·has_more로 페이지를 이어 갑니다. "
             "판단에 쓰는 상세는 get_dataset·get_fitness_card로 확인하세요."
         ),
@@ -155,6 +184,10 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
         task: task_type = None,
         language: language_type = None,
         access_type: access_type_type = None,
+        domain: domain_type = None,
+        status: status_type = None,
+        has_card: has_card_type = None,
+        tier: tier_type = None,
         offset: offset_type = 0,
         limit: limit_type = None,
         view: view_type = "summary",
@@ -164,6 +197,9 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
             _check_choice("modality", modality, modalities)
             _check_choice("task", task, tasks)
             _check_choice("access_type", access_type, access_types)
+            _check_choice("domain", domain, domains)
+            _check_choice("status", status, CATALOG_STATUSES)
+            _check_choice("tier", tier, CATALOG_TIERS)
             if view not in SEARCH_VIEWS:
                 raise KODFCError("INVALID_FILTER: view는 summary 또는 full이어야 합니다.")
             result = service.search_datasets(
@@ -173,6 +209,10 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
                 task=task or None,
                 language=language or None,
                 access_type=access_type or None,
+                domain=domain or None,
+                status=status or None,
+                has_card=has_card,
+                tier=tier or None,
                 offset=offset,
                 limit=limit,
             )
@@ -219,14 +259,15 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
     @server.tool(
         name="get_schema",
         description=(
-            "KODFC가 배포하는 이름 기반 JSON Schema v0.1을 조회합니다. "
-            f"지원 이름: {', '.join(schema_names)}"
+            "KODFC가 배포하는 JSON Schema를 이름과 버전으로 조회합니다. 버전을 생략하면 최신 "
+            "버전이며, 각 문서는 자신의 schema_version에 맞는 스키마를 따릅니다. "
+            f"지원 이름과 버전: {version_listing}"
         ),
         annotations=READ_ONLY_ANNOTATIONS,
         structured_output=True,
     )
-    def get_schema(name: schema_name_type) -> dict[str, Any]:
-        return _tool_call(lambda: service.get_schema(name))
+    def get_schema(name: schema_name_type, version: schema_version_type = None) -> dict[str, Any]:
+        return _tool_call(lambda: service.get_schema(name, version))
 
     @server.tool(
         name="get_taxonomy",
@@ -302,6 +343,21 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
             raise _resource_error(error) from None
 
     @server.resource(
+        "kodfc://datasets/{dataset_id}/local-input-template",
+        name="local-input-template",
+        description=(
+            "dataset_id의 출처 식별 필드만 채운 로컬 입력 계약 템플릿. "
+            "권한을 부여하지 않으며 workflow CLI에서 사용합니다."
+        ),
+        mime_type="application/json",
+    )
+    def local_input_template_resource(dataset_id: str) -> str:
+        try:
+            return _json_text(local_input_template(service.get_dataset(dataset_id)))
+        except KODFCError as error:
+            raise _resource_error(error) from None
+
+    @server.resource(
         "kodfc://cards/{dataset_id}",
         name="fitness-card",
         description="dataset_id에 연결되고 구조·무결성 검사를 통과한 Fitness Card",
@@ -327,7 +383,10 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
             "3. get_fitness_card로 실제 검토 수준, 근거, 한계와 PyTorch 검증 상태를 봅니다. "
             "CARD_NOT_AVAILABLE이면 검토되지 않은 후보로 표시합니다.\n"
             "4. unknown·not_assessed 항목은 추정하지 말고 추가 확인이 필요하다고 표시합니다.\n"
-            "5. 추천이 아니라 근거가 확인된 후보 목록과 선택 시 주의사항을 제시합니다."
+            "5. 추천이 아니라 근거가 확인된 후보 목록과 선택 시 주의사항을 제시합니다.\n"
+            "6. 사용자가 이미 확보한 파일을 로컬에서 프로파일하려면 "
+            "kodfc://datasets/{dataset_id}/local-input-template을 읽어 빈 칸을 사용자와 함께 "
+            "채우고, 사용자가 권한을 확인한 경우에만 kodfc workflow CLI로 실행하도록 안내합니다."
         )
 
     return server

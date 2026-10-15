@@ -7,9 +7,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from kodfc.inventory import MAX_SHARD_BYTES
 from kodfc.json_safety import ensure_document_depth, loads_finite_json, unique_json_object
 from kodfc.secure_io import read_repository_file
+
+# 수집 shard 한 개의 최대 크기. 색인·MCP 경로가 수집기 모듈을 불러오지 않도록 여기에 둔다.
+MAX_SHARD_BYTES = 32 * 1024 * 1024
 
 
 def snapshot_scope(repository_root: Path) -> dict[str, Any]:

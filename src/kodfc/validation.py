@@ -15,6 +15,7 @@ from yaml.nodes import MappingNode, Node, SequenceNode
 
 from kodfc.artifact_paths import PROFILE_SUFFIXES, PYTORCH_SUFFIXES, inspect_artifact_path
 from kodfc.errors import UnsafeURLError
+from kodfc.identities import is_human_identity
 from kodfc.json_safety import (
     DocumentDepthError,
     DuplicateJSONKeyError,
@@ -26,7 +27,7 @@ from kodfc.json_safety import (
 )
 from kodfc.profile_invariants import validate_profile_report_invariants
 from kodfc.pytorch_run_invariants import validate_pytorch_run_report_invariants
-from kodfc.schema_store import load_schema
+from kodfc.schema_store import document_schema_version, load_schema, schema_versions
 from kodfc.urls import validate_public_url
 
 MAX_CATALOG_BYTES = 64 * 1024 * 1024
@@ -77,8 +78,23 @@ def _validate_instance(
     schema_name: str,
     prefix: str = "",
 ) -> list[ValidationIssue]:
-    validator = _schema_validator(schema_name)
     issues: list[ValidationIssue] = []
+    supported = schema_versions(schema_name)
+    version = document_schema_version(schema_name, instance)
+    declared = instance.get("schema_version") if isinstance(instance, dict) else None
+    if version is None and isinstance(declared, str) and len(supported) > 1:
+        # 여러 버전이 있는 스키마는 선언한 버전으로만 검증한다. 모르는 버전은 추측하지 않는다.
+        location = f"{prefix}:schema_version" if prefix else "schema_version"
+        return [
+            ValidationIssue(
+                location=location,
+                message=(
+                    f"지원하지 않는 schema_version입니다: {declared!r}. "
+                    f"지원 버전: {', '.join(supported)}"
+                ),
+            )
+        ]
+    validator = _schema_validator(schema_name, version or supported[-1])
     for error in sorted(
         validator.iter_errors(cast(Any, instance)), key=lambda item: list(item.path)
     ):
@@ -90,8 +106,8 @@ def _validate_instance(
 
 
 @cache
-def _schema_validator(schema_name: str) -> Validator:
-    return Draft202012Validator(load_schema(schema_name), format_checker=FormatChecker())
+def _schema_validator(schema_name: str, version: str) -> Validator:
+    return Draft202012Validator(load_schema(schema_name, version), format_checker=FormatChecker())
 
 
 def _read_text_limited(path: Path, *, max_bytes: int) -> str:
@@ -525,7 +541,38 @@ def parse_and_validate_card_content(
     issues.extend(_validate_evidence_integrity(instance))
     issues.extend(_validate_card_public_urls(instance))
     issues.extend(_validate_card_artifact_paths(instance))
+    issues.extend(_validate_card_subject_and_reviewers(instance))
     return instance, ValidationReport(checked_items=1, issues=tuple(issues))
+
+
+def _validate_card_subject_and_reviewers(card: object) -> list[ValidationIssue]:
+    """0.2.0 카드의 기준 항목과 게시 reviewer 규칙. 0.1.0 카드는 이전 규칙 그대로 둔다."""
+
+    if not isinstance(card, dict) or card.get("schema_version") != "0.2.0":
+        return []
+    issues: list[ValidationIssue] = []
+    subject = card.get("subject")
+    if isinstance(subject, dict) and subject.get("dataset_id") != card.get("dataset_id"):
+        issues.append(
+            ValidationIssue(
+                location="subject.dataset_id",
+                message="카드의 dataset_id와 같아야 합니다.",
+            )
+        )
+    review = card.get("review")
+    if isinstance(review, dict) and review.get("status") == "published":
+        reviewers = review.get("reviewers")
+        if isinstance(reviewers, list) and not all(is_human_identity(item) for item in reviewers):
+            issues.append(
+                ValidationIssue(
+                    location="review.reviewers",
+                    message=(
+                        "published 카드의 reviewer는 모두 사람이어야 합니다. 자동화 도구의 보조는 "
+                        "review.limitations에 기록하세요."
+                    ),
+                )
+            )
+    return issues
 
 
 def validate_card_file(path: Path) -> ValidationReport:

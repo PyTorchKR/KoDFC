@@ -17,6 +17,7 @@ from kodfc.roadmap_plan import ROADMAP_MONTHS
 from kodfc.schema_store import available_schemas, schema_text
 
 if TYPE_CHECKING:
+    from kodfc.catalog_backend import CatalogBackend
     from kodfc.collector_workflow import CollectionWorkflowResult
     from kodfc.repository import DatasetCatalogService, RepositoryConfig
     from kodfc.validation import ValidationReport
@@ -42,7 +43,27 @@ def _schema_list(_: argparse.Namespace) -> int:
 
 
 def _schema_show(args: argparse.Namespace) -> int:
-    print(schema_text(cast(str, args.name)), end="")
+    print(schema_text(cast(str, args.name), cast(str | None, args.schema_version)), end="")
+    return 0
+
+
+def _catalog_migrate(args: argparse.Namespace) -> int:
+    from kodfc.migration import migrate_catalog_file
+
+    result = migrate_catalog_file(
+        Path(cast(str, args.path)), Path(cast(str, args.output)), tier=args.tier
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _card_migrate(args: argparse.Namespace) -> int:
+    from kodfc.migration import migrate_card_file
+
+    result = migrate_card_file(
+        Path(cast(str, args.path)), Path(cast(str, args.catalog)), Path(cast(str, args.output))
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -291,6 +312,10 @@ def _repository_search(args: argparse.Namespace) -> int:
         task=cast(str | None, args.task),
         language=cast(str | None, args.language),
         access_type=cast(str | None, args.access_type),
+        domain=cast(str | None, args.domain),
+        status=cast(str | None, args.status),
+        has_card=cast(bool | None, args.has_card),
+        tier=cast(str | None, args.tier),
         offset=cast(int, args.offset),
         limit=cast(int | None, args.limit),
     )
@@ -370,16 +395,22 @@ def _workflow(args: argparse.Namespace) -> int:
     workflow = LocalWorkflow(Path(args.job_root))
     if args.workflow_command == "plan":
         contract = load_input_contract(Path(args.contract))
-        entry = _repository_service(args).get_dataset(contract.dataset_id)
+        entry = _plan_catalog(args).get_dataset(contract.dataset_id)
         model = load_cpu_contract(Path(args.model_contract)) if args.model_contract else None
         result = workflow.plan(
             contract,
             allowed_root=Path(args.allowed_root),
             catalog_entry=entry,
             model_contract=model,
+            action=args.action,
         )
     elif args.workflow_command == "run":
         result = workflow.run(args.job_id, authorized=args.allow_local_processing)
+    elif args.workflow_command == "list":
+        print(json.dumps(workflow.list_jobs(), ensure_ascii=False, indent=2))
+        return 0
+    elif args.workflow_command == "result":
+        result = workflow.result(args.job_id)
     else:
         actions = {
             "status": workflow.status,
@@ -389,6 +420,16 @@ def _workflow(args: argparse.Namespace) -> int:
         result = actions[args.workflow_command](args.job_id)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 1 if result["status"] == "failed" else 0
+
+
+def _plan_catalog(args: argparse.Namespace) -> CatalogBackend:
+    """workflow plan이 계약을 대조할 카탈로그. MCP와 같은 저장소나 수집 색인을 연다."""
+    from kodfc.catalog_backend import open_catalog_backend
+    from kodfc.inventory_index import InventoryIndexConfig
+
+    if args.inventory_index:
+        return open_catalog_backend(InventoryIndexConfig(Path(args.inventory_index)))
+    return open_catalog_backend(_repository_config(args))
 
 
 def _mcp_serve(args: argparse.Namespace) -> int:
@@ -433,6 +474,7 @@ def _build_parser() -> argparse.ArgumentParser:
     schema_list.set_defaults(handler=_schema_list)
     schema_show = schema_commands.add_parser("show", help="JSON Schema 출력")
     schema_show.add_argument("name", choices=available_schemas())
+    schema_show.add_argument("--schema-version", help="출력할 스키마 버전(생략 시 최신, 예: 0.1.0)")
     schema_show.set_defaults(handler=_schema_show)
 
     catalog = commands.add_parser("catalog", help="메타데이터 카탈로그 관리")
@@ -552,11 +594,38 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     catalog_link_card.set_defaults(handler=_catalog_link_card)
 
+    catalog_migrate = catalog_commands.add_parser(
+        "migrate",
+        help="0.1.0 카탈로그를 0.2.0 새 JSONL로 변환(입력은 바꾸지 않음)",
+    )
+    catalog_migrate.add_argument("path", help="검증할 입력 JSONL 카탈로그")
+    catalog_migrate.add_argument(
+        "--tier",
+        required=True,
+        choices=("inventory", "curated"),
+        help="모든 항목에 붙일 계층. 추정하지 않으므로 반드시 지정합니다.",
+    )
+    catalog_migrate.add_argument(
+        "--output", required=True, help="기존 파일을 덮어쓰지 않고 생성할 새 JSONL"
+    )
+    catalog_migrate.set_defaults(handler=_catalog_migrate)
+
     card = commands.add_parser("card", help="Fitness Card 관리")
     card_commands = card.add_subparsers(dest="card_command", required=True)
     card_validate = card_commands.add_parser("validate", help="YAML/JSON 카드 검증")
     card_validate.add_argument("path")
     card_validate.set_defaults(handler=_card_validate)
+
+    card_migrate = card_commands.add_parser(
+        "migrate",
+        help="0.1.0 카드를 기준 카탈로그 항목과 연결한 0.2.0 새 YAML로 변환",
+    )
+    card_migrate.add_argument("path", help="변환할 YAML/JSON 카드")
+    card_migrate.add_argument(
+        "--catalog", required=True, help="카드가 기준으로 삼을 카탈로그 JSONL"
+    )
+    card_migrate.add_argument("--output", required=True, help="덮어쓰지 않고 생성할 새 YAML 카드")
+    card_migrate.set_defaults(handler=_card_migrate)
 
     card_init = card_commands.add_parser(
         "init",
@@ -678,6 +747,15 @@ def _build_parser() -> argparse.ArgumentParser:
     repository_search.add_argument("--task", help="AI 태스크")
     repository_search.add_argument("--language", help="BCP 47 언어 태그")
     repository_search.add_argument("--access-type", help="접근 조건")
+    repository_search.add_argument("--domain", help="도메인")
+    repository_search.add_argument("--status", help="카탈로그 항목 상태")
+    repository_search.add_argument("--tier", choices=("inventory", "curated"), help="0.2.0 계층")
+    repository_search.add_argument(
+        "--has-card",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Fitness Card 연결 항목만(--has-card) 또는 미연결 항목만(--no-has-card)",
+    )
     repository_search.add_argument("--offset", type=int, default=0)
     repository_search.add_argument(
         "--limit",
@@ -758,6 +836,8 @@ def _build_parser() -> argparse.ArgumentParser:
         ("status", "경로·원문을 제외한 작업 상태"),
         ("cancel", "작업 취소 또는 결과 게시 취소 요청"),
         ("retry", "종료·실패 작업을 다시 계획"),
+        ("list", "작업 폴더의 모든 작업 상태"),
+        ("result", "성공한 작업의 비공개 결과를 지문 확인 뒤 출력"),
     ):
         action = workflow_commands.add_parser(command, help=help_text)
         action.add_argument(
@@ -765,11 +845,22 @@ def _build_parser() -> argparse.ArgumentParser:
         )
         action.set_defaults(handler=_workflow)
         if command == "plan":
-            _add_repository_root(action)
+            plan_location = action.add_mutually_exclusive_group(required=True)
+            plan_location.add_argument(
+                "--repository-root", help="catalog/와 cards/가 있는 KODFC 저장소 루트"
+            )
+            plan_location.add_argument(
+                "--inventory-index", help="MCP가 조회한 완료 manifest의 로컬 수집 색인 디렉터리"
+            )
             action.add_argument("--contract", required=True, help="확보한 입력의 로컬 JSON 계약")
             action.add_argument("--model-contract", help="CPU 실행용 JSON 계약; 생략 시 프로파일")
             action.add_argument("--allowed-root", required=True, help="명시적으로 허용한 입력 폴더")
-        else:
+            action.add_argument(
+                "--action",
+                choices=("profile", "cpu_baseline"),
+                help="작업 종류(생략 시 모델 계약이 있으면 cpu_baseline, 없으면 profile)",
+            )
+        elif command != "list":
             action.add_argument("--job-id", required=True, help="plan이 반환한 작업 ID")
         if command == "run":
             action.add_argument(

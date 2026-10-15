@@ -91,7 +91,7 @@ uv run kodfc repository audit --repository-root .
 
 | 위치 | 역할 |
 |---|---|
-| `schemas/*.schema.json` | 모든 문서 형식의 기준. 새 스키마는 `src/kodfc/schema_store.py`의 `SCHEMA_FILES`에 등록 |
+| `schemas/*.schema.json` | 모든 문서 형식의 기준. 새 스키마·버전은 `src/kodfc/schema_store.py`의 `SCHEMA_VERSIONS`에 등록. 배포한 버전 파일은 바꾸지 않음([버전 정책](docs/schema-versioning.md)) |
 | `src/kodfc/cli.py`, `cli_parser.py` | argparse CLI. 서브명령마다 `_handler(args) -> int` |
 | `src/kodfc/validation.py` | JSON Schema 검사 뒤 의미 검사 |
 | `src/kodfc/repository.py` | 읽기 전용 `DatasetCatalogService`. CLI와 MCP가 공유 |

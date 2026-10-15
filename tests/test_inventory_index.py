@@ -7,12 +7,13 @@ import json
 import shutil
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
-from mcp import Client
+from mcp import Client, MCPError
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 import kodfc.inventory_index as index_module
@@ -310,3 +311,235 @@ def test_index_stdio_six_tools_resources_and_unchanged_file(
 
     asyncio.run(scenario())
     assert hashlib.sha256((output / "catalog.sqlite").read_bytes()).hexdigest() == before
+
+
+def test_domain_status_and_card_filters_match_between_backends(repository_root: Path) -> None:
+    report, entries = make_report(repository_root)
+    output = repository_root / "index"
+    build_index(repository_root, [report], output)
+    indexed = IndexedCatalogService(InventoryIndexConfig(output))
+    assert isinstance(entries[0].get("card_path"), str)
+    assert "card_path" not in entries[1]
+    cases: list[dict[str, Any]] = [
+        {"domain": "korean_language"},
+        {"domain": "finance"},
+        {"status": entries[0]["status"]},
+        {"status": "deprecated"},
+        {"has_card": True},
+        {"has_card": False},
+        {"has_card": True, "domain": "korean_language", "query": "한국어"},
+    ]
+    for kwargs in cases:
+        expected = search_catalog(entries, **kwargs)
+        result = indexed.search_datasets(limit=2, **kwargs)
+        assert result["items"] == expected, kwargs
+        assert result["total"] == len(expected), kwargs
+    assert search_catalog(entries, has_card=True) == [entries[0]]
+    assert search_catalog(entries, has_card=False) == [entries[1]]
+
+
+@pytest.mark.parametrize("with_fts", [True, False])
+def test_trigram_index_matches_substring_search(
+    repository_root: Path, monkeypatch: pytest.MonkeyPatch, with_fts: bool
+) -> None:
+    report, entries = make_report(repository_root)
+    output = repository_root / "index"
+    if not with_fts:
+        # FTS5 trigram이 없던 이전 색인이나 지원하지 않는 SQLite에서 만든 색인을 흉내 낸다.
+        monkeypatch.setattr(index_module, "_build_search_index", lambda db: False)
+    build_index(repository_root, [report], output)
+    service = IndexedCatalogService(InventoryIndexConfig(output))
+    assert service._fts is with_fts
+    queries = [
+        "한국어",
+        "예시 한",
+        "도로 100%_",
+        "STRASSE",
+        "strasse",
+        "' OR 1=1 --",
+        '"따옴표"',
+        "   ",
+        "가나",
+        "zz",
+        "example-korean-text",
+        "없는검색어입니다",
+    ]
+    for query in queries:
+        expected = search_catalog(entries, query=query)
+        result = service.search_datasets(query=query, limit=2)
+        assert result["items"] == expected, query
+        assert result["total"] == len(expected), query
+
+
+def test_agent_template_from_index_plans_and_runs_local_workflow(
+    repository_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from kodfc.cli import main
+
+    report, entries = make_report(repository_root)
+    output = repository_root / "index"
+    build_index(repository_root, [report], output)
+    dataset_id = entries[0]["dataset_id"]
+
+    async def read_template() -> dict[str, Any]:
+        async with Client(create_mcp_server(InventoryIndexConfig(output))) as client:
+            try:
+                await client.read_resource("kodfc://datasets/not-present/local-input-template")
+            except MCPError as error:
+                assert "DATASET_NOT_FOUND" in error.message
+            else:
+                raise AssertionError("없는 항목의 템플릿이 성공으로 반환되었습니다.")
+            resource = await client.read_resource(
+                f"kodfc://datasets/{dataset_id}/local-input-template"
+            )
+            return cast(dict[str, Any], json.loads(resource.contents[0].text))
+
+    document = asyncio.run(read_template())
+    assert document["plannable"] is True and document["missing_catalog_fields"] == []
+    template = document["template"]
+    assert template["source"] == {
+        key: entries[0]["source"][key] for key in ("id", "source_dataset_id", "dataset_url")
+    }
+    assert template["rights_evidence_urls"] == [] and template["permitted_actions"] == []
+
+    fixture = Path(__file__).parent / "fixtures/local-input/input.synthetic.csv"
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    raw = fixture.read_bytes()
+    (inputs / fixture.name).write_bytes(raw)
+    template.update(
+        version="synthetic-v1",
+        input={
+            "path": fixture.name,
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "size_bytes": len(raw),
+        },
+        permitted_actions=["profile"],
+        rights_evidence_urls=["https://example.org/synthetic-rights"],
+    )
+    contract = tmp_path / "contract.json"
+    contract.write_text(json.dumps(template, ensure_ascii=False))
+    jobs = tmp_path / "jobs"
+    plan = [
+        "workflow",
+        "plan",
+        "--job-root",
+        str(jobs),
+        "--inventory-index",
+        str(output),
+        "--contract",
+        str(contract),
+        "--allowed-root",
+        str(inputs),
+    ]
+    capsys.readouterr()  # 색인 생성 진행 출력은 비운다.
+    assert main(plan) == 0
+    planned = json.loads(capsys.readouterr().out)
+    assert planned["status"] == "planned"
+    run = ["workflow", "run", "--job-root", str(jobs), "--job-id", planned["job_id"]]
+    assert main([*run, "--allow-local-processing"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "succeeded"
+
+
+def test_index_can_migrate_snapshots_to_inventory_tier(repository_root: Path) -> None:
+    report, entries = make_report(repository_root)
+    before = {
+        path: path.read_bytes() for path in repository_root.glob("batch-*/part-001/catalog/*.jsonl")
+    }
+    output = repository_root / "index"
+    manifest = build_index(repository_root, [report], output, migrate_tier="inventory")
+    assert manifest["catalog_migration"] == {"to_schema_version": "0.2.0", "tier": "inventory"}
+    assert {path: path.read_bytes() for path in before} == before
+    service = IndexedCatalogService(InventoryIndexConfig(output))
+    page = service.search_datasets(limit=2)
+    assert [item["dataset_id"] for item in page["items"]] == [e["dataset_id"] for e in entries]
+    for item in page["items"]:
+        assert item["schema_version"] == "0.2.0" and item["tier"] == "inventory"
+        assert item["access"]["basis"] in {"provider_declared", "unknown"}
+    assert service.search_datasets(tier="inventory")["total"] == 2
+    assert service.search_datasets(tier="curated")["total"] == 0
+    plain = repository_root / "plain-index"
+    assert "catalog_migration" not in build_index(repository_root, [report], plain)
+
+
+def test_interrupted_build_resumes_to_the_same_index(repository_root: Path) -> None:
+    report, entries = make_report(repository_root)
+    whole = repository_root / "whole"
+    expected = build_index(repository_root, [report], whole, migrate_tier="inventory")
+    output = repository_root / "resumed"
+    phases = []
+    result = build_index(
+        repository_root, [report], output, migrate_tier="inventory", time_budget_seconds=0
+    )
+    while result.get("status") == "in_progress":
+        phases.append((result["phase"], result["snapshots_done"]))
+        assert not (output / "manifest.json").exists()
+        with pytest.raises(KODFCError, match="INDEX_INVALID"):
+            IndexedCatalogService(InventoryIndexConfig(output))
+        result = build_index(
+            repository_root,
+            [report],
+            output,
+            migrate_tier="inventory",
+            resume=True,
+            time_budget_seconds=0,
+        )
+    assert phases == [
+        ("snapshots", 1),
+        ("search_index", 2),
+        ("search_index", 2),
+        ("search_index", 2),
+        ("finalize", 2),
+    ]
+    for key in ("records", "linked_cards", "snapshots", "inputs", "snapshot_scope"):
+        assert result[key] == expected[key]
+    assert not (output / ".build.lock").exists()
+    resumed = IndexedCatalogService(InventoryIndexConfig(output))
+    original = IndexedCatalogService(InventoryIndexConfig(whole))
+    assert resumed.search_datasets(limit=2) == original.search_datasets(limit=2)
+    assert resumed.search_datasets(query="한국어") == original.search_datasets(query="한국어")
+    assert resumed._fts and original._fts
+    with pytest.raises(KODFCError, match="INDEX_CONFLICT"):
+        build_index(repository_root, [report], output, migrate_tier="inventory", resume=True)
+    assert len(entries) == result["records"]
+
+
+def test_resume_rejects_changed_plan_or_snapshot(repository_root: Path) -> None:
+    report, _ = make_report(repository_root)
+    output = repository_root / "partial"
+    first = build_index(repository_root, [report], output, time_budget_seconds=0)
+    assert first["status"] == "in_progress" and first["snapshots_done"] == 1
+    with pytest.raises(KODFCError, match="INDEX_CONFLICT"):
+        build_index(repository_root, [report], output, migrate_tier="inventory", resume=True)
+    with pytest.raises(KODFCError, match="INDEX_INVALID"):
+        build_index(repository_root, [report], repository_root / "missing", resume=True)
+    catalog = repository_root / "batch-0/part-001/catalog/datasets.jsonl"
+    catalog.write_text(
+        catalog.read_text(encoding="utf-8").replace("예시", "변경"), encoding="utf-8"
+    )
+    # 이미 넣은 snapshot이 바뀌면 계획 계산이나 완료 기록 재확인 단계에서 거부한다.
+    with pytest.raises((KODFCError, RuntimeError)):
+        build_index(repository_root, [report], output, resume=True)
+
+
+def test_resume_rebuilds_search_table_left_by_an_interrupted_run(repository_root: Path) -> None:
+    report, entries = make_report(repository_root)
+    output = repository_root / "interrupted"
+    result = build_index(repository_root, [report], output, time_budget_seconds=0)
+    while result["phase"] == "snapshots":
+        result = build_index(repository_root, [report], output, resume=True, time_budget_seconds=0)
+    assert result["phase"] == "search_index"
+    # 중단된 실행이 남긴 상태: DDL은 커밋됐지만 채우기는 롤백되어 빈 검색 표만 있다.
+    with closing(sqlite3.connect(output / "catalog.sqlite")) as db:
+        db.execute(
+            "CREATE VIRTUAL TABLE datasets_fts USING fts5(search_text, content='datasets', "
+            "content_rowid='rowid', tokenize='trigram case_sensitive 1')"
+        )
+        db.commit()
+        assert not index_module._search_index_consistent(db, len(entries))
+    build_index(repository_root, [report], output, resume=True)
+    service = IndexedCatalogService(InventoryIndexConfig(output))
+    assert service._fts
+    assert service.search_datasets(query="한국어")["items"] == search_catalog(
+        entries, query="한국어"
+    )

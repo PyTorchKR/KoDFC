@@ -30,11 +30,11 @@ from kodfc.collectors.models import RawRecord
 from kodfc.collectors.nia_aihub_catalog import NIA_AIHUB_CATALOG_HEADERS
 from kodfc.collectors.urls import validate_public_url
 from kodfc.errors import KODFCError
+from kodfc.inventory_manifest import MAX_SHARD_BYTES
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 from kodfc.secure_io import read_repository_file
 
 MAX_INPUT_BYTES = 256 * 1024 * 1024
-MAX_SHARD_BYTES = 32 * 1024 * 1024
 DATA_GO_KR_URL = "https://www.data.go.kr/data/15062804/fileData.do"
 BUSAN_URL = "https://data.busan.go.kr/bdip/opendata/dataSet.do"
 DATA_GO_KR_HEADERS = (

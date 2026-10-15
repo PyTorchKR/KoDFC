@@ -9,7 +9,7 @@ import os
 import re
 import stat
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,7 +21,7 @@ from kodfc.errors import KODFCError
 from kodfc.json_safety import loads_finite_json, unique_json_object
 from kodfc.local_input import LocalInputContract, profile_authorized_input, read_authorized_input
 from kodfc.profile_output import write_profile_output
-from kodfc.profilers import ProfileConfig
+from kodfc.profilers import ProfileConfig, ProfileError
 from kodfc.secure_io import read_repository_file
 
 _STATES = {"planned", "running", "cancel_requested", "cancelled", "failed", "succeeded"}
@@ -34,6 +34,23 @@ _RUN_EVENTS = 3
 # 상태 확인이 worker 잠금을 잠깐 잡은 순간과 겹쳐도 바로 BUSY로 판정하지 않는다.
 _NONBLOCKING_LOCK_ATTEMPTS = 5
 _NONBLOCKING_LOCK_DELAY_SECONDS = 0.02
+_JOB_ID = re.compile(r"[a-f0-9]{32}")
+_MAX_RESULT_BYTES = 16 * 1024 * 1024
+# 상태에 남겨도 원문·경로가 섞이지 않는 고정 실패 코드와 같은 입력으로 재시도할 의미가 있는지.
+_FAILURE_CODES: dict[str, bool] = {
+    "LOCAL_INPUT_CHANGED": True,
+    "LOCAL_INPUT_UNREADABLE": True,
+    "LOCAL_INPUT_INVALID": False,
+    "LOCAL_INPUT_SOURCE_MISMATCH": False,
+    "CPU_CONTRACT_INVALID": False,
+    "CPU_INPUT_INVALID": False,
+    "PROFILE_INPUT_REJECTED": False,
+    "PROFILE_OUTPUT_CONFLICT": False,
+    "PROFILE_OUTPUT_EXISTS": False,
+    "PROFILE_OUTPUT_INVALID": False,
+    "PROFILE_REPORT_INVALID": False,
+    "LOCAL_PROCESSING_FAILED": False,
+}
 
 
 def _now() -> str:
@@ -60,7 +77,7 @@ class LocalWorkflow:
             ) from None
 
     def _directory(self, job_id: str) -> Path:
-        if re.fullmatch(r"[a-f0-9]{32}", job_id) is None:
+        if _JOB_ID.fullmatch(job_id) is None:
             raise KODFCError("WORKFLOW_ID_INVALID: 작업 ID가 올바르지 않습니다.")
         directory = self.root / job_id
         try:
@@ -150,7 +167,8 @@ class LocalWorkflow:
                 or state.get("format_version") != "0.1.0"
                 or state.get("job_id") != job_id
                 or state.get("status") not in _STATES
-                or state.get("action") not in {"profile", "cpu_baseline"}
+                or state.get("action") not in _ACTIONS
+                or not _valid_failure(state.get("error"))
                 or type(state.get("attempt")) is not int
                 or not 0 <= state["attempt"] <= _MAX_ATTEMPTS
                 or not isinstance(state.get("events"), list)
@@ -194,6 +212,8 @@ class LocalWorkflow:
         return {
             **{key: state[key] for key in ("job_id", "status", "action", "attempt", "updated_at")},
             "worker_active": worker_active,
+            "error": state.get("error"),
+            "result": state.get("result") if state["status"] == "succeeded" else None,
             "result_available_locally": state["status"] == "succeeded",
             "fitness": "not_assessed",
             "network_requests": 0,
@@ -211,11 +231,22 @@ class LocalWorkflow:
         allowed_root: Path,
         catalog_entry: Mapping[str, Any],
         model_contract: object | None = None,
+        action: str | None = None,
     ) -> dict[str, Any]:
-        """입력 파일을 읽거나 권리를 승인하지 않고 계획만 기록한다."""
+        """입력 파일을 읽거나 권리를 승인하지 않고 계획만 기록한다.
+
+        ``action``을 생략하면 이전처럼 모델 계약이 있으면 ``cpu_baseline``, 없으면
+        ``profile``로 정한다. 명시하면 모델 계약 유무와 맞아야 한다.
+        """
         LocalInputContract.from_document(contract.to_document())
         model = validate_cpu_contract(model_contract) if model_contract is not None else None
-        action = "cpu_baseline" if model is not None else "profile"
+        if action is None:
+            action = "cpu_baseline" if model is not None else "profile"
+        if action not in _ACTIONS or (action == "cpu_baseline") is not (model is not None):
+            raise KODFCError(
+                "WORKFLOW_ACTION_INVALID: 작업은 profile 또는 cpu_baseline이며 "
+                "cpu_baseline에만 모델 계약을 지정합니다."
+            )
         if action not in contract.permitted_actions:
             raise KODFCError("WORKFLOW_ACTION_NOT_PERMITTED: 계약이 허용한 작업이 아닙니다.")
         try:
@@ -299,8 +330,50 @@ class LocalWorkflow:
                 if state["status"] in {"running", "cancel_requested"}
                 else "retry_planned"
             )
+            state.pop("error", None)
             self._save(state, "planned", event=event)
             return self._summary(state)
+
+    def list_jobs(self) -> dict[str, Any]:
+        """작업 폴더의 모든 작업 요약을 갱신 순서로 돌려준다. 읽을 수 없는 기록도 표시한다."""
+        jobs: list[dict[str, Any]] = []
+        for directory in sorted(self.root.iterdir()):
+            if not _JOB_ID.fullmatch(directory.name) or not directory.is_dir():
+                continue
+            try:
+                jobs.append(self.status(directory.name))
+            except KODFCError as error:
+                jobs.append(
+                    {
+                        "job_id": directory.name,
+                        "status": None,
+                        "error": {
+                            "code": error.code or "WORKFLOW_STATE_INVALID",
+                            "retryable": False,
+                        },
+                    }
+                )
+        jobs.sort(key=lambda job: (job.get("updated_at") or "", job["job_id"]))
+        return {"job_count": len(jobs), "jobs": jobs}
+
+    def result(self, job_id: str) -> dict[str, Any]:
+        """성공한 작업의 비공개 결과를 기록된 지문과 대조한 뒤 돌려준다."""
+        with self._lock(job_id, "state.lock") as directory:
+            state = self._read(job_id)
+            if state["status"] != "succeeded" or not isinstance(state.get("result"), dict):
+                raise KODFCError("WORKFLOW_RESULT_UNAVAILABLE: 성공한 작업의 결과만 조회합니다.")
+            name = state["result"].get("file")
+            expected = state["result"].get("sha256")
+            _, raw, error = read_repository_file(
+                directory, (str(name),), max_bytes=_MAX_RESULT_BYTES
+            )
+        if error or raw is None or hashlib.sha256(raw).hexdigest() != expected:
+            raise KODFCError("WORKFLOW_RESULT_INVALID: 결과 파일이 기록된 지문과 다릅니다.")
+        try:
+            document = loads_finite_json(raw, object_pairs_hook=unique_json_object)
+        except (ValueError, RecursionError):
+            raise KODFCError("WORKFLOW_RESULT_INVALID: 결과 파일을 해석할 수 없습니다.") from None
+        return {**self._summary(state), "result_document": document}
 
     def run(self, job_id: str, *, authorized: bool) -> dict[str, Any]:
         """명시적인 로컬 처리 허용을 받은 작업을 현재 프로세스에서 실행한다."""
@@ -316,25 +389,7 @@ class LocalWorkflow:
                 self._save(state, "running", event="local_processing_authorized")
             try:
                 contract = LocalInputContract.from_document(state["contract"])
-                if state["action"] == "profile":
-                    result = profile_authorized_input(
-                        contract,
-                        config=ProfileConfig(allowed_root=Path(state["allowed_root"])),
-                        catalog_entry=state["catalog_entry"],
-                        authorized=True,
-                    )
-                else:
-                    data = read_authorized_input(
-                        contract,
-                        allowed_root=Path(state["allowed_root"]),
-                        catalog_entry=state["catalog_entry"],
-                        action="cpu_baseline",
-                        authorized=True,
-                    )
-                    result = evaluate_cpu_baseline(data, state["model_contract"])
-                    result["input_sha256"] = contract.sha256
-                    result["input_version"] = contract.version
-                    result["model_contract"] = state["model_contract"]
+                result = _ACTIONS[state["action"]](contract, state)
                 content = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
                 with self._lock(job_id, "state.lock") as directory:
                     state = self._read(job_id)
@@ -348,11 +403,14 @@ class LocalWorkflow:
                             "sha256": hashlib.sha256(content.encode()).hexdigest(),
                         }
                         self._save(state, "succeeded", event="private_result_saved")
-            except Exception:
-                # 원문 값·개인 경로가 섞일 수 있는 예외 문자열을 상태·CLI에 복사하지 않는다.
+            except Exception as error:
+                # 원문 값·개인 경로가 섞일 수 있는 예외 문자열 대신 고정 코드만 남긴다.
+                code = _failure_code(error)
                 with self._lock(job_id, "state.lock"):
                     state = self._read(job_id)
                     target = "cancelled" if state["status"] == "cancel_requested" else "failed"
+                    if target == "failed":
+                        state["error"] = {"code": code, "retryable": _FAILURE_CODES[code]}
                     self._save(state, target, event="local_processing_failed")
             return self._summary(state)
 
@@ -367,3 +425,53 @@ def _flock_nonblocking(descriptor: int, *, attempts: int) -> None:
             if remaining == 0:
                 raise
             time.sleep(_NONBLOCKING_LOCK_DELAY_SECONDS)
+
+
+def _run_profile(contract: LocalInputContract, state: Mapping[str, Any]) -> dict[str, Any]:
+    return profile_authorized_input(
+        contract,
+        config=ProfileConfig(allowed_root=Path(state["allowed_root"])),
+        catalog_entry=state["catalog_entry"],
+        authorized=True,
+    )
+
+
+def _run_cpu_baseline(contract: LocalInputContract, state: Mapping[str, Any]) -> dict[str, Any]:
+    data = read_authorized_input(
+        contract,
+        allowed_root=Path(state["allowed_root"]),
+        catalog_entry=state["catalog_entry"],
+        action="cpu_baseline",
+        authorized=True,
+    )
+    result = evaluate_cpu_baseline(data, state["model_contract"])
+    result["input_sha256"] = contract.sha256
+    result["input_version"] = contract.version
+    result["model_contract"] = state["model_contract"]
+    return result
+
+
+# 작업 종류별 실행기. 새 작업은 여기와 local-input 스키마의 permitted_actions에 함께 추가한다.
+_ACTIONS: dict[str, Callable[[LocalInputContract, Mapping[str, Any]], dict[str, Any]]] = {
+    "profile": _run_profile,
+    "cpu_baseline": _run_cpu_baseline,
+}
+
+
+def _failure_code(error: BaseException) -> str:
+    if isinstance(error, ProfileError):
+        return "PROFILE_INPUT_REJECTED"
+    if isinstance(error, KODFCError) and error.code in _FAILURE_CODES:
+        return error.code
+    return "LOCAL_PROCESSING_FAILED"
+
+
+def _valid_failure(value: object) -> bool:
+    if value is None:
+        return True
+    return (
+        isinstance(value, dict)
+        and set(value) == {"code", "retryable"}
+        and value["code"] in _FAILURE_CODES
+        and value["retryable"] is _FAILURE_CODES[value["code"]]
+    )

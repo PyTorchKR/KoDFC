@@ -26,6 +26,10 @@ type CatalogStatus = Literal["draft", "indexed", "reviewed", "deprecated"]
 
 _MISSING = object()
 
+# 수집기는 0.1.0 항목을 만든다. 0.2.0 계층·근거 필드는 `kodfc catalog migrate`나
+# 색인 생성 시 변환으로만 붙인다(계층을 추정하지 않기 위해).
+COLLECTOR_CATALOG_SCHEMA_VERSION = "0.1.0"
+
 
 @dataclass(frozen=True, slots=True)
 class CatalogFieldMapping:
@@ -190,7 +194,7 @@ class MappingNormalizer:
         )
 
         entry: CatalogEntry = {
-            "schema_version": "0.1.0",
+            "schema_version": COLLECTOR_CATALOG_SCHEMA_VERSION,
             "dataset_id": stable_dataset_id(
                 self.source_id,
                 source_dataset_id=source_dataset_id,

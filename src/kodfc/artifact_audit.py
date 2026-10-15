@@ -20,6 +20,8 @@ from kodfc.artifact_paths import (
     PYTORCH_SUFFIXES,
     inspect_artifact_path,
 )
+from kodfc.secure_io import ArtifactFileSnapshot as ArtifactFileSnapshot
+from kodfc.secure_io import ArtifactTextSnapshot as ArtifactTextSnapshot
 from kodfc.validation import MAX_PROFILE_REPORT_BYTES, parse_and_validate_profile_content
 
 type CheckStatus = Literal["passed", "failed", "not_verifiable"]
@@ -31,23 +33,6 @@ PYTORCH_VERIFIED_STATUSES = frozenset({"loader_verified", "baseline_verified"})
 PYTORCH_AUDIT_STATUSES = PYTORCH_VERIFIED_STATUSES | {"planned"}
 MAX_PROFILE_REPORT_REFERENCES = 16
 MAX_PYTORCH_ARTIFACT_REFERENCES = 32
-
-
-@dataclass(frozen=True, slots=True)
-class ArtifactTextSnapshot:
-    """고정 루트 FD에서 읽은 텍스트와 파일 시스템 식별자."""
-
-    content: str
-    identity: tuple[int, int]
-    state: tuple[int, int, int, int, int] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ArtifactFileSnapshot:
-    """내용을 읽지 않고 확인한 일반 파일의 파일 시스템 식별자."""
-
-    identity: tuple[int, int]
-    state: tuple[int, int, int, int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)

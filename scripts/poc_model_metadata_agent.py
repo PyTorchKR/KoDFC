@@ -27,14 +27,22 @@ TOOLS = {
 
 
 def metadata(entry: dict[str, Any], kind: str) -> dict[str, Any]:
-    """수집한 설명만 파싱한다. URL·문서 안의 실행 지시는 처리하지 않는다."""
+    """수집한 메타데이터만 파싱한다. URL·문서 안의 실행 지시는 처리하지 않는다.
+
+    카탈로그 0.2.0 항목은 ``provider_metadata``에, 0.1.0 항목은 ``description.ko`` 첫 줄 뒤
+    JSON에 같은 내용이 있다.
+    """
     try:
-        description = entry["description"]["ko"]
-        if not isinstance(description, str) or len(description.encode()) > 8 * 1024**2:
-            raise ValueError
-        payload = loads_finite_json(
-            description.split("\n", 1)[1], object_pairs_hook=unique_json_object
-        )
+        provided = entry.get("provider_metadata")
+        if isinstance(provided, dict):
+            payload = provided
+        else:
+            description = entry["description"]["ko"]
+            if not isinstance(description, str) or len(description.encode()) > 8 * 1024**2:
+                raise ValueError
+            payload = loads_finite_json(
+                description.split("\n", 1)[1], object_pairs_hook=unique_json_object
+            )
         ensure_document_depth(payload, max_depth=30)
         service, source = payload["service"], entry["source"]
         expected_source = "aida-model-metadata" if kind == "model" else "kisti-aida"

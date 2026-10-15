@@ -529,3 +529,18 @@ def test_repository_search_default_limit_follows_max_results(
 
     assert result == 0
     assert json.loads(capsys.readouterr().out)["limit"] == 1
+
+
+def test_repository_search_card_and_domain_filters(
+    repository_root: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    base = ["repository", "search", "--repository-root", str(repository_root)]
+    assert main([*base, "--has-card", "--domain", "korean_language"]) == 0
+    with_card = json.loads(capsys.readouterr().out)
+    assert main([*base, "--no-has-card"]) == 0
+    without_card = json.loads(capsys.readouterr().out)
+    assert main([*base, "--status", "deprecated"]) == 0
+    assert json.loads(capsys.readouterr().out)["total"] == 0
+    assert all(item.get("card_path") for item in with_card["items"])
+    assert not any(item.get("card_path") for item in without_card["items"])

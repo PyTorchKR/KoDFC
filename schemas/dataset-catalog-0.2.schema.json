@@ -1,0 +1,567 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pytorch.kr/kodfc/schemas/v0.2/dataset-catalog.schema.json",
+  "title": "KODFC Dataset Catalog Entry v0.2",
+  "description": "한국 공공 AI 데이터셋 메타데이터 카탈로그의 단일 JSONL 항목. 0.2.0은 수집 목록(inventory)과 큐레이션(curated) 계층, 제공처 원문 메타데이터, 접근·이용조건 값의 근거 종류를 구분한다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "dataset_id",
+    "tier",
+    "name",
+    "source",
+    "domains",
+    "modalities",
+    "tasks",
+    "languages",
+    "access",
+    "license",
+    "status",
+    "provenance"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri-reference"
+    },
+    "schema_version": {
+      "const": "0.2.0",
+      "description": "이 항목이 따르는 KODFC 스키마 버전"
+    },
+    "dataset_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$",
+      "description": "이름 변경과 무관하게 유지하는 안정적인 데이터셋 식별자"
+    },
+    "tier": {
+      "enum": [
+        "inventory",
+        "curated"
+      ],
+      "description": "inventory는 제공처 공개 목록을 옮긴 발견용 항목, curated는 사람이 분류·검토 범위를 정한 항목. 계층은 추정하지 않고 변환·등록 시 명시한다."
+    },
+    "name": {
+      "$ref": "#/$defs/localized_text"
+    },
+    "description": {
+      "$ref": "#/$defs/localized_text"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "dataset_url"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$",
+          "description": "catalog/sources.yaml에 정의된 제공처 ID"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dataset_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "데이터 구축 또는 관리 기관"
+        },
+        "source_dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "원 제공처가 부여한 식별자"
+        }
+      }
+    },
+    "domains": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]*$"
+      },
+      "description": "catalog/taxonomy.yaml의 도메인 ID. 빈 배열은 미분류(알 수 없음)"
+    },
+    "modalities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "text",
+          "image",
+          "audio",
+          "video",
+          "multimodal",
+          "tabular",
+          "other"
+        ]
+      },
+      "description": "taxonomy.yaml의 분류 ID. 빈 배열은 미분류(알 수 없음)"
+    },
+    "tasks": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "classification",
+          "regression",
+          "retrieval",
+          "question_answering",
+          "generation",
+          "object_detection",
+          "segmentation",
+          "ocr",
+          "speech_recognition",
+          "text_to_speech",
+          "captioning",
+          "visual_question_answering",
+          "recommendation",
+          "time_series",
+          "other"
+        ]
+      },
+      "description": "taxonomy.yaml의 분류 ID. 빈 배열은 미분류(알 수 없음)"
+    },
+    "languages": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
+      },
+      "description": "BCP 47 형식의 언어 태그. 언어와 무관하면 und. 빈 배열은 언어를 확인하지 않음"
+    },
+    "access": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "sample_available",
+        "basis"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "open",
+            "registration_required",
+            "application_required",
+            "approval_required",
+            "restricted",
+            "unknown"
+          ]
+        },
+        "sample_available": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "공개 샘플 제공 여부. 공식 근거로 확인하지 못했으면 null"
+        },
+        "public_sample_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri"
+        },
+        "instructions_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri"
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "basis": {
+          "enum": [
+            "provider_declared",
+            "reviewer_checked",
+            "unknown"
+          ],
+          "description": "값의 근거 종류. provider_declared는 제공처가 공개한 표기, reviewer_checked는 사람이 원문을 확인함(provenance.last_verified_at 필요), unknown은 근거 없음"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "public_sample_url"
+            ],
+            "properties": {
+              "public_sample_url": {
+                "type": "string"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "sample_available": {
+                "const": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "license": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "redistribution",
+        "commercial_use",
+        "attribution_required",
+        "basis"
+      ],
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "확인된 라이선스 이름. 확인되지 않으면 null"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri"
+        },
+        "redistribution": {
+          "enum": [
+            "allowed",
+            "conditional",
+            "prohibited",
+            "unknown"
+          ]
+        },
+        "commercial_use": {
+          "enum": [
+            "allowed",
+            "conditional",
+            "prohibited",
+            "unknown"
+          ]
+        },
+        "attribution_required": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "basis": {
+          "enum": [
+            "provider_declared",
+            "reviewer_checked",
+            "unknown"
+          ],
+          "description": "값의 근거 종류. provider_declared는 제공처가 공개한 표기, reviewer_checked는 사람이 원문을 확인함(provenance.last_verified_at 필요), unknown은 근거 없음"
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "published_year": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1900,
+          "maximum": 2100
+        },
+        "updated_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "sample_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "size_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "file_formats": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.+_-]*$"
+          }
+        }
+      }
+    },
+    "provider_metadata": {
+      "type": "object",
+      "maxProperties": 200,
+      "description": "제공처 목록이 공개한 구조화 메타데이터 원문. KODFC 검토 결과가 아니며 해석·추정하지 않는다."
+    },
+    "card_path": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^cards/(?:[A-Za-z0-9][A-Za-z0-9_-]*/)*[A-Za-z0-9][A-Za-z0-9._-]*\\.(yaml|yml|json)$"
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "indexed",
+        "reviewed",
+        "deprecated"
+      ]
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "collected_at",
+        "source_urls"
+      ],
+      "properties": {
+        "collected_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "last_verified_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "source_urls": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "localized_text": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "ko": {
+          "type": "string",
+          "minLength": 1
+        },
+        "en": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "ko"
+          ]
+        },
+        {
+          "required": [
+            "en"
+          ]
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "tier": {
+            "const": "curated"
+          }
+        },
+        "required": [
+          "tier"
+        ]
+      },
+      "then": {
+        "properties": {
+          "domains": {
+            "minItems": 1
+          },
+          "modalities": {
+            "minItems": 1
+          },
+          "tasks": {
+            "minItems": 1
+          },
+          "languages": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "tier": {
+            "const": "inventory"
+          }
+        },
+        "required": [
+          "tier"
+        ]
+      },
+      "then": {
+        "properties": {
+          "access": {
+            "properties": {
+              "basis": {
+                "not": {
+                  "const": "reviewer_checked"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "access": {
+            "properties": {
+              "basis": {
+                "const": "reviewer_checked"
+              }
+            },
+            "required": [
+              "basis"
+            ]
+          }
+        },
+        "required": [
+          "access"
+        ]
+      },
+      "then": {
+        "properties": {
+          "provenance": {
+            "properties": {
+              "last_verified_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "last_verified_at"
+            ]
+          }
+        },
+        "required": [
+          "provenance"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "tier": {
+            "const": "inventory"
+          }
+        },
+        "required": [
+          "tier"
+        ]
+      },
+      "then": {
+        "properties": {
+          "license": {
+            "properties": {
+              "basis": {
+                "not": {
+                  "const": "reviewer_checked"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "license": {
+            "properties": {
+              "basis": {
+                "const": "reviewer_checked"
+              }
+            },
+            "required": [
+              "basis"
+            ]
+          }
+        },
+        "required": [
+          "license"
+        ]
+      },
+      "then": {
+        "properties": {
+          "provenance": {
+            "properties": {
+              "last_verified_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "last_verified_at"
+            ]
+          }
+        },
+        "required": [
+          "provenance"
+        ]
+      }
+    }
+  ]
+}

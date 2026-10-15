@@ -14,7 +14,7 @@ from typing import Any, cast
 import yaml
 
 from kodfc.artifact_paths import PROFILE_SUFFIXES, inspect_artifact_path
-from kodfc.catalog import CatalogEntry
+from kodfc.catalog import CatalogEntry, catalog_entry_digest
 from kodfc.errors import KODFCError
 from kodfc.secure_io import oversize_message, read_repository_file
 from kodfc.validation import (
@@ -23,7 +23,8 @@ from kodfc.validation import (
     validate_card_file,
 )
 
-FITNESS_CARD_SCHEMA_URI = "https://pytorch.kr/kodfc/schemas/v0.1/fitness-card.schema.json"
+FITNESS_CARD_SCHEMA_URI = "https://pytorch.kr/kodfc/schemas/v0.2/fitness-card.schema.json"
+FITNESS_CARD_SCHEMA_VERSION = "0.2.0"
 LOCAL_PROFILE_EVIDENCE_ID = "local-profile-report"
 
 
@@ -33,7 +34,11 @@ def create_card_draft(
     reviewer: str,
     reviewed_at: date,
 ) -> dict[str, Any]:
-    """카탈로그 사실만 반영한, 사람이 검토해야 하는 카드 초안을 만든다."""
+    """카탈로그 사실만 반영한, 사람이 검토해야 하는 0.2.0 카드 초안을 만든다.
+
+    카탈로그에서 옮긴 접근·이용조건은 제공처 표기(``provider_declared``)일 뿐이므로
+    ``not_verified``로 두고, 근거가 없는 권장 활용처는 만들지 않는다.
+    """
 
     dataset_id = _required_text(entry, "dataset_id")
     source = _required_mapping(entry, "source")
@@ -53,9 +58,14 @@ def create_card_draft(
 
     return {
         "$schema": FITNESS_CARD_SCHEMA_URI,
-        "schema_version": "0.1.0",
+        "schema_version": FITNESS_CARD_SCHEMA_VERSION,
         "card_id": dataset_id,
         "dataset_id": dataset_id,
+        "subject": {
+            "dataset_id": dataset_id,
+            "catalog_schema_version": _required_text(entry, "schema_version"),
+            "catalog_entry_sha256": catalog_entry_digest(entry),
+        },
         "title": _draft_title(name),
         "summary": localized_summary,
         "review": {
@@ -78,12 +88,14 @@ def create_card_draft(
         },
         "access": {
             "status": _metadata_assessment_status(access_data.get("type")),
+            "basis": _basis_for_status(_metadata_assessment_status(access_data.get("type"))),
             "summary": _access_summary(access_data.get("type")),
             "requirements": _access_requirements(access_data.get("type")),
             "evidence_refs": [evidence_id],
         },
         "usage_rights": {
             "status": _license_assessment_status(license_data),
+            "basis": _basis_for_status(_license_assessment_status(license_data)),
             "summary": (
                 "카탈로그의 이용조건 필드를 옮긴 값이며, 공식 라이선스 원문 검토가 필요합니다."
             ),
@@ -95,6 +107,7 @@ def create_card_draft(
         },
         "documentation": {
             "status": "not_assessed",
+            "basis": "not_assessed",
             "summary": "카탈로그 외 문서의 완성도는 아직 검토하지 않았습니다.",
             "requirements": ["스키마, 라벨 명세, 품질 절차와 샘플 제공 여부를 확인하세요."],
             "evidence_refs": [evidence_id],
@@ -115,6 +128,7 @@ def create_card_draft(
         },
         "quality_signals": {
             "status": "not_assessed",
+            "basis": "not_assessed",
             "summary": "원본 또는 공개 샘플을 분석하지 않아 품질 신호를 평가하지 않았습니다.",
             "findings": [],
         },
@@ -126,19 +140,19 @@ def create_card_draft(
             "notes": ["PyTorch Dataset/DataLoader와 베이스라인은 아직 검증하지 않았습니다."],
         },
         "use_cases": {
-            "recommended": [
-                (
-                    f"카탈로그 태스크({', '.join(tasks) or '미분류'}) 기반 활용 후보. "
-                    "실제 사용 전 데이터와 이용조건 검토가 필요합니다."
-                )
-            ],
+            # 근거가 확인된 권장 활용처만 적는다. 자동 초안은 추천을 만들지 않는다.
+            "recommended": [],
             "not_recommended": [
                 "원본 데이터와 이용조건을 확인하지 않은 운영·상용 사용",
                 "이 초안만을 근거로 한 데이터 품질 판정",
             ],
         },
         "caveats": [
-            "이 문서는 자동 생성된 metadata 수준의 초안이며 편집 검토가 완료되지 않았습니다."
+            "이 문서는 자동 생성된 metadata 수준의 초안이며 편집 검토가 완료되지 않았습니다.",
+            (
+                f"카탈로그 태스크({', '.join(tasks) or '미분류'})는 제공처 분류이며 "
+                "활용 적합성을 뜻하지 않습니다."
+            ),
         ],
         "references": [
             {
@@ -255,6 +269,7 @@ def attach_profile_report_to_draft(
     }
     linked["quality_signals"] = {
         "status": "partially_verified",
+        "basis": "measured",
         "summary": (
             "연결된 로컬 report의 결정적 집계만 확인했습니다. 자동 집계는 데이터셋의 "
             "종합 품질 판정이나 순위가 아닙니다."
@@ -273,6 +288,7 @@ def _profile_observation(name: str, value: object, unit: str) -> dict[str, Any]:
         "unit": unit,
         "method": "KODFC profile report 집계",
         "evidence_refs": [LOCAL_PROFILE_EVIDENCE_ID],
+        "basis": "measured",
     }
 
 
@@ -407,6 +423,7 @@ def _metadata_observations(
                 "unit": unit,
                 "method": "카탈로그 메타데이터 기재값",
                 "evidence_refs": [evidence_id],
+                "basis": "provider_declared",
             }
         )
     return observations
@@ -432,7 +449,12 @@ def _localized_name(name: dict[str, Any]) -> str:
 
 
 def _metadata_assessment_status(value: object) -> str:
-    return "not_assessed" if value == "unknown" else "partially_verified"
+    # 카탈로그 값은 제공처 표기를 옮긴 것이다. 사람이 원문을 확인하기 전에는 검증된 것이 아니다.
+    return "not_assessed" if value == "unknown" else "not_verified"
+
+
+def _basis_for_status(status: str) -> str:
+    return "not_assessed" if status == "not_assessed" else "provider_declared"
 
 
 def _access_summary(value: object) -> str:
@@ -457,7 +479,7 @@ def _license_assessment_status(license_data: dict[str, Any]) -> str:
         license_data.get("redistribution"),
         license_data.get("commercial_use"),
     )
-    return "not_assessed" if None in values or "unknown" in values else "partially_verified"
+    return "not_assessed" if None in values or "unknown" in values else "not_verified"
 
 
 def _required_mapping(mapping: dict[str, Any], key: str) -> dict[str, Any]:

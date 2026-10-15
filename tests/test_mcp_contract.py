@@ -13,6 +13,7 @@ from kodfc.errors import KODFCError
 from kodfc.mcp_contract import (
     MCP_CONTRACT_VERSION,
     SUMMARY_FIELDS,
+    local_input_template,
     parse_tool_error,
     search_page,
     summarize_entry,
@@ -196,6 +197,7 @@ def test_summary_never_invents_values() -> None:
         "name": {"ko": "최소"},
         "source": {"id": None, "name": None, "provider": None},
         "status": None,
+        "tier": None,
         "access_type": None,
         "license_name": None,
         "domains": [],
@@ -205,3 +207,55 @@ def test_summary_never_invents_values() -> None:
         "updated_at": None,
         "has_card": False,
     }
+
+
+def test_domain_status_and_card_filters_over_mcp(repository_root: Path) -> None:
+    async def scenario() -> None:
+        config = RepositoryConfig(repository_root=repository_root)
+        async with Client(create_mcp_server(config)) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            properties = tools["search_datasets"].input_schema["properties"]
+            assert "korean_language" in properties["domain"]["enum"]
+            assert set(properties["status"]["enum"]) == {
+                "draft",
+                "indexed",
+                "reviewed",
+                "deprecated",
+                None,
+            }
+            everything = await client.call_tool("search_datasets", {})
+            with_card = await client.call_tool("search_datasets", {"has_card": True})
+            without_card = await client.call_tool("search_datasets", {"has_card": False})
+            assert everything.structured_content is not None
+            assert with_card.structured_content is not None
+            assert without_card.structured_content is not None
+            assert all(item["has_card"] for item in with_card.structured_content["items"])
+            assert not any(item["has_card"] for item in without_card.structured_content["items"])
+            assert (
+                with_card.structured_content["total"] + without_card.structured_content["total"]
+                == everything.structured_content["total"]
+            )
+            invalid = await client.call_tool("search_datasets", {"status": "published"})
+            error = parse_tool_error(_text(invalid.content))
+            assert error is not None and error["code"] == "INVALID_FILTER"
+
+    asyncio.run(scenario())
+
+
+def test_local_input_template_never_infers_rights_or_missing_ids() -> None:
+    document = local_input_template(
+        {
+            "dataset_id": "partial-entry",
+            "source": {
+                "id": "aihub",
+                "source_dataset_id": None,
+                "dataset_url": "https://x.example",
+            },
+            "provenance": {"source_urls": ["https://x.example/rights"]},
+        }
+    )
+    assert document["plannable"] is False
+    assert document["missing_catalog_fields"] == ["source.source_dataset_id"]
+    assert document["template"]["rights_evidence_urls"] == []
+    assert document["template"]["permitted_actions"] == []
+    assert set(document["allowed_actions"]) == {"profile", "cpu_baseline"}

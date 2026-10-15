@@ -70,7 +70,9 @@ repository trees it validates.
 - `schemas/*.schema.json` are the source of truth for every document type. They sit at the repo
   root and are force-included into the wheel as `kodfc/schemas`. `schema_store.py` reads the
   packaged copy first and falls back to the source tree. A new schema must be registered in
-  `SCHEMA_FILES` there; `kodfc schema show` and the MCP `get_schema` tool take their choices
+  `SCHEMA_VERSIONS` there (one file per version; `SCHEMA_FILES` is derived as the latest
+  file per name). Published version files are frozen; see `docs/schema-versioning.md`.
+  `kodfc schema show` and the MCP `get_schema` tool take their choices
   from that mapping.
 - `catalog/datasets.jsonl` plus `sources.yaml` and `taxonomy.yaml`, `cards/<source>/*.yaml`,
   `acceptance/records.jsonl`, and `evidence/program/*` are the validated data. Several of these

@@ -379,3 +379,104 @@ def test_status_never_reads_a_half_replaced_state(tmp_path: Path) -> None:
         finally:
             stop.set()
         assert writer.result() > 0
+
+
+def test_failures_record_fixed_codes_and_retry_clears_them(tmp_path: Path) -> None:
+    jobs, job_id, path = planned(tmp_path)
+    original = path.read_bytes()
+    path.write_text("private content has changed")
+    failed = jobs.run(job_id, authorized=True)
+    assert failed["status"] == "failed"
+    assert failed["error"] == {"code": "LOCAL_INPUT_CHANGED", "retryable": True}
+    assert "private content" not in json.dumps(_state(jobs, job_id))
+    path.write_bytes(original)
+    assert jobs.retry(job_id)["error"] is None
+    succeeded = jobs.run(job_id, authorized=True)
+    assert succeeded["error"] is None
+    assert succeeded["result"]["file"] == "profile-attempt-2.json"
+
+
+def test_unsupported_input_format_is_reported_without_raw_text(tmp_path: Path) -> None:
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    raw = b'{"secret": "raw value"}'
+    (inputs / "input.json").write_bytes(raw)
+    document = load_input_contract(FIXTURES / "contract.synthetic.json").to_document()
+    document["input"] = {
+        "path": "input.json",
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "size_bytes": len(raw),
+    }
+    contract = LocalInputContract.from_document(document)
+    jobs = LocalWorkflow(tmp_path / "jobs")
+    job = jobs.plan(
+        contract,
+        allowed_root=inputs,
+        catalog_entry={"dataset_id": contract.dataset_id, "source": document["source"]},
+    )
+    failed = jobs.run(job["job_id"], authorized=True)
+    assert failed["status"] == "failed"
+    assert failed["error"]["code"] in {"PROFILE_INPUT_REJECTED", "LOCAL_INPUT_INVALID"}
+    assert failed["error"]["retryable"] is False
+    assert "raw value" not in json.dumps(_state(jobs, job["job_id"]))
+
+
+def test_explicit_action_must_match_model_contract(tmp_path: Path) -> None:
+    jobs, job_id, _ = planned(tmp_path)
+    state = jobs._read(job_id)
+    contract = LocalInputContract.from_document(state["contract"])
+    inputs = Path(state["allowed_root"])
+    with pytest.raises(KODFCError, match="WORKFLOW_ACTION_INVALID"):
+        jobs.plan(
+            contract,
+            allowed_root=inputs,
+            catalog_entry=state["catalog_entry"],
+            action="cpu_baseline",
+        )
+    with pytest.raises(KODFCError, match="WORKFLOW_ACTION_INVALID"):
+        jobs.plan(contract, allowed_root=inputs, catalog_entry=state["catalog_entry"], action="x")
+    explicit = jobs.plan(
+        contract, allowed_root=inputs, catalog_entry=state["catalog_entry"], action="profile"
+    )
+    assert explicit["action"] == "profile"
+
+
+def test_list_and_verified_result(tmp_path: Path) -> None:
+    jobs, job_id, _ = planned(tmp_path)
+    with pytest.raises(KODFCError, match="WORKFLOW_RESULT_UNAVAILABLE"):
+        jobs.result(job_id)
+    jobs.run(job_id, authorized=True)
+    state = jobs._read(job_id)
+    second = jobs.plan(
+        LocalInputContract.from_document(state["contract"]),
+        allowed_root=Path(state["allowed_root"]),
+        catalog_entry=state["catalog_entry"],
+    )
+    broken = jobs.root / ("f" * 32)
+    broken.mkdir(mode=0o700)
+    (broken / "state.json").write_text("{}")
+
+    listed = jobs.list_jobs()
+    assert listed["job_count"] == 3
+    by_id = {job["job_id"]: job for job in listed["jobs"]}
+    assert by_id[job_id]["status"] == "succeeded"
+    assert by_id[second["job_id"]]["status"] == "planned"
+    assert by_id["f" * 32]["error"]["code"] == "WORKFLOW_STATE_INVALID"
+
+    result = jobs.result(job_id)
+    assert result["result_document"]["record_count"] == 3
+    assert "비공개라벨" not in json.dumps(result, ensure_ascii=False)
+    (jobs.root / job_id / "profile-attempt-1.json").write_text("{}")
+    with pytest.raises(KODFCError, match="WORKFLOW_RESULT_INVALID"):
+        jobs.result(job_id)
+
+
+def test_cli_list_and_result(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from kodfc.cli import main
+
+    jobs, job_id, _ = planned(tmp_path)
+    jobs.run(job_id, authorized=True)
+    assert main(["workflow", "list", "--job-root", str(jobs.root)]) == 0
+    assert json.loads(capsys.readouterr().out)["jobs"][0]["job_id"] == job_id
+    assert main(["workflow", "result", "--job-root", str(jobs.root), "--job-id", job_id]) == 0
+    assert json.loads(capsys.readouterr().out)["result_document"]["record_count"] == 3

@@ -142,3 +142,16 @@ def test_unlisted_candidate_and_nonmatching_title_are_rejected():
     model, data = serialize(entries)
     with pytest.raises(ValueError, match="참조 후보"):
         poc["verify_reference"](model, candidate, data)
+
+
+def test_catalog_v02_provider_metadata_gives_same_verification():
+    entries, candidate = fixture_entries()
+    legacy = poc["verify_reference"](*serialize(entries)[:1], candidate, serialize(entries)[1])
+    structured = copy.deepcopy(entries)
+    for entry in structured:
+        entry["description"] = {"ko": "설명"}
+        entry["provider_metadata"] = entry.pop("payload")
+        entry["schema_version"] = "0.2.0"
+        entry["tier"] = "inventory"
+    model, data = structured
+    assert poc["verify_reference"](model, candidate, data) == legacy

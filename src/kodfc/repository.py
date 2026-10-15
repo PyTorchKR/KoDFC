@@ -10,42 +10,15 @@ import stat
 import weakref
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import yaml
 
-from kodfc.acceptance import (
-    ELIGIBLE_CARD_STATUSES,
-    ELIGIBLE_CATALOG_STATUSES,
-    AcceptanceCategoryReport,
-    AcceptanceCheck,
-    AcceptanceDecision,
-    assess_catalog_entry,
-    assess_fitness_card,
-)
-from kodfc.acceptance_records import AcceptanceRecordReport, load_acceptance_records
-from kodfc.artifact_audit import (
-    MAX_PROFILE_REPORT_REFERENCES,
-    MAX_PYTORCH_ARTIFACT_REFERENCES,
-    ArtifactAuditReport,
-    ArtifactFileSnapshot,
-    ArtifactTextSnapshot,
-    AuditableCard,
-    audit_card_artifacts,
-)
-from kodfc.catalog import CatalogEntry, search_catalog
+from kodfc.catalog import CatalogEntry, catalog_entry_digest, search_catalog
+from kodfc.catalog_backend import validate_search_window
 from kodfc.errors import KODFCError, UnsafeURLError
-from kodfc.execution_evidence import (
-    LARGE_PROFILE_MAX_DURATION_SECONDS,
-    LARGE_PROFILE_MAX_RESOURCE_BYTES,
-    LARGE_PROFILE_MIN_RECORD_COUNT,
-    LARGE_PROFILE_MIN_TOTAL_SIZE_BYTES,
-    ExecutionEvidenceReport,
-    audit_execution_evidence,
-)
-from kodfc.git_evidence import LocalGitEvidence
 from kodfc.schema_store import available_schemas, load_schema
-from kodfc.secure_io import secure_open_flags
+from kodfc.secure_io import ArtifactFileSnapshot, ArtifactTextSnapshot, secure_open_flags
 from kodfc.urls import validate_public_url
 from kodfc.validation import (
     MAX_CARD_BYTES,
@@ -56,10 +29,16 @@ from kodfc.validation import (
     parse_and_validate_catalog_content,
 )
 
+if TYPE_CHECKING:
+    # 지원사업 수락·증거 감사 모듈은 audit_repository에서만 쓴다.
+    # 조회 경로(MCP)가 이 모듈들을 불러오지 않도록 타입 검사에서만 가져온다.
+    from kodfc.acceptance import AcceptanceCategoryReport, AcceptanceDecision
+    from kodfc.acceptance_records import AcceptanceRecordReport
+    from kodfc.artifact_audit import ArtifactAuditReport, AuditableCard
+    from kodfc.execution_evidence import ExecutionEvidenceReport
+
 DATASET_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9._-]{2,127}$")
 CARD_SUFFIXES: Final[frozenset[str]] = frozenset({".yaml", ".yml", ".json"})
-DEFAULT_RESULT_LIMIT = 20
-MAX_QUERY_LENGTH = 200
 MAX_METADATA_BYTES = 4 * 1024 * 1024
 MAX_PUBLIC_SOURCES = 1_000
 MAX_TAXONOMY_VALUES = 1_000
@@ -149,6 +128,18 @@ class RepositoryAuditReport:
     def as_dict(self) -> dict[str, Any]:
         """결정적인 CLI JSON 문서를 반환한다."""
 
+        from kodfc.acceptance import ELIGIBLE_CARD_STATUSES, ELIGIBLE_CATALOG_STATUSES
+        from kodfc.artifact_audit import (
+            MAX_PROFILE_REPORT_REFERENCES,
+            MAX_PYTORCH_ARTIFACT_REFERENCES,
+        )
+        from kodfc.execution_evidence import (
+            LARGE_PROFILE_MAX_DURATION_SECONDS,
+            LARGE_PROFILE_MAX_RESOURCE_BYTES,
+            LARGE_PROFILE_MIN_RECORD_COUNT,
+            LARGE_PROFILE_MIN_TOTAL_SIZE_BYTES,
+        )
+
         return {
             "schema_version": "0.1.0",
             "policy": {
@@ -220,15 +211,6 @@ class RepositoryAuditReport:
         }
 
 
-def effective_result_limit(limit: int | None, max_results: int) -> int:
-    """생략한 limit을 서버 상한 안의 기본값으로 바꾼다.
-
-    명시한 값은 그대로 돌려줘 호출자가 ``INVALID_LIMIT``으로 검증하게 한다.
-    """
-
-    return min(DEFAULT_RESULT_LIMIT, max_results) if limit is None else limit
-
-
 class DatasetCatalogService:
     """검증된 카탈로그 스냅샷과 연결 카드를 읽기 전용으로 제공한다."""
 
@@ -265,10 +247,10 @@ class DatasetCatalogService:
         self._catalog_descriptor = catalog_descriptor
         self._cards_descriptor = cards_descriptor
         try:
-            self._sources = _normalize_sources_document(
+            self._sources = normalize_sources_document(
                 self._load_yaml_mapping("sources.yaml", label="제공처 목록")
             )
-            self._taxonomy = _normalize_taxonomy_document(
+            self._taxonomy = normalize_taxonomy_document(
                 self._load_yaml_mapping("taxonomy.yaml", label="분류체계")
             )
             self._entries = self._load_validated_entries()
@@ -358,21 +340,18 @@ class DatasetCatalogService:
         task: str | None = None,
         language: str | None = None,
         access_type: str | None = None,
+        domain: str | None = None,
+        status: str | None = None,
+        has_card: bool | None = None,
+        tier: str | None = None,
         offset: int = 0,
         limit: int | None = None,
     ) -> dict[str, Any]:
         """조건에 맞는 데이터셋을 안정적인 카탈로그 순서로 검색한다."""
 
-        limit = effective_result_limit(limit, self.config.max_results)
-        if query is not None and len(query) > MAX_QUERY_LENGTH:
-            raise KODFCError(f"INVALID_QUERY: query는 {MAX_QUERY_LENGTH}자를 초과할 수 없습니다.")
-        if offset < 0:
-            raise KODFCError("INVALID_OFFSET: offset은 0 이상이어야 합니다.")
-        if not 1 <= limit <= self.config.max_results:
-            raise KODFCError(
-                f"INVALID_LIMIT: limit은 1 이상 {self.config.max_results} 이하여야 합니다."
-            )
-
+        limit = validate_search_window(
+            query=query, offset=offset, limit=limit, max_results=self.config.max_results
+        )
         matches = search_catalog(
             self._entries,
             query=query,
@@ -380,6 +359,10 @@ class DatasetCatalogService:
             modality=modality,
             task=task,
             language=language,
+            domain=domain,
+            status=status,
+            has_card=has_card,
+            tier=tier,
         )
         if access_type:
             matches = [
@@ -393,6 +376,10 @@ class DatasetCatalogService:
             "offset": offset,
             "limit": limit,
         }
+
+    @property
+    def max_results(self) -> int:
+        return self.config.max_results
 
     def get_dataset(self, dataset_id: str) -> CatalogEntry:
         """안정적인 ID로 카탈로그 항목 하나를 조회한다."""
@@ -426,6 +413,11 @@ class DatasetCatalogService:
         if document.get("dataset_id") != dataset_id:
             raise KODFCError(
                 f"CARD_INVALID: 카드의 dataset_id가 카탈로그와 일치하지 않습니다: {dataset_id}"
+            )
+        if card_subject_is_stale(cast(dict[str, Any], document), entry):
+            raise KODFCError(
+                "CARD_STALE: 카드가 기준으로 삼은 카탈로그 항목 내용이 바뀌었습니다: "
+                f"{dataset_id}. 카드를 갱신해야 합니다."
             )
         return copy.deepcopy(cast(dict[str, Any], document))
 
@@ -528,6 +520,17 @@ class DatasetCatalogService:
                     )
                 )
                 continue
+            if card_subject_is_stale(cast(dict[str, Any], document), entry):
+                issues.append(
+                    ValidationIssue(
+                        location=f"{dataset_id}.card.subject",
+                        message=(
+                            "카드가 기준으로 삼은 카탈로그 항목 내용이 바뀌었습니다. "
+                            "카드를 갱신해야 합니다."
+                        ),
+                    )
+                )
+                continue
             card_id = document.get("card_id")
             if isinstance(card_id, str):
                 first_dataset = seen_card_ids.get(card_id)
@@ -580,6 +583,16 @@ class DatasetCatalogService:
         검증된 record가 없는 사람 검토·owner 승인과 실제 CPU 실행은
         ``not_verifiable``로 제외한다.
         """
+
+        from kodfc.acceptance import (
+            AcceptanceCategoryReport,
+            assess_catalog_entry,
+            assess_fitness_card,
+        )
+        from kodfc.acceptance_records import load_acceptance_records
+        from kodfc.artifact_audit import AuditableCard, audit_card_artifacts
+        from kodfc.execution_evidence import audit_execution_evidence
+        from kodfc.git_evidence import LocalGitEvidence
 
         card_snapshots: dict[str, CardFileSnapshot] = {}
         parsed_cards: dict[str, dict[str, Any]] = {}
@@ -719,13 +732,13 @@ class DatasetCatalogService:
             if descriptor >= 0:
                 os.close(descriptor)
 
-    def get_schema(self, name: str) -> dict[str, Any]:
+    def get_schema(self, name: str, version: str | None = None) -> dict[str, Any]:
         """번들된 KODFC JSON Schema를 반환한다."""
 
         if name not in available_schemas():
             choices = ", ".join(available_schemas())
             raise KODFCError(f"SCHEMA_NOT_FOUND: name은 {choices} 중 하나여야 합니다.")
-        return copy.deepcopy(load_schema(name))
+        return copy.deepcopy(load_schema(name, version))
 
     def dataset_access_types(self) -> dict[str, str | None]:
         """모든 dataset_id의 카탈로그 ``access.type``을 돌려준다.
@@ -747,6 +760,22 @@ class DatasetCatalogService:
         }
 
 
+def card_subject_is_stale(card: dict[str, Any], entry: CatalogEntry) -> bool:
+    """0.2.0 카드의 ``subject``가 현재 카탈로그 항목과 다르면 ``True``.
+
+    0.1.0 카드에는 기준 항목 기록이 없으므로 대상이 아니다.
+    """
+
+    if card.get("schema_version") != "0.2.0":
+        return False
+    subject = card.get("subject")
+    return (
+        not isinstance(subject, dict)
+        or subject.get("catalog_schema_version") != entry.get("schema_version")
+        or subject.get("catalog_entry_sha256") != catalog_entry_digest(entry)
+    )
+
+
 def _has_dataset_issues(
     issues: tuple[ValidationIssue, ...],
     *,
@@ -764,6 +793,8 @@ def _with_card_snapshot_integrity(
     stable: bool,
 ) -> AcceptanceDecision:
     """최종 카드 경로 재검사 결과를 Fitness Card 판정에 반영한다."""
+
+    from kodfc.acceptance import AcceptanceCheck, AcceptanceDecision
 
     checks = tuple(
         AcceptanceCheck(
@@ -792,7 +823,7 @@ def _with_card_snapshot_integrity(
     )
 
 
-def _normalize_sources_document(document: dict[str, Any]) -> dict[str, Any]:
+def normalize_sources_document(document: dict[str, Any]) -> dict[str, Any]:
     if set(document) != SOURCE_DOCUMENT_FIELDS:
         raise _public_metadata_error("제공처 목록")
     if document.get("schema_version") != PUBLIC_METADATA_SCHEMA_VERSION:
@@ -837,7 +868,7 @@ def _normalize_sources_document(document: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _normalize_taxonomy_document(document: dict[str, Any]) -> dict[str, Any]:
+def normalize_taxonomy_document(document: dict[str, Any]) -> dict[str, Any]:
     if set(document) != TAXONOMY_DOCUMENT_FIELDS:
         raise _public_metadata_error("분류체계")
     if document.get("schema_version") != PUBLIC_METADATA_SCHEMA_VERSION:

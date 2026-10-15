@@ -26,6 +26,7 @@ SUMMARY_FIELDS: tuple[str, ...] = (
     "name",
     "source",
     "status",
+    "tier",
     "access_type",
     "license_name",
     "domains",
@@ -48,6 +49,11 @@ _NEXT_ACTIONS: dict[str, str] = {
         "검토되지 않은 항목은 추정하지 마세요."
     ),
     "SCHEMA_NOT_FOUND": "입력 스키마의 enum에 있는 스키마 이름을 사용하세요.",
+    "SCHEMA_VERSION_UNSUPPORTED": "get_schema 설명에 있는 지원 버전을 지정하거나 생략하세요.",
+    "CARD_STALE": (
+        "카드가 현재 카탈로그 항목보다 오래되었습니다. 카드 내용을 근거로 쓰지 말고 "
+        "get_dataset 결과만 사용하세요."
+    ),
 }
 
 
@@ -64,6 +70,7 @@ class DatasetSummary(TypedDict):
     name: dict[str, str]
     source: SourceSummary
     status: str | None
+    tier: str | None
     access_type: str | None
     license_name: str | None
     domains: list[str]
@@ -131,6 +138,7 @@ def summarize_entry(entry: Mapping[str, Any]) -> DatasetSummary:
             "provider": _text(source.get("provider")),
         },
         "status": _text(entry.get("status")),
+        "tier": _text(entry.get("tier")),
         "access_type": _text(access.get("type")),
         "license_name": _text(license_.get("name")),
         "domains": _texts(entry.get("domains")),
@@ -227,6 +235,62 @@ def parse_tool_error(text: str) -> ToolErrorPayload | None:
         "message": error["message"],
         "retryable": error["retryable"],
         "next_action": next_action if isinstance(next_action, str) else None,
+    }
+
+
+LOCAL_INPUT_SCHEMA_VERSION = "0.1.0"
+LOCAL_INPUT_ACTIONS: tuple[str, ...] = ("profile", "cpu_baseline")
+
+
+def local_input_template(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """카탈로그 항목에서 로컬 입력 계약의 식별 필드만 채운 템플릿을 만든다.
+
+    입력 파일·버전·허용 작업·권리 근거는 사용자가 확인해 채운다. 이 템플릿은 이용 권한을
+    부여하지 않으며 권리 근거 URL을 카탈로그에서 추정해 넣지 않는다.
+    """
+
+    source = _mapping(entry.get("source"))
+    contract_source = {
+        "id": _text(source.get("id")),
+        "source_dataset_id": _text(source.get("source_dataset_id")),
+        "dataset_url": _text(source.get("dataset_url")),
+    }
+    missing = [f"source.{key}" for key, value in contract_source.items() if value is None]
+    return {
+        "contract_version": MCP_CONTRACT_VERSION,
+        "template": {
+            "schema_version": LOCAL_INPUT_SCHEMA_VERSION,
+            "dataset_id": str(entry.get("dataset_id", "")),
+            "source": contract_source,
+            "version": None,
+            "input": {"path": None, "sha256": None, "size_bytes": None},
+            "permitted_actions": [],
+            "rights_evidence_urls": [],
+        },
+        "fill_in": [
+            "version",
+            "input.path",
+            "input.sha256",
+            "input.size_bytes",
+            "permitted_actions",
+            "rights_evidence_urls",
+        ],
+        "allowed_actions": list(LOCAL_INPUT_ACTIONS),
+        "missing_catalog_fields": missing,
+        "plannable": not missing,
+        "schema": "get_schema('local-input')",
+        "rules": [
+            "이 템플릿은 이용·처리 권한을 부여하지 않습니다.",
+            "rights_evidence_urls에는 사람이 확인한 공식 이용 조건 근거만 넣습니다.",
+            "입력 파일은 사용자가 확보해 허용 폴더에 둔 파일이며 MCP로 전달하지 않습니다.",
+            "missing_catalog_fields가 있으면 카탈로그와 대조할 수 없어 계획이 거부됩니다.",
+        ],
+        "next_steps": [
+            "kodfc workflow plan --job-root <비공개 작업 폴더> --repository-root <저장소> "
+            "또는 --inventory-index <색인> --contract <계약 JSON> --allowed-root <입력 폴더>",
+            "사용자가 처리 권한을 확인한 뒤 kodfc workflow run --job-id <ID> "
+            "--allow-local-processing",
+        ],
     }
 
 

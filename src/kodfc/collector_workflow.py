@@ -33,11 +33,15 @@ from kodfc.collectors import (
     create_aihub_normalizer,
     create_nia_aihub_catalog_normalizer,
 )
-from kodfc.collectors.normalize import AccessType, CatalogStatus, UsagePermission
+from kodfc.collectors.normalize import (
+    AccessType,
+    CatalogStatus,
+    UsagePermission,
+)
 from kodfc.collectors.urls import validate_public_url
 from kodfc.errors import KODFCError
 from kodfc.json_safety import DuplicateJSONKeyError, iter_jsonl_lines, unique_json_object
-from kodfc.schema_store import load_schema
+from kodfc.schema_store import load_schema, schema_versions
 from kodfc.validation import load_yaml_document
 
 type InputFormat = Literal["json", "csv"]
@@ -646,10 +650,17 @@ def _parse_catalog_jsonl(content: str, *, label: str) -> tuple[CatalogEntry, ...
 
 
 def _validate_catalog_entries(entries: Sequence[CatalogEntry], *, label: str) -> None:
-    validator = Draft202012Validator(load_schema("catalog"), format_checker=FormatChecker())
+    # 각 항목은 자신이 선언한 schema_version으로 검증한다(수집기 출력은 0.1.0, 변환 출력은 0.2.0).
+    validators = {
+        version: Draft202012Validator(
+            load_schema("catalog", version), format_checker=FormatChecker()
+        )
+        for version in schema_versions("catalog")
+    }
     seen: set[str] = set()
     for entry in entries:
-        if next(validator.iter_errors(entry), None) is not None:
+        validator = validators.get(str(entry.get("schema_version")))
+        if validator is None or next(validator.iter_errors(entry), None) is not None:
             raise KODFCError(f"COLLECTION_CATALOG_INVALID: {label}이 스키마와 일치하지 않습니다.")
         _validate_catalog_entry_urls(entry, label=label)
         dataset_id = entry.get("dataset_id")
