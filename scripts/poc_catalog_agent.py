@@ -16,6 +16,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from kodfc.cli_parser import KoreanArgumentParser
 from kodfc.inventory_manifest import report_snapshots, snapshot_scope
 from kodfc.json_safety import ensure_document_depth, loads_finite_json, unique_json_object
+from kodfc.mcp_contract import parse_tool_error
 from kodfc.secure_io import read_repository_file
 
 
@@ -140,9 +141,14 @@ async def inspect_catalog(
         if source is not None:
             search_args["source"] = source
         search = await client.call_tool("search_datasets", search_args)
-        if search.is_error or search.structured_content is None:
+        error = parse_tool_error(_content_text(search.content)) if search.is_error else None
+        if error is not None and error["code"] == "INVALID_FILTER":
+            # 계약 v0.2는 등록부에 없는 출처를 오류로 알린다. 이 PoC에서는 일치 0건이다.
+            found: dict[str, Any] = {"items": [], "total": 0}
+        elif search.is_error or search.structured_content is None:
             raise RuntimeError("카탈로그 검색 실패")
-        found = search.structured_content
+        else:
+            found = search.structured_content
         checked = []
         for item in found["items"]:
             detail = await client.call_tool("get_dataset", {"dataset_id": item["dataset_id"]})
@@ -249,6 +255,10 @@ def main() -> None:
             )
         )
         print(json.dumps(result, ensure_ascii=False), flush=True)
+
+
+def _content_text(content: list[Any]) -> str:
+    return " ".join(getattr(item, "text", "") for item in content)
 
 
 if __name__ == "__main__":

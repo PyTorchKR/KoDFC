@@ -1,14 +1,14 @@
-"""KODFC 카탈로그를 노출하는 로컬 읽기 전용 MCP 실험판."""
+"""KODFC 카탈로그를 노출하는 로컬 읽기 전용 MCP 실험판 (응답 계약 v0.2)."""
 
-# 도구 인자 annotation이 설정값(max_results)을 담도록 지연 평가를 쓰지 않는다.
+# 도구 인자 annotation이 설정값(max_results·분류체계)을 담도록 지연 평가를 쓰지 않는다.
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
-from mcp.server.mcpserver.exceptions import ResourceError, ResourceNotFoundError
+from mcp.server.mcpserver.exceptions import ResourceError, ResourceNotFoundError, ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
@@ -16,13 +16,41 @@ from kodfc import __version__
 from kodfc.cli_parser import KoreanArgumentParser
 from kodfc.errors import KODFCError
 from kodfc.inventory_index import IndexedCatalogService, InventoryIndexConfig
-from kodfc.repository import DEFAULT_RESULT_LIMIT, DatasetCatalogService, RepositoryConfig
+from kodfc.mcp_contract import (
+    MCP_CONTRACT_VERSION,
+    SEARCH_VIEWS,
+    CatalogStatus,
+    SearchPage,
+    TaxonomyDocument,
+    catalog_status,
+    search_page,
+    tool_error_text,
+)
+from kodfc.repository import (
+    DATASET_ID_PATTERN,
+    DEFAULT_RESULT_LIMIT,
+    MAX_QUERY_LENGTH,
+    DatasetCatalogService,
+    RepositoryConfig,
+)
+from kodfc.schema_store import available_schemas, load_schema
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
     destructive_hint=False,
     idempotent_hint=True,
     open_world_hint=False,
+)
+_NOT_FOUND_CODES = frozenset({"DATASET_NOT_FOUND", "INVALID_DATASET_ID", "CARD_NOT_AVAILABLE"})
+_MAX_LISTED_CHOICES = 20
+
+INSTRUCTIONS = (
+    f"KODFC 읽기 전용 MCP 응답 계약 v{MCP_CONTRACT_VERSION}. "
+    "1) search_datasets로 후보를 찾습니다. 기본 view=summary는 요약만 주며, "
+    "다음 페이지는 응답의 next_offset을 offset으로 넘깁니다(has_more=false면 끝). "
+    "2) get_dataset으로 출처·접근 조건·라이선스 원문을, get_fitness_card로 검토 수준·근거·"
+    "한계를 확인합니다. 3) unknown, not_assessed 또는 카드에 없는 내용은 추정하지 마세요. "
+    '4) 도구 오류 본문은 {"error": {"code", "message", "retryable", "next_action"}} JSON입니다.'
 )
 
 
@@ -38,115 +66,183 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
         "kodfc",
         title="KODFC Dataset Discovery",
         description="한국 공공 AI 데이터셋 카탈로그와 Fitness Card 읽기 전용 조회",
-        instructions=(
-            "공식 출처와 검토 수준을 확인한 뒤 데이터셋을 선택하세요. "
-            "unknown, not_assessed 또는 카드에 없는 내용은 추정하지 마세요."
-        ),
+        instructions=INSTRUCTIONS,
         version=__version__,
     )
+
+    # 입력 스키마가 실제로 받는 값을 알리도록 기동 시 분류체계와 스키마 목록을 고정한다.
+    taxonomy = service.get_taxonomy()
+    source_ids = _source_ids(taxonomy)
+    modalities = _taxonomy_values(taxonomy, "modalities")
+    tasks = _taxonomy_values(taxonomy, "tasks")
+    access_types = _access_types()
+    schema_names = list(available_schemas())
+    default_limit = min(DEFAULT_RESULT_LIMIT, config.max_results)
 
     # 범위는 스키마로 알리고, 범위 밖 값은 서비스가 INVALID_LIMIT·INVALID_OFFSET으로 거부한다.
     limit_type = Annotated[
         int | None,
         Field(
-            description=(
-                f"반환할 최대 항목 수. 1~{config.max_results}, "
-                f"생략 시 {min(DEFAULT_RESULT_LIMIT, config.max_results)}"
-            ),
+            description=f"반환할 최대 항목 수. 1~{config.max_results}, 생략 시 {default_limit}",
             json_schema_extra={"minimum": 1, "maximum": config.max_results},
         ),
     ]
     offset_type = Annotated[
         int,
-        Field(description="건너뛸 항목 수(0 이상)", json_schema_extra={"minimum": 0}),
+        Field(
+            description="건너뛸 항목 수(0 이상). 이전 응답의 next_offset을 그대로 넘깁니다.",
+            json_schema_extra={"minimum": 0},
+        ),
+    ]
+    query_type = Annotated[
+        str | None,
+        Field(
+            description=(
+                "dataset_id·이름·설명·도메인·태스크에 대한 대소문자 무시 부분 문자열 검색어"
+                f"(최대 {MAX_QUERY_LENGTH}자). 띄어쓰기도 그대로 비교합니다."
+            ),
+            json_schema_extra={"maxLength": MAX_QUERY_LENGTH},
+        ),
+    ]
+    source_type = Annotated[
+        str | None, _choice_field("제공처 ID(get_taxonomy의 sources)", source_ids)
+    ]
+    modality_type = Annotated[str | None, _choice_field("모달리티", modalities)]
+    task_type = Annotated[str | None, _choice_field("AI 태스크", tasks)]
+    access_type_type = Annotated[
+        str | None, _choice_field("접근 조건(catalog 스키마의 access.type)", access_types)
+    ]
+    language_type = Annotated[
+        str | None,
+        Field(description="BCP 47 언어 태그(예: ko, en, und)"),
+    ]
+    # 별칭($ref) 대신 enum을 인라인으로 노출해 클라이언트가 바로 읽게 한다.
+    view_type = Annotated[
+        Literal["summary", "full"],
+        Field(
+            description=(
+                "summary는 dataset_id·이름·출처·상태·접근 유형·라이선스명·분류·갱신일·카드 유무만, "
+                "full은 카탈로그 항목 전체를 반환합니다."
+            )
+        ),
+    ]
+    dataset_id_type = Annotated[
+        str,
+        Field(
+            description="search_datasets가 돌려준 dataset_id",
+            json_schema_extra={"pattern": DATASET_ID_PATTERN.pattern},
+        ),
+    ]
+    schema_name_type = Annotated[
+        str,
+        Field(description="스키마 이름", json_schema_extra={"enum": schema_names}),
     ]
 
     @server.tool(
         name="search_datasets",
-        description=("검색어와 출처·모달리티·태스크·언어·접근 조건으로 데이터셋을 검색합니다."),
+        description=(
+            "검색어와 출처·모달리티·태스크·언어·접근 조건으로 데이터셋을 검색합니다. "
+            "결과는 카탈로그 순서이며 total·next_offset·has_more로 페이지를 이어 갑니다. "
+            "판단에 쓰는 상세는 get_dataset·get_fitness_card로 확인하세요."
+        ),
         annotations=READ_ONLY_ANNOTATIONS,
         structured_output=True,
     )
     def search_datasets(
-        query: str | None = None,
-        source: str | None = None,
-        modality: str | None = None,
-        task: str | None = None,
-        language: str | None = None,
-        access_type: str | None = None,
+        query: query_type = None,
+        source: source_type = None,
+        modality: modality_type = None,
+        task: task_type = None,
+        language: language_type = None,
+        access_type: access_type_type = None,
         offset: offset_type = 0,
         limit: limit_type = None,
-    ) -> dict[str, Any]:
-        try:
-            return service.search_datasets(
+        view: view_type = "summary",
+    ) -> SearchPage:
+        def run() -> SearchPage:
+            _check_choice("source", source, source_ids)
+            _check_choice("modality", modality, modalities)
+            _check_choice("task", task, tasks)
+            _check_choice("access_type", access_type, access_types)
+            if view not in SEARCH_VIEWS:
+                raise KODFCError("INVALID_FILTER: view는 summary 또는 full이어야 합니다.")
+            result = service.search_datasets(
                 query=query,
-                source=source,
-                modality=modality,
-                task=task,
-                language=language,
-                access_type=access_type,
+                source=source or None,
+                modality=modality or None,
+                task=task or None,
+                language=language or None,
+                access_type=access_type or None,
                 offset=offset,
                 limit=limit,
             )
-        except KODFCError as error:
-            raise ValueError(str(error)) from None
+            return search_page(result, view=view)
+
+        return _tool_call(run)
 
     @server.tool(
         name="get_dataset",
-        description="dataset_id로 검증된 카탈로그 항목을 조회합니다.",
+        description=(
+            "dataset_id로 검증된 카탈로그 항목 전체를 조회합니다. "
+            "구조는 get_schema('catalog') 또는 리소스 kodfc://schemas/catalog를 따릅니다."
+        ),
         annotations=READ_ONLY_ANNOTATIONS,
         structured_output=True,
     )
-    def get_dataset(dataset_id: str) -> dict[str, Any]:
-        try:
-            return service.get_dataset(dataset_id)
-        except KODFCError as error:
-            raise ValueError(str(error)) from None
+    def get_dataset(dataset_id: dataset_id_type) -> dict[str, Any]:
+        return _tool_call(lambda: service.get_dataset(dataset_id))
 
     @server.tool(
         name="get_fitness_card",
-        description="dataset_id에 연결되고 구조·무결성 검사를 통과한 Fitness Card를 조회합니다.",
+        description=(
+            "dataset_id에 연결되고 구조·무결성 검사를 통과한 Fitness Card를 조회합니다. "
+            "카드가 없으면 CARD_NOT_AVAILABLE 오류입니다. 구조는 get_schema('fitness-card')를 "
+            "따릅니다."
+        ),
         annotations=READ_ONLY_ANNOTATIONS,
         structured_output=True,
     )
-    def get_fitness_card(dataset_id: str) -> dict[str, Any]:
-        try:
-            return service.get_fitness_card(dataset_id)
-        except KODFCError as error:
-            raise ValueError(str(error)) from None
+    def get_fitness_card(dataset_id: dataset_id_type) -> dict[str, Any]:
+        return _tool_call(lambda: service.get_fitness_card(dataset_id))
 
     @server.tool(
         name="get_catalog_status",
-        description="카탈로그 항목과 연결된 Fitness Card의 무결성 상태를 조회합니다.",
+        description=(
+            "카탈로그 항목 수, 카드 연결·검증 수, 무결성 문제와 응답 계약 버전을 조회합니다."
+        ),
         annotations=READ_ONLY_ANNOTATIONS,
         structured_output=True,
     )
-    def get_catalog_status() -> dict[str, Any]:
-        return service.get_catalog_status()
+    def get_catalog_status() -> CatalogStatus:
+        return _tool_call(lambda: catalog_status(service.get_catalog_status()))
 
     @server.tool(
         name="get_schema",
         description=(
             "KODFC가 배포하는 이름 기반 JSON Schema v0.1을 조회합니다. "
-            "지원 이름은 CLI의 `kodfc schema list`로 확인합니다."
+            f"지원 이름: {', '.join(schema_names)}"
         ),
         annotations=READ_ONLY_ANNOTATIONS,
         structured_output=True,
     )
-    def get_schema(name: str) -> dict[str, Any]:
-        try:
-            return service.get_schema(name)
-        except KODFCError as error:
-            raise ValueError(str(error)) from None
+    def get_schema(name: schema_name_type) -> dict[str, Any]:
+        return _tool_call(lambda: service.get_schema(name))
 
     @server.tool(
         name="get_taxonomy",
-        description="KODFC 제공처와 도메인·모달리티·태스크 분류체계를 조회합니다.",
+        description=(
+            "KODFC 제공처와 도메인·모달리티·태스크 분류체계를 조회합니다. "
+            "search_datasets의 source·modality·task 값은 여기 있는 값만 받습니다."
+        ),
         annotations=READ_ONLY_ANNOTATIONS,
         structured_output=True,
     )
-    def get_taxonomy() -> dict[str, Any]:
-        return service.get_taxonomy()
+    def get_taxonomy() -> TaxonomyDocument:
+        def run() -> TaxonomyDocument:
+            document = service.get_taxonomy()
+            return {"sources": document["sources"], "taxonomy": document["taxonomy"]}
+
+        return _tool_call(run)
 
     @server.resource(
         "kodfc://status",
@@ -155,7 +251,7 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
         mime_type="application/json",
     )
     def status_resource() -> str:
-        return _json_text(service.get_catalog_status())
+        return _json_text(catalog_status(service.get_catalog_status()))
 
     @server.resource(
         "kodfc://schemas/catalog",
@@ -225,9 +321,11 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
         return (
             f"프로젝트 목표: {project_goal}\n"
             f"제약조건: {constraints or '별도 제약조건 없음'}\n\n"
-            "1. search_datasets로 조건에 맞는 후보를 제한된 수로 찾습니다.\n"
+            "1. search_datasets로 조건에 맞는 후보를 제한된 수로 찾습니다. 기본 요약 응답을 쓰고, "
+            "필요하면 next_offset으로 다음 페이지를 봅니다.\n"
             "2. get_dataset으로 원 제공처, 접근 조건, 라이선스 상태와 확인 날짜를 봅니다.\n"
-            "3. get_fitness_card로 실제 검토 수준, 근거, 한계와 PyTorch 검증 상태를 봅니다.\n"
+            "3. get_fitness_card로 실제 검토 수준, 근거, 한계와 PyTorch 검증 상태를 봅니다. "
+            "CARD_NOT_AVAILABLE이면 검토되지 않은 후보로 표시합니다.\n"
             "4. unknown·not_assessed 항목은 추정하지 말고 추가 확인이 필요하다고 표시합니다.\n"
             "5. 추천이 아니라 근거가 확인된 후보 목록과 선택 시 주의사항을 제시합니다."
         )
@@ -241,14 +339,58 @@ def run_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> None:
     create_mcp_server(config).run()
 
 
+def _tool_call[T](operation: Callable[[], T]) -> T:
+    """KODFC 오류를 v0.2 오류 JSON으로 바꿔 MCP 도구 오류로 낸다."""
+
+    try:
+        return operation()
+    except KODFCError as error:
+        raise ToolError(tool_error_text(error)) from None
+
+
+def _choice_field(description: str, values: Sequence[str]) -> Any:
+    """허용 값을 enum으로 알리는 선택 필터 설정. null(필터 없음)도 허용한다."""
+
+    return Field(description=description, json_schema_extra={"enum": [*values, None]})
+
+
+def _check_choice(name: str, value: str | None, allowed: Collection[str]) -> None:
+    if not value or value in allowed:
+        return
+    listed = sorted(allowed)
+    choices = ", ".join(listed[:_MAX_LISTED_CHOICES])
+    if len(listed) > _MAX_LISTED_CHOICES:
+        choices += f" 외 {len(listed) - _MAX_LISTED_CHOICES}개"
+    raise KODFCError(f"INVALID_FILTER: {name} 값이 분류체계에 없습니다. 허용 값: {choices}")
+
+
+def _source_ids(taxonomy: dict[str, Any]) -> list[str]:
+    sources = taxonomy.get("sources", {}).get("sources", [])
+    return sorted(
+        source["id"]
+        for source in sources
+        if isinstance(source, dict) and isinstance(source.get("id"), str)
+    )
+
+
+def _taxonomy_values(taxonomy: dict[str, Any], field: str) -> list[str]:
+    values = taxonomy.get("taxonomy", {}).get(field, [])
+    return [value for value in values if isinstance(value, str)]
+
+
+def _access_types() -> list[str]:
+    schema = load_schema("catalog")
+    values = schema["properties"]["access"]["properties"]["type"]["enum"]
+    return [value for value in values if isinstance(value, str)]
+
+
 def _json_text(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
 def _resource_error(error: KODFCError) -> ResourceError:
-    message = str(error)
-    if message.startswith(("DATASET_NOT_FOUND:", "INVALID_DATASET_ID:", "CARD_NOT_AVAILABLE:")):
-        return ResourceNotFoundError(message)
+    if error.code in _NOT_FOUND_CODES:
+        return ResourceNotFoundError(str(error))
     return ResourceError("KODFC 리소스의 구조·무결성 검증에 실패했습니다.")
 
 

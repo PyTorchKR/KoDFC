@@ -186,6 +186,46 @@ uv run --offline python -B data/inventory/2026-10-14/f12-host-after-f02/after_f0
 `search_datasets`의 입력 스키마는 `limit`의 `minimum`·`maximum`과 `offset`의 `minimum`을
 서버 설정에 맞춰 알립니다. 범위 밖 값은 `INVALID_LIMIT`·`INVALID_OFFSET`으로 거부합니다.
 
+### 응답 계약 v0.2
+
+도구 6개와 읽기 전용 경계는 그대로이며, MCP 경계의 응답 형태만 바뀝니다. 서비스 계층과
+CLI(`kodfc repository search` 등) 출력은 v0.1과 같습니다. 구현은 `kodfc.mcp_contract`에 있습니다.
+
+- **입력 스키마**: 모든 인자에 설명이 있습니다. `source`·`modality`·`task`는 서버가 연
+  분류체계의 값을, `access_type`은 catalog 스키마의 `access.type` 값을, `get_schema`의 `name`은
+  지원 스키마 이름을 `enum`으로 알립니다. `dataset_id`에는 허용 `pattern`이 있습니다.
+- **검색 응답**: `contract_version`, `view`, `items`, `total`, `offset`, `limit`,
+  `next_offset`, `has_more`입니다. 다음 페이지는 `next_offset`을 `offset`으로 넘기고,
+  `has_more`가 `false`(`next_offset`이 `null`)면 끝입니다.
+- **요약 보기**: `view`의 기본값은 `summary`이며 항목마다 `dataset_id`, `name`, `source`
+  (`id`·`name`·`provider`), `status`, `access_type`, `license_name`, `domains`,
+  `modalities`, `tasks`, `languages`, `updated_at`, `has_card`만 돌려줍니다. 값은 원 항목에서
+  그대로 옮기며 없으면 `null`·빈 배열입니다. 전체 항목이 필요하면 `view: "full"`을 쓰거나
+  `get_dataset`을 호출합니다. 2026-10-11 전체 색인 기준 20건 응답은 17.4KB에서 9.2KB로 줍니다.
+- **필터 검증**: 분류체계에 없는 `source`·`modality`·`task`·`access_type`은 v0.1처럼 0건을
+  돌려주지 않고 `INVALID_FILTER`로 거부하며 허용 값(최대 20개)을 알려 줍니다. 빈 문자열과
+  `null`은 필터 없음입니다.
+- **출력 스키마**: `search_datasets`, `get_catalog_status`, `get_taxonomy`는 고정 필드의
+  `outputSchema`를 가집니다. `get_catalog_status`에는 `contract_version`이 추가됩니다.
+  `get_dataset`·`get_fitness_card`·`get_schema`는 각각 `catalog`·`fitness-card` 스키마나 JSON
+  Schema 문서 자체를 그대로 반환합니다.
+- **오류**: 도구 오류는 `isError: true`이고 본문은 아래 JSON입니다. MCP SDK가 앞에
+  `Error executing tool <이름>:`을 붙이므로 클라이언트는 첫 `{`부터 해석하거나
+  `kodfc.mcp_contract.parse_tool_error`를 씁니다. 경로와 원문 값은 넣지 않습니다.
+
+```json
+{"error": {"code": "DATASET_NOT_FOUND", "message": "데이터셋을 찾을 수 없습니다: x",
+           "retryable": false, "next_action": "search_datasets로 dataset_id를 다시 확인하세요."}}
+```
+
+주요 오류 코드는 `INVALID_LIMIT`, `INVALID_OFFSET`, `INVALID_QUERY`, `INVALID_FILTER`,
+`INVALID_DATASET_ID`, `DATASET_NOT_FOUND`, `CARD_NOT_AVAILABLE`, `CARD_INVALID`,
+`SCHEMA_NOT_FOUND`, `INDEX_INVALID`입니다. 코드가 없는 내부 메시지는 `KODFC_ERROR`로 표시합니다.
+
+**v0.1에서 바뀌는 점**: 검색 항목의 기본 형태가 요약이고, 페이지 필드가 늘었으며, 등록되지
+않은 필터 값이 오류가 됩니다. 검색 결과에서 `dataset_id`만 쓰고 상세를 `get_dataset`으로
+보는 기존 PoC 스크립트는 그대로 동작합니다. 이미 떠 있는 MCP 서버는 다시 시작해야 적용됩니다.
+
 ## Resources와 Prompt
 
 - `kodfc://status`

@@ -4,6 +4,20 @@
 
 ## 0.1.0 - 개발 중
 
+### 2026-10-15 MCP 응답 계약 v0.2
+
+- 도구 6개·읽기 전용 경계는 유지하고 MCP 경계의 응답 형태만 변경. 서비스·CLI 출력은 그대로
+- 새 `kodfc.mcp_contract`: 검색 요약 projection, `next_offset`·`has_more`·`contract_version`
+  페이지 필드, 고정 출력 모델(TypedDict), 오류 JSON과 `parse_tool_error`
+- `search_datasets`에 `view`(`summary` 기본, `full`) 추가. 실제 전체 색인 20건 응답 17.4KB → 9.2KB
+- 모든 도구 인자에 설명, 분류체계·접근 조건·스키마 이름 `enum`, `dataset_id` `pattern` 공개
+- 분류체계에 없는 필터 값은 0건 대신 `INVALID_FILTER`로 거부하고 허용 값을 안내
+- 도구 오류 본문을 `{"error": {code, message, retryable, next_action}}` JSON으로 통일
+- `KODFCError.code`·`detail` 추가(기존 메시지 형식 유지), 리소스 오류 분류를 코드 기반으로 변경
+- `get_schema` 설명에서 MCP 에이전트가 실행할 수 없는 CLI 안내를 지원 이름 목록으로 교체
+- `get_catalog_status`에 `contract_version` 추가, instructions·prompt에 페이지·오류 안내 추가
+- `poc_catalog_agent`가 `INVALID_FILTER`를 일치 0건으로 처리
+
 ### 2026-10-15 설계 리뷰 P0 수정
 
 - MCP `search_datasets`와 `repository search`에서 `limit`을 생략하면 20과 서버

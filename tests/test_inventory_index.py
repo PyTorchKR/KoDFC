@@ -19,6 +19,7 @@ import kodfc.inventory_index as index_module
 from kodfc.catalog import search_catalog
 from kodfc.errors import KODFCError
 from kodfc.inventory_index import IndexedCatalogService, InventoryIndexConfig, build_index
+from kodfc.mcp_contract import MCP_CONTRACT_VERSION, summarize_entry
 from kodfc.mcp_server import create_mcp_server
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 
@@ -275,14 +276,23 @@ def test_index_stdio_six_tools_resources_and_unchanged_file(
                 t.annotations and t.annotations.read_only_hint for t in listed.tools
             )
             result = await client.call_tool(
-                "search_datasets", {"query": "", "limit": 1, "offset": 1}
+                "search_datasets", {"query": "", "limit": 1, "offset": 1, "view": "full"}
             )
             assert result.structured_content == {
+                "contract_version": MCP_CONTRACT_VERSION,
+                "view": "full",
                 "items": [entries[1]],
                 "total": 2,
                 "offset": 1,
                 "limit": 1,
+                "next_offset": None,
+                "has_more": False,
             }
+            first = await client.call_tool("search_datasets", {"limit": 1})
+            assert first.structured_content is not None
+            assert first.structured_content["items"] == [summarize_entry(entries[0])]
+            assert first.structured_content["next_offset"] == 1
+            assert first.structured_content["has_more"] is True
             detail = await client.call_tool("get_dataset", {"dataset_id": entries[0]["dataset_id"]})
             assert detail.structured_content == entries[0]
             status = await client.call_tool("get_catalog_status", {})
