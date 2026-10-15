@@ -1,22 +1,22 @@
 """KODFC 카탈로그를 노출하는 로컬 읽기 전용 MCP 실험판."""
 
-from __future__ import annotations
-
+# 도구 인자 annotation이 설정값(max_results)을 담도록 지연 평가를 쓰지 않는다.
 import json
 import os
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ResourceError, ResourceNotFoundError
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from kodfc import __version__
 from kodfc.cli_parser import KoreanArgumentParser
 from kodfc.errors import KODFCError
 from kodfc.inventory_index import IndexedCatalogService, InventoryIndexConfig
-from kodfc.repository import DatasetCatalogService, RepositoryConfig
+from kodfc.repository import DEFAULT_RESULT_LIMIT, DatasetCatalogService, RepositoryConfig
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
@@ -45,6 +45,22 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
         version=__version__,
     )
 
+    # 범위는 스키마로 알리고, 범위 밖 값은 서비스가 INVALID_LIMIT·INVALID_OFFSET으로 거부한다.
+    limit_type = Annotated[
+        int | None,
+        Field(
+            description=(
+                f"반환할 최대 항목 수. 1~{config.max_results}, "
+                f"생략 시 {min(DEFAULT_RESULT_LIMIT, config.max_results)}"
+            ),
+            json_schema_extra={"minimum": 1, "maximum": config.max_results},
+        ),
+    ]
+    offset_type = Annotated[
+        int,
+        Field(description="건너뛸 항목 수(0 이상)", json_schema_extra={"minimum": 0}),
+    ]
+
     @server.tool(
         name="search_datasets",
         description=("검색어와 출처·모달리티·태스크·언어·접근 조건으로 데이터셋을 검색합니다."),
@@ -58,8 +74,8 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
         task: str | None = None,
         language: str | None = None,
         access_type: str | None = None,
-        offset: int = 0,
-        limit: int = 20,
+        offset: offset_type = 0,
+        limit: limit_type = None,
     ) -> dict[str, Any]:
         try:
             return service.search_datasets(

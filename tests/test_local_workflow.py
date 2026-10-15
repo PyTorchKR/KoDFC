@@ -5,7 +5,7 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -97,7 +97,10 @@ def test_concurrent_cancel_discards_result_and_live_worker_is_not_recovered(
         task = pool.submit(jobs.run, job_id, authorized=True)
         try:
             assert entered.wait(5)
-            assert jobs.cancel(job_id)["status"] == "cancel_requested"
+            cancelled = jobs.cancel(job_id)
+            assert cancelled["status"] == "cancel_requested"
+            assert cancelled["worker_active"] is True
+            assert jobs.status(job_id)["worker_active"] is True
             with pytest.raises(KODFCError, match="BUSY"):
                 jobs.retry(job_id)
             with pytest.raises(KODFCError, match="BUSY"):
@@ -287,3 +290,92 @@ def test_cpu_contract_through_cli_and_stdio(
     )
     assert result["job"]["status"] == "succeeded" and result["job"]["successful_cpu_results"] == 1
     assert result["job"]["llm_calls"] == 0 and result["raw_rows_sent_to_mcp"] == 0
+
+
+def _state(jobs: LocalWorkflow, job_id: str) -> dict[str, Any]:
+    return cast(dict[str, Any], json.loads((jobs.root / job_id / "state.json").read_text()))
+
+
+def _set_state(jobs: LocalWorkflow, job_id: str, status: str, *, events: int) -> None:
+    """실행 경로와 같은 잠금·저장으로 이벤트 수와 상태를 맞춘다."""
+    with jobs._lock(job_id, "state.lock"):
+        state = jobs._read(job_id)
+        state["events"] = [dict(state["events"][0]) for _ in range(events - 1)]
+        jobs._save(state, status, event="test_fixture")
+
+
+def test_cancel_retry_loop_stops_before_history_becomes_unreadable(tmp_path: Path) -> None:
+    jobs, job_id, _ = planned(tmp_path)
+    for _ in range(300):
+        assert jobs.cancel(job_id)["status"] == "cancelled"
+        try:
+            jobs.retry(job_id)
+        except KODFCError as error:
+            assert str(error).startswith("WORKFLOW_RETRY_LIMIT:")
+            break
+    else:
+        pytest.fail("cancel/retry 반복이 한도 없이 계속되었습니다.")
+    assert len(_state(jobs, job_id)["events"]) <= 500
+    assert jobs.status(job_id)["status"] == "cancelled"
+    assert jobs.cancel(job_id)["status"] == "cancelled"
+
+
+def test_last_permitted_retry_still_runs_to_a_readable_result(tmp_path: Path) -> None:
+    jobs, job_id, _ = planned(tmp_path)
+    _set_state(jobs, job_id, "failed", events=496)
+    assert jobs.retry(job_id)["status"] == "planned"
+    assert jobs.run(job_id, authorized=True)["status"] == "succeeded"
+    assert len(_state(jobs, job_id)["events"]) <= 500
+    assert jobs.status(job_id)["status"] == "succeeded"
+
+    (tmp_path / "other").mkdir()
+    other, other_id, _ = planned(tmp_path / "other")
+    _set_state(other, other_id, "failed", events=497)
+    before = _state(other, other_id)
+    with pytest.raises(KODFCError, match="RETRY_LIMIT"):
+        other.retry(other_id)
+    assert _state(other, other_id) == before
+
+
+@pytest.mark.parametrize("stale_status", ["running", "cancel_requested"])
+def test_cancel_finishes_job_whose_worker_is_gone(tmp_path: Path, stale_status: str) -> None:
+    jobs, job_id, _ = planned(tmp_path)
+    with jobs._lock(job_id, "state.lock"):
+        state = jobs._read(job_id)
+        state["attempt"] = 1
+        jobs._save(state, stale_status, event="local_processing_authorized")
+    status = jobs.status(job_id)
+    assert status["status"] == stale_status
+    assert status["worker_active"] is False
+
+    cancelled = jobs.cancel(job_id)
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["worker_active"] is False
+    assert _state(jobs, job_id)["events"][-1]["event"] == "worker_lost_cancelled"
+    assert not list((jobs.root / job_id).glob("profile-attempt-*.json"))
+    assert jobs.retry(job_id)["status"] == "planned"
+    assert jobs.run(job_id, authorized=True)["attempt"] == 2
+
+
+def test_status_never_reads_a_half_replaced_state(tmp_path: Path) -> None:
+    jobs, job_id, _ = planned(tmp_path)
+    stop = threading.Event()
+
+    def rewrite() -> int:
+        writes = 0
+        while not stop.is_set():
+            with jobs._lock(job_id, "state.lock"):
+                state = jobs._read(job_id)
+                state["events"] = state["events"][:1]
+                jobs._save(state, "planned", event="test_rewrite")
+            writes += 1
+        return writes
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        writer = pool.submit(rewrite)
+        try:
+            for _ in range(300):
+                assert jobs.status(job_id)["status"] == "planned"
+        finally:
+            stop.set()
+        assert writer.result() > 0

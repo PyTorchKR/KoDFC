@@ -29,6 +29,7 @@ from kodfc.repository import (
     RepositoryConfig,
     _normalize_sources_document,
     _normalize_taxonomy_document,
+    effective_result_limit,
 )
 from kodfc.schema_store import available_schemas, load_schema
 from kodfc.secure_io import read_repository_file, secure_open_flags, stat_identity
@@ -324,8 +325,9 @@ class IndexedCatalogService:
         language: str | None = None,
         access_type: str | None = None,
         offset: int = 0,
-        limit: int = 20,
+        limit: int | None = None,
     ) -> dict[str, Any]:
+        limit = effective_result_limit(limit, self.config.max_results)
         if query is not None and len(query) > MAX_QUERY_LENGTH:
             raise KODFCError(f"INVALID_QUERY: query는 {MAX_QUERY_LENGTH}자를 초과할 수 없습니다.")
         if offset < 0:

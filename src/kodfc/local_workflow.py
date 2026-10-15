@@ -8,8 +8,9 @@ import json
 import os
 import re
 import stat
+import time
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,15 @@ from kodfc.profilers import ProfileConfig
 from kodfc.secure_io import read_repository_file
 
 _STATES = {"planned", "running", "cancel_requested", "cancelled", "failed", "succeeded"}
+_ACTIVE_STATES = {"running", "cancel_requested"}
+_MAX_EVENTS = 500
+_MAX_ATTEMPTS = 100
+# 실행 한 번은 시작·취소 요청·종료 기록으로 이벤트를 최대 3개 남긴다. 새 주기를 열기 전에
+# 이만큼의 여유를 확인해, 저장한 기록이 읽기 상한(_MAX_EVENTS)을 넘지 않게 한다.
+_RUN_EVENTS = 3
+# 상태 확인이 worker 잠금을 잠깐 잡은 순간과 겹쳐도 바로 BUSY로 판정하지 않는다.
+_NONBLOCKING_LOCK_ATTEMPTS = 5
+_NONBLOCKING_LOCK_DELAY_SECONDS = 0.02
 
 
 def _now() -> str:
@@ -62,7 +72,14 @@ class LocalWorkflow:
         return directory
 
     @contextmanager
-    def _lock(self, job_id: str, name: str, *, blocking: bool = True) -> Iterator[Path]:
+    def _lock(
+        self,
+        job_id: str,
+        name: str,
+        *,
+        blocking: bool = True,
+        attempts: int = _NONBLOCKING_LOCK_ATTEMPTS,
+    ) -> Iterator[Path]:
         directory = self._directory(job_id)
         descriptor = -1
         try:
@@ -74,7 +91,10 @@ class LocalWorkflow:
             status = os.fstat(descriptor)
             if not stat.S_ISREG(status.st_mode) or status.st_nlink != 1:
                 raise OSError
-            fcntl.flock(descriptor, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            if blocking:
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            else:
+                _flock_nonblocking(descriptor, attempts=attempts)
         except OSError:
             if descriptor >= 0:
                 os.close(descriptor)
@@ -86,6 +106,36 @@ class LocalWorkflow:
         finally:
             fcntl.flock(descriptor, fcntl.LOCK_UN)
             os.close(descriptor)
+
+    @contextmanager
+    def _worker_idle(
+        self, job_id: str, *, attempts: int = _NONBLOCKING_LOCK_ATTEMPTS
+    ) -> Iterator[bool]:
+        """worker 잠금을 잡았으면 True를 주고 블록이 끝날 때까지 유지한다.
+
+        잠금을 잡을 수 없으면 살아 있는 worker가 있다고 보고 False를 준다.
+        잠금 파일을 안전하게 열 수 없는 경우도 보수적으로 False다.
+        """
+        with ExitStack() as stack:
+            idle = True
+            try:
+                stack.enter_context(
+                    self._lock(job_id, "worker.lock", blocking=False, attempts=attempts)
+                )
+            except KODFCError as error:
+                if not str(error).startswith("WORKFLOW_BUSY:"):
+                    raise
+                idle = False
+            yield idle
+
+    @staticmethod
+    def _ensure_capacity(state: dict[str, Any], events_needed: int) -> None:
+        """새 실행 주기를 열 여유가 없으면 기록을 바꾸지 않고 거부한다."""
+        if state["attempt"] >= _MAX_ATTEMPTS or len(state["events"]) + events_needed > _MAX_EVENTS:
+            raise KODFCError(
+                "WORKFLOW_RETRY_LIMIT: 작업 기록 한도에 도달했습니다. "
+                "새 계약으로 작업을 계획해야 합니다."
+            )
 
     def _read(self, job_id: str) -> dict[str, Any]:
         _, raw, error = read_repository_file(
@@ -102,9 +152,9 @@ class LocalWorkflow:
                 or state.get("status") not in _STATES
                 or state.get("action") not in {"profile", "cpu_baseline"}
                 or type(state.get("attempt")) is not int
-                or not 0 <= state["attempt"] <= 100
+                or not 0 <= state["attempt"] <= _MAX_ATTEMPTS
                 or not isinstance(state.get("events"), list)
-                or len(state["events"]) > 500
+                or len(state["events"]) > _MAX_EVENTS
             ):
                 raise ValueError
             LocalInputContract.from_document(state["contract"])
@@ -117,6 +167,12 @@ class LocalWorkflow:
             ) from None
 
     def _save(self, state: dict[str, Any], status: str, *, event: str) -> None:
+        if len(state["events"]) >= _MAX_EVENTS:
+            # _ensure_capacity가 지키는 불변식이다. 읽을 수 없는 기록을 쓰지 않는다.
+            raise KODFCError(
+                "WORKFLOW_RETRY_LIMIT: 작업 기록 한도에 도달했습니다. "
+                "새 계약으로 작업을 계획해야 합니다."
+            )
         state["status"] = status
         state["updated_at"] = _now()
         state["events"].append(
@@ -134,9 +190,10 @@ class LocalWorkflow:
         )
 
     @staticmethod
-    def _summary(state: dict[str, Any]) -> dict[str, Any]:
+    def _summary(state: dict[str, Any], *, worker_active: bool = False) -> dict[str, Any]:
         return {
             **{key: state[key] for key in ("job_id", "status", "action", "attempt", "updated_at")},
+            "worker_active": worker_active,
             "result_available_locally": state["status"] == "succeeded",
             "fitness": "not_assessed",
             "network_requests": 0,
@@ -200,17 +257,34 @@ class LocalWorkflow:
         return self._summary(state)
 
     def status(self, job_id: str) -> dict[str, Any]:
-        """경로·원문·상세 결과를 제외한 상태만 반환한다."""
-        return self._summary(self._read(job_id))
+        """경로·원문·상세 결과를 제외한 상태와 worker 생존 여부를 반환한다.
 
-    def cancel(self, job_id: str) -> dict[str, Any]:
-        """계획을 취소하거나 진행 중인 결과의 게시를 취소 요청한다."""
+        저장 중인 기록을 읽지 않도록 상태 잠금 아래에서 읽는다.
+        """
         with self._lock(job_id, "state.lock"):
             state = self._read(job_id)
-            if state["status"] in {"planned", "running"}:
-                target = "cancel_requested" if state["status"] == "running" else "cancelled"
-                self._save(state, target, event="cancel_requested")
-            return self._summary(state)
+        worker_active = False
+        if state["status"] in _ACTIVE_STATES:
+            with self._worker_idle(job_id, attempts=1) as idle:
+                worker_active = not idle
+        return self._summary(state, worker_active=worker_active)
+
+    def cancel(self, job_id: str) -> dict[str, Any]:
+        """계획을 취소하거나 진행 중인 결과의 게시를 취소 요청한다.
+
+        진행 중으로 기록됐지만 worker 잠금이 비어 있으면 worker가 사라진 것이므로
+        결과 없이 바로 cancelled로 종결한다.
+        """
+        with self._worker_idle(job_id) as idle, self._lock(job_id, "state.lock"):
+            state = self._read(job_id)
+            if state["status"] == "planned":
+                self._save(state, "cancelled", event="cancel_requested")
+            elif state["status"] in _ACTIVE_STATES and idle:
+                self._save(state, "cancelled", event="worker_lost_cancelled")
+            elif state["status"] == "running":
+                self._save(state, "cancel_requested", event="cancel_requested")
+            worker_active = state["status"] in _ACTIVE_STATES and not idle
+            return self._summary(state, worker_active=worker_active)
 
     def retry(self, job_id: str) -> dict[str, Any]:
         """종료/실패 작업만 다시 계획한다. 살아 있는 worker의 잠금은 회수하지 않는다."""
@@ -218,8 +292,8 @@ class LocalWorkflow:
             state = self._read(job_id)
             if state["status"] not in {"failed", "cancelled", "running", "cancel_requested"}:
                 raise KODFCError("WORKFLOW_RETRY_INVALID: 재시도할 상태가 아닙니다.")
-            if state["attempt"] >= 100:
-                raise KODFCError("WORKFLOW_RETRY_LIMIT: 새 계약으로 작업을 계획해야 합니다.")
+            # 재계획 1개와 이어질 실행 한 번의 기록이 모두 들어가야 한다.
+            self._ensure_capacity(state, 1 + _RUN_EVENTS)
             event = (
                 "worker_lost_recovered"
                 if state["status"] in {"running", "cancel_requested"}
@@ -237,6 +311,7 @@ class LocalWorkflow:
                 state = self._read(job_id)
                 if state["status"] != "planned":
                     raise KODFCError("WORKFLOW_NOT_READY: 먼저 계획하거나 재시도해야 합니다.")
+                self._ensure_capacity(state, _RUN_EVENTS)
                 state["attempt"] += 1
                 self._save(state, "running", event="local_processing_authorized")
             try:
@@ -280,3 +355,15 @@ class LocalWorkflow:
                     target = "cancelled" if state["status"] == "cancel_requested" else "failed"
                     self._save(state, target, event="local_processing_failed")
             return self._summary(state)
+
+
+def _flock_nonblocking(descriptor: int, *, attempts: int) -> None:
+    """비차단 배타 잠금을 짧게 몇 번 시도한다. 끝내 못 잡으면 BlockingIOError를 낸다."""
+    for remaining in range(max(attempts, 1) - 1, -1, -1):
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if remaining == 0:
+                raise
+            time.sleep(_NONBLOCKING_LOCK_DELAY_SECONDS)

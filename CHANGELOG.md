@@ -4,6 +4,23 @@
 
 ## 0.1.0 - 개발 중
 
+### 2026-10-15 설계 리뷰 P0 수정
+
+- MCP `search_datasets`와 `repository search`에서 `limit`을 생략하면 20과 서버
+  `--max-results` 중 작은 값을 사용. 이전에는 `--max-results`가 20 미만이면 인자 없는 검색이
+  항상 `INVALID_LIMIT`으로 실패
+- `search_datasets` 입력 스키마에 `limit`·`offset`의 설명과 `minimum`·`maximum`을 서버 설정에
+  맞춰 공개. 범위 밖 값의 오류 코드는 그대로 유지
+- MCP 서버가 직접 쓰는 `pydantic`을 의존성에 명시(`uv.lock`은 해당 2줄만 변경)
+- workflow 이벤트가 읽기 상한 500개를 넘어 작업이 영구히 `WORKFLOW_STATE_INVALID`가 되던
+  문제 수정. `retry`·`run`이 새 주기 전에 여유를 확인하고 `WORKFLOW_RETRY_LIMIT`으로 거부
+- worker가 사라진 `running`·`cancel_requested` 작업을 `cancel`이 `cancelled`로 종결하고,
+  `status`·`cancel` 출력에 `worker_active` 추가
+- `status`가 상태 잠금 없이 읽어 동시 저장 중 손상으로 오판하던 문제 수정
+- 비차단 worker 잠금이 상태 확인과 순간적으로 겹쳐도 바로 `WORKFLOW_BUSY`가 되지 않도록
+  짧게 재시도
+- 회귀 테스트 8개 추가. 기존 코드에서는 모두 실패함을 확인
+
 ### 2026-10-14 로컬 입력 계약과 기존 AIHub 결과 통합
 
 - 별도 `local-input` 스키마와 명시적 로컬 처리 권한·출처·파일 지문 검사 추가

@@ -346,3 +346,26 @@ def test_mcp_stdio_subprocess_smoke(repository_root: Path) -> None:
 
 def _content_text(content: list[Any]) -> str:
     return " ".join(getattr(item, "text", "") for item in content)
+
+
+def test_search_default_limit_and_schema_follow_max_results(repository_root: Path) -> None:
+    async def scenario() -> None:
+        config = RepositoryConfig(repository_root=repository_root, max_results=5)
+        async with Client(create_mcp_server(config)) as client:
+            listed = await client.list_tools()
+            search = next(tool for tool in listed.tools if tool.name == "search_datasets")
+            properties = search.input_schema["properties"]
+            assert properties["limit"]["minimum"] == 1
+            assert properties["limit"]["maximum"] == 5
+            assert properties["offset"]["minimum"] == 0
+
+            default = await client.call_tool("search_datasets", {})
+            assert not default.is_error
+            assert default.structured_content is not None
+            assert default.structured_content["limit"] == 5
+
+            too_many = await client.call_tool("search_datasets", {"limit": 6})
+            assert too_many.is_error
+            assert "INVALID_LIMIT" in _content_text(too_many.content)
+
+    asyncio.run(scenario())

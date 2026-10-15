@@ -244,6 +244,7 @@ def test_index_input_limits_and_read_only_database(repository_root: Path) -> Non
     with service._connect() as db, pytest.raises(sqlite3.OperationalError):
         db.execute("DELETE FROM datasets")
     assert service.search_datasets(limit=2)["total"] == 2
+    assert service.search_datasets()["limit"] == 2
     assert service.search_datasets(offset=2**100, limit=2) == {
         "items": [],
         "total": 2,

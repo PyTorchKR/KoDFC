@@ -32,6 +32,7 @@ classifiers = [
 dependencies = [
   "jsonschema[format]>=4.23,<5",
   "mcp>=2,<3",
+  "pydantic>=2.11,<3",
   "PyYAML>=6.0.2,<7",
 ]
 

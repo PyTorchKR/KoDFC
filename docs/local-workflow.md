@@ -60,11 +60,18 @@ uv run kodfc workflow retry --job-root /private/path/jobs --job-id JOB_ID
 
 실패·취소 작업은 `retry`로 다시 계획한 뒤 새로 실행한다. worker 잠금을 확보해야 재시도할
 수 있으므로 살아 있는 작업과 중복 실행하지 않는다. 프로세스가 사라진 `running` 상태도
-같은 잠금으로 복구한다. 최대 100회 이후에는 새 계약과 계획을 만든다. 자동 재시도·스케줄러는 없다.
+같은 잠금으로 복구한다. 실행은 최대 100회이며, 작업 기록은 이벤트 500개를 넘지 않는다.
+새 실행 주기를 열 여유(재시도 4개, 실행 3개)가 없으면 기록을 바꾸지 않고
+`WORKFLOW_RETRY_LIMIT`으로 거부하므로 새 계약과 계획을 만든다. 취소·재시도만 반복해도
+같은 한도가 적용된다. 자동 재시도·스케줄러는 없다.
 잠금은 POSIX `flock`을 사용하며 이번 로컬 검증 환경은 macOS다.
 
 상태는 `planned → running → succeeded/failed`이며 취소 시 `cancel_requested → cancelled`로
-전환한다. 비공개 `state.json`에는 계약·이력과 결과 지문을 보존한다. 상태 출력에는 경로·원문·
+전환한다. 상태 출력의 `worker_active`는 `running`·`cancel_requested` 작업의 worker 잠금이
+실제로 잡혀 있는지 나타낸다. `false`이면 worker가 사라진 것이므로 `cancel`은 결과 없이 바로
+`cancelled`로 종결하고(`worker_lost_cancelled`), `retry`는 다시 계획한다. `status`는 상태 잠금
+아래에서 읽으므로 다른 프로세스가 기록을 저장하는 중에도 손상으로 오판하지 않는다.
+비공개 `state.json`에는 계약·이력과 결과 지문을 보존한다. 상태 출력에는 경로·원문·
 예외 문자열을 넣지 않는다. 실패 원인은 원문 유출을 막기 위해 일반화하며 결과 파일을
 사람이 검토하기 전 공개하거나 Fitness Card의 검토 상태를 승격하지 않는다.
 

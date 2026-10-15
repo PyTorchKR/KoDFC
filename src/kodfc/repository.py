@@ -220,6 +220,15 @@ class RepositoryAuditReport:
         }
 
 
+def effective_result_limit(limit: int | None, max_results: int) -> int:
+    """생략한 limit을 서버 상한 안의 기본값으로 바꾼다.
+
+    명시한 값은 그대로 돌려줘 호출자가 ``INVALID_LIMIT``으로 검증하게 한다.
+    """
+
+    return min(DEFAULT_RESULT_LIMIT, max_results) if limit is None else limit
+
+
 class DatasetCatalogService:
     """검증된 카탈로그 스냅샷과 연결 카드를 읽기 전용으로 제공한다."""
 
@@ -350,10 +359,11 @@ class DatasetCatalogService:
         language: str | None = None,
         access_type: str | None = None,
         offset: int = 0,
-        limit: int = DEFAULT_RESULT_LIMIT,
+        limit: int | None = None,
     ) -> dict[str, Any]:
         """조건에 맞는 데이터셋을 안정적인 카탈로그 순서로 검색한다."""
 
+        limit = effective_result_limit(limit, self.config.max_results)
         if query is not None and len(query) > MAX_QUERY_LENGTH:
             raise KODFCError(f"INVALID_QUERY: query는 {MAX_QUERY_LENGTH}자를 초과할 수 없습니다.")
         if offset < 0:

@@ -396,3 +396,8 @@ def test_repository_api_rejects_card_with_unsafe_local_artifact_reference(
     status = service.get_catalog_status()
     assert not status["is_valid"]
     assert status["valid_card_count"] == 0
+
+
+def test_search_default_limit_never_exceeds_max_results(repository_root: Path) -> None:
+    assert _service(repository_root, max_results=1).search_datasets()["limit"] == 1
+    assert _service(repository_root, max_results=50).search_datasets()["limit"] == 20

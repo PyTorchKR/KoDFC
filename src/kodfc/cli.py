@@ -292,7 +292,7 @@ def _repository_search(args: argparse.Namespace) -> int:
         language=cast(str | None, args.language),
         access_type=cast(str | None, args.access_type),
         offset=cast(int, args.offset),
-        limit=cast(int, args.limit),
+        limit=cast(int | None, args.limit),
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
@@ -679,7 +679,11 @@ def _build_parser() -> argparse.ArgumentParser:
     repository_search.add_argument("--language", help="BCP 47 언어 태그")
     repository_search.add_argument("--access-type", help="접근 조건")
     repository_search.add_argument("--offset", type=int, default=0)
-    repository_search.add_argument("--limit", type=int, default=20)
+    repository_search.add_argument(
+        "--limit",
+        type=int,
+        help="결과 수(생략 시 20과 --max-results 중 작은 값)",
+    )
     repository_search.add_argument("--max-results", type=int, default=50)
     repository_search.set_defaults(handler=_repository_search)
 

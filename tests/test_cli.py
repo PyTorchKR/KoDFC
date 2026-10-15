@@ -510,3 +510,22 @@ def test_out_of_range_max_results_is_a_usage_error_without_traceback(
     assert result == 2
     assert "INVALID_MAX_RESULTS" in output.err
     assert str(repository_root) not in output.err
+
+
+def test_repository_search_default_limit_follows_max_results(
+    repository_root: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = main(
+        [
+            "repository",
+            "search",
+            "--repository-root",
+            str(repository_root),
+            "--max-results",
+            "1",
+        ]
+    )
+
+    assert result == 0
+    assert json.loads(capsys.readouterr().out)["limit"] == 1

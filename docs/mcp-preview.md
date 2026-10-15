@@ -180,9 +180,11 @@ uv run --offline python -B data/inventory/2026-10-14/f12-host-after-f02/after_f0
 | `get_schema` | 이름으로 KODFC v0.1 JSON Schema 조회 |
 | `get_taxonomy` | 제공처와 도메인·모달리티·태스크 분류체계 조회 |
 
-검색은 기본 20개를 반환하며 서버 설정의 최대 결과 수를 넘을 수 없습니다. 최대 결과 수는
-`kodfc mcp serve`(또는 `kodfc-mcp`)의 `--max-results` 옵션으로 지정하며, 기본값은 50개이고
-1 이상 100 이하에서만 설정할 수 있습니다.
+검색은 `limit`을 생략하면 20개와 서버 최대 결과 수 중 작은 값만큼 반환하며, 지정한 `limit`은
+서버 최대 결과 수를 넘을 수 없습니다. 최대 결과 수는 `kodfc mcp serve`(또는 `kodfc-mcp`)의
+`--max-results` 옵션으로 지정하며, 기본값은 50개이고 1 이상 100 이하에서만 설정할 수 있습니다.
+`search_datasets`의 입력 스키마는 `limit`의 `minimum`·`maximum`과 `offset`의 `minimum`을
+서버 설정에 맞춰 알립니다. 범위 밖 값은 `INVALID_LIMIT`·`INVALID_OFFSET`으로 거부합니다.
 
 ## Resources와 Prompt
 
