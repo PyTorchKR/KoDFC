@@ -44,7 +44,7 @@ AI Hub API 형식은 공식 Shell 안내와 커뮤니티 명세
 |---|---|---|
 | 공공데이터포털 | 검색 API의 인증·필터·행 필드 이름(공개 Swagger), 상세 JSON의 키(실제 문서 1건) | 자동 변환 API Swagger의 경로 형식(`/{id}/v1/uddi:…`)과 자료 응답의 `data`·`totalCount`, 활용신청이 안 된 경우의 응답 상태 |
 | AI Hub | 경로, 헤더, 메타데이터 API의 응답 포장, `/info`가 502·503과 함께 본문을 주는 동작, tar 조각 이름(`.part<바이트 위치>`) (AIHub4All 기록) | 목록·파일 구조 텍스트의 줄 형식, 승인이 안 된 내려받기의 응답 |
-| KOSIS | 요청 인자와 통합검색 응답 필드(공식 개발가이드) | `getMeta`의 `type` 값과 필드, 분류 단계 수 계산, 오류 코드 |
+| KOSIS | 통합검색·통계자료의 요청 인자와 응답 필드, `getMeta`의 `type` 값(TBL·PRD·ITM 등)과 `TBL_NM`, 수록주기 값(Y·H·Q·M·D·IR) (공식 개발가이드) | `getMeta`의 PRD·ITM 응답 필드, 분류 단계 수 계산, 오류 코드와 오류 응답 모양 |
 | Hugging Face | 사용하는 `huggingface_hub` 1.33의 업로드 함수 시그니처 | gated 자료의 응답 상태, CDN 리다이렉트 호스트(`*.hf.co` 밖이면 차단됨), 실제 업로드 |
 
 ### 실제 호출 확인 절차
