@@ -31,6 +31,7 @@ HUB_URL: Final[str] = "https://huggingface.co"
 _REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?$")
 _REVISION = re.compile(r"^[0-9a-f]{40}$")
 _MAX_FILES_PER_CALL: Final[int] = 200
+_MAX_SEARCH_WINDOW: Final[int] = 500
 _DEFAULT_FILE_NAMES: Final[tuple[str, ...]] = ("README.md",)
 
 
@@ -45,6 +46,11 @@ class HuggingFaceProvider:
 
     def search(self, query: str, *, limit: int, offset: int) -> SearchResult:
         cleaned = validate_query(query, limit=limit, offset=offset)
+        if offset + limit > _MAX_SEARCH_WINDOW:
+            raise KODFCError(
+                f"INVALID_OFFSET: Hugging Face 검색은 앞에서 {_MAX_SEARCH_WINDOW}건까지만 봅니다. "
+                "검색어를 좁히세요."
+            )
         # Hub 목록 API는 offset이 없어 앞에서부터 받아 잘라 낸다.
         url = f"{HUB_URL}/api/datasets"
         response = self._client.get(

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import urllib.error
@@ -129,7 +130,7 @@ class HttpClient:
         response = self._open(_with_params(url, params), headers or {})
         try:
             body = response.read(max_bytes + 1)
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             raise _unavailable(url) from error
         finally:
             response.close()
@@ -175,7 +176,7 @@ class HttpClient:
             raise KODFCError(
                 "DOWNLOAD_TARGET_EXISTS: 같은 이름의 파일이 이미 있습니다. 덮어쓰지 않습니다."
             ) from error
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             raise _unavailable(url) from error
         finally:
             response.close()
@@ -188,7 +189,7 @@ class HttpClient:
             self._check_url(current)
             try:
                 response = self._opener(HttpRequest(current, current_headers, self._timeout))
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, http.client.HTTPException) as error:
                 raise _unavailable(current) from error
             location = response.headers.get("location")
             if response.status not in {301, 302, 303, 307, 308} or not location:

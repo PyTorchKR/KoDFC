@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
@@ -29,9 +30,12 @@ from kodfc.secrets import SecretStore
 
 BASE_URL: Final[str] = "https://kosis.kr/openapi"
 USE_GUIDE_URL: Final[str] = "https://stat.kosis.kr/nsistN/kosisUseGuide.do"
-_LICENSE_TEXT: Final[str] = (
-    "KOSIS 통계정보 이용지침 적용(출처 표시). 통계표별 예외는 원문 확인 필요"
+_ACCESS_NOTE: Final[str] = (
+    "KOSIS 공유서비스 인증키로 통계표 수치를 조회합니다. 이용조건은 KOSIS 통계정보 이용지침과 "
+    "통계표별 안내를 원문에서 확인하세요(이 도구는 조건을 판정하지 않습니다)."
 )
+_PERIOD_TYPE = re.compile(r"^[A-Z]{1,2}$")
+_MAX_RESPONSE_BYTES: Final[int] = 64 * 1024 * 1024
 _DEFAULT_PERIODS: Final[int] = 12
 _MAX_PERIODS: Final[int] = 600
 _COLUMN_ORDER: Final[tuple[str, ...]] = (
@@ -86,10 +90,9 @@ class KosisProvider:
             dataset_id=dataset_id,
             title=title or dataset_id,
             url=_table_url(org_id, table_id),
-            license_text=_LICENSE_TEXT,
             license_url=USE_GUIDE_URL,
             access_type="api_key",
-            access_note="KOSIS 공유서비스 인증키로 통계표 수치를 조회합니다.",
+            access_note=_ACCESS_NOTE,
             formats=("csv",),
             languages=("ko",),
             modalities=("tabular",),
@@ -126,6 +129,8 @@ class KosisProvider:
         periods = _periods(options.get("periods"))
         meta = {"method": "getMeta", "orgId": org_id, "tblId": table_id}
         period_type = options.get("prd_se") or self._default_period_type(meta)
+        if not _PERIOD_TYPE.match(period_type):
+            raise KODFCError("INVALID_OPTION: prd_se는 영문 대문자 1~2자입니다(예: M, Q, Y).")
         levels = self._classification_levels(meta)
         params = {
             "method": "getList",
@@ -137,11 +142,15 @@ class KosisProvider:
             "jsonVD": "Y",
         }
         params.update({f"objL{index}": "ALL" for index in range(1, levels + 1)})
-        rows = self._call("/Param/statisticsParameterData.do", params, max_bytes=max_bytes)
+        rows = self._call(
+            "/Param/statisticsParameterData.do",
+            params,
+            max_bytes=min(max_bytes, _MAX_RESPONSE_BYTES),
+        )
         payload = _rows_to_csv(rows)
         if len(payload) > max_bytes:
             raise KODFCError("DOWNLOAD_TOO_LARGE: KOSIS 결과가 내려받기 상한을 넘습니다.")
-        name = f"{safe_segment(table_id)}-{period_type}-latest{periods}.csv"
+        name = safe_segment(f"{table_id}-{period_type}-latest{periods}.csv")
         target = destination / name
         try:
             with target.open("xb") as handle:
@@ -150,6 +159,8 @@ class KosisProvider:
             raise KODFCError(
                 "DOWNLOAD_TARGET_EXISTS: 같은 조건으로 받은 파일이 이미 있습니다."
             ) from error
+        except OSError as error:
+            raise KODFCError("WORKSPACE_UNAVAILABLE: 받은 자료를 저장할 수 없습니다.") from error
         return [SavedFile(name, len(payload), hashlib.sha256(payload).hexdigest())]
 
     def _default_period_type(self, meta: Mapping[str, str]) -> str:
@@ -221,9 +232,9 @@ class KosisProvider:
             url=first_text(row, "LINK_URL", "TBL_VIEW_URL") or _table_url(org_id, table_id),
             description=first_text(row, "CONTENTS", "STAT_NM"),
             organization=first_text(row, "ORG_NM"),
-            license_text=_LICENSE_TEXT,
             license_url=USE_GUIDE_URL,
             access_type="api_key",
+            access_note=_ACCESS_NOTE,
             formats=("csv",),
             languages=("ko",),
             modalities=("tabular",),

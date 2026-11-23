@@ -104,6 +104,27 @@ def test_kosis_search_get_and_download_csv(tmp_path: Path) -> None:
     assert text.splitlines()[2] == "2025,서울,인구,명,11"
 
 
+def test_kosis_rejects_unsafe_period_type_and_does_not_declare_a_license(tmp_path: Path) -> None:
+    provider = KosisProvider(
+        _store(tmp_path, KOSIS_API_KEY="KOSIS-KEY"),
+        HttpClient(["kosis.kr"], opener=FakeOpener(_kosis_handler)),
+    )
+    with pytest.raises(KODFCError, match="INVALID_OPTION"):
+        provider.download(
+            "101:DT_SYN_001", [], tmp_path, max_bytes=10_000, options={"prd_se": "x/../../y"}
+        )
+    assert list(tmp_path.glob("*.csv")) == []
+    detail = provider.get("101:DT_SYN_001")
+    assert detail.license_text is None and detail.license_url is not None
+    assert detail.to_dict()["license_basis"] == "unknown"
+
+
+def test_aihub_file_tree_ignores_malformed_sizes() -> None:
+    assert parse_file_tree("a.zip | 1.2.3 MB | 10\nb.zip | . GB | 11\nc.zip | 3 KB | 12") == [
+        parse_file_tree("c.zip | 3 KB | 12")[0]
+    ]
+
+
 def test_kosis_errors_are_mapped_without_leaking_key(tmp_path: Path) -> None:
     def handler(request: HttpRequest) -> FakeResponse:
         return json_response({"err": "31", "errMsg": "조회결과 초과"})

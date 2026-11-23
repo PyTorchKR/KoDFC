@@ -42,7 +42,7 @@ _POLICY_NOTE: Final[str] = (
 )
 _LIST_LINE = re.compile(r"^\s*(\d{1,9})\s*,\s*(\S.*?)\s*$")
 _FILE_LINE = re.compile(
-    r"^(?P<name>.*?)\s*\|\s*(?P<size>[\d.]+)\s*(?P<unit>[KMGT]?B)\s*\|\s*(?P<key>\d+)\s*$"
+    r"^(?P<name>.*?)\s*\|\s*(?P<size>\d+(?:\.\d+)?)\s*(?P<unit>[KMGT]?B)\s*\|\s*(?P<key>\d+)\s*$"
 )
 _TREE_PREFIX = re.compile(r"^[\s│├└─|+\-`]+")
 _PART_SUFFIX = re.compile(r"^(?P<base>.+)\.part(?P<index>\d+)$")

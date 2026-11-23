@@ -93,13 +93,10 @@ class DataGoKrProvider:
             organization=organization,
             license_text=license_value,
             license_url=license_value if (license_value or "").startswith("https://") else None,
-            access_type="open" if kind == "fileData" else "api_key",
-            access_note=(
-                "파일데이터는 포털에서 바로 받을 수 있습니다."
-                if kind == "fileData"
-                else "오픈API는 포털에서 활용신청 후 인증키로 "
-                "호출합니다. 이 도구는 개별 API를 대신 호출하지 않습니다."
+            access_type=(
+                "approval_required" if kind == "openapi" else "open" if files else "unknown"
             ),
+            access_note=_access_note(kind, bool(files)),
             formats=tuple(dict.fromkeys(f.format for f in files if f.format)),
             languages=("ko",),
             keywords=split_values(document.get("keywords")),
@@ -179,6 +176,17 @@ class DataGoKrProvider:
             updated_at=first_text(row, "updated_at", "updt_dt", "modified_date"),
             provider_metadata={"row": dict(row)},
         )
+
+
+def _access_note(kind: str, has_files: bool) -> str:
+    if kind == "openapi":
+        return (
+            "오픈API는 포털에서 활용신청 후 인증키로 호출합니다. 이 도구는 개별 API를 대신 "
+            "호출하지 않습니다."
+        )
+    if has_files:
+        return "포털이 파일 주소를 공개한 파일데이터입니다."
+    return "파일 주소가 공개되어 있지 않습니다. 포털 상세 페이지에서 제공 방식을 확인하세요."
 
 
 def _distribution_entries(document: Mapping[str, Any]) -> list[dict[str, Any]]:

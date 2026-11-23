@@ -162,8 +162,11 @@ def validate_query(query: str, *, limit: int, offset: int) -> str:
 def safe_segment(value: str, *, fallback: str = "item") -> str:
     """제공처가 준 이름을 폴더·파일 이름 한 조각으로 바꾼다(경로 구분자·점 조작 제거)."""
 
-    cleaned = _SAFE_SEGMENT.sub("_", value).strip("._")
-    return cleaned[:120] or fallback
+    cleaned = _SAFE_SEGMENT.sub("_", value).strip("._")[:120]
+    # 파일 이름 한 조각은 대부분의 파일시스템에서 255바이트까지다(한글은 글자당 3바이트).
+    while len(cleaned.encode("utf-8")) > 200:
+        cleaned = cleaned[:-1]
+    return cleaned.strip("._") or fallback
 
 
 def safe_relative_path(value: str) -> str:
