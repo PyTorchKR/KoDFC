@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-import kodfc.git_evidence as git_evidence_module
-from kodfc.git_evidence import LocalGitEvidence
+import kodfc.program.git_evidence as git_evidence_module
+from kodfc.program.git_evidence import LocalGitEvidence
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 

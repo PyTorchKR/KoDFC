@@ -11,8 +11,8 @@ from typing import Any, cast
 import pytest
 import yaml
 
-from kodfc.acceptance import AcceptanceDecision
-from kodfc.execution_evidence import (
+from kodfc.program.acceptance import AcceptanceDecision
+from kodfc.program.execution_evidence import (
     _large_profile_resource_usage_within_limits,
     _profile_aggregate_sha256,
 )

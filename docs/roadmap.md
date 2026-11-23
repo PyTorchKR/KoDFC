@@ -49,7 +49,7 @@ KODFC의 계획은 성격이 다른 세 층으로 나뉩니다. 문서마다 어
 
 수량보다 근거와 검토 품질을 우선합니다. 수량을 충족해도 사람 검토, 실제 분석 또는 재현 증거가
 빠지면 해당 gate는 수락하지 않습니다. 월별 수치와 최종 목표는 코드의
-[`kodfc.roadmap_plan`](../src/kodfc/roadmap_plan.py)과 같아야 합니다.
+[`kodfc.program.roadmap_plan`](../src/kodfc/program/roadmap_plan.py)과 같아야 합니다.
 
 ## 3. 운영 규칙
 
@@ -365,7 +365,7 @@ GPU 작업은 제공하지 않습니다. resources와 정적 `plan_dataset_selec
 ## 8. 로드맵을 바꾸는 방법
 
 - 월, 누적 최소 수량, 최종 목표를 바꾸면 이 문서와
-  [`src/kodfc/roadmap_plan.py`](../src/kodfc/roadmap_plan.py)를 같은 PR에서 고칩니다.
+  [`src/kodfc/program/roadmap_plan.py`](../src/kodfc/program/roadmap_plan.py)를 같은 PR에서 고칩니다.
 - 수락 기준 변경은 결정 근거(6절 항목 번호)와 함께 PR로 제안하고, [변경 기록](../CHANGELOG.md)에
   남깁니다.
 - 상태 변화는 이 문서가 아니라 [구현 상태](roadmap-status.md)에 날짜·commit·명령 결과와 함께

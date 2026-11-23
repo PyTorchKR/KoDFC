@@ -10,10 +10,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kodfc.acceptance import AcceptanceDecision
 from kodfc.catalog import load_catalog
 from kodfc.cli import main
 from kodfc.identities import looks_automated_identity
+from kodfc.program.acceptance import AcceptanceDecision
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -253,7 +253,7 @@ def test_repository_audit_rejects_acceptance_record_fifo_without_writer(
     program = (
         "import json, sys\n"
         "from pathlib import Path\n"
-        "from kodfc.acceptance_records import load_acceptance_records\n"
+        "from kodfc.program.acceptance_records import load_acceptance_records\n"
         "registry = load_acceptance_records("
         "Path(sys.argv[1]), known_dataset_ids={'example-korean-text'})\n"
         "print(json.dumps(registry.report.as_dict(), ensure_ascii=False))\n"

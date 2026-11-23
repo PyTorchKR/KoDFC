@@ -9,9 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, cast
 
-from kodfc.evidence_references import reference_matches_repository
-from kodfc.git_evidence import LocalGitEvidence
-from kodfc.program_evidence import (
+from kodfc.program.evidence_references import reference_matches_repository
+from kodfc.program.git_evidence import LocalGitEvidence
+from kodfc.program.program_evidence import (
     ADAPTER_APPROVAL_PATH,
     EXTERNAL_SESSION_PATH,
     MONTHLY_GATE_PATH,
@@ -20,14 +20,14 @@ from kodfc.program_evidence import (
     ProgramEvidenceReport,
     validate_program_evidence,
 )
-from kodfc.release_evidence import RELEASE_PUBLICATION_PATH
-from kodfc.remote_ci import (
+from kodfc.program.release_evidence import RELEASE_PUBLICATION_PATH
+from kodfc.program.remote_ci import (
     REMOTE_CI_MATRIX_PATH,
     RemoteCiMatrixReport,
     validate_remote_ci_matrix,
 )
+from kodfc.program.roadmap_plan import FINAL_MONTH, FINAL_TARGETS, MONTHLY_MINIMUMS, ROADMAP_MONTHS
 from kodfc.repository import DatasetCatalogService, RepositoryAuditReport, RepositoryConfig
-from kodfc.roadmap_plan import FINAL_MONTH, FINAL_TARGETS, MONTHLY_MINIMUMS, ROADMAP_MONTHS
 
 CORE_MANIFEST_FIELDS: Final = (
     "catalogs",

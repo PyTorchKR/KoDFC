@@ -132,7 +132,8 @@ file access inside these helpers rather than using plain `Path.read_text` on rep
 
 ### Acceptance and evidence stack
 
-This is the largest part of the codebase and is layered bottom-up:
+These modules live in `src/kodfc/program/` (import as `kodfc.program.<module>`), apart from
+the user-facing catalog and workbench code. They are layered bottom-up:
 
 1. `acceptance.py` defines the decision model. Each check is `passed`, `failed`, or
    `not_verifiable`, and automated reviewer identities are rejected.

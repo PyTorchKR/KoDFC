@@ -12,9 +12,9 @@ from typing import Any
 import pytest
 import yaml
 
-import kodfc.program_evidence as evidence_module
+import kodfc.program.program_evidence as evidence_module
 import kodfc.secure_io as secure_io_module
-from kodfc.program_evidence import (
+from kodfc.program.program_evidence import (
     ADAPTER_APPROVAL_PATH,
     CANONICAL_GATE_COMMANDS,
     EXTERNAL_SESSION_PATH,

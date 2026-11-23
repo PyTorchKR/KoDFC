@@ -195,7 +195,7 @@ prompt이며 서버 내부 추천·LLM 실행 기능은 아니다. [MCP 문서](
 
 현재 `readiness`는 2026년 7~11월에 결합되어 있다. 앞선 월이 수락되지 않으면 후속 월도
 수락되지 않으며, manifest의 선언 수량을 실제 audit·실행·CI 증거와 다시 대조한다.
-[readiness 계약](roadmap-readiness.md), [구현](../src/kodfc/roadmap_readiness.py)
+[readiness 계약](roadmap-readiness.md), [구현](../src/kodfc/program/roadmap_readiness.py)
 
 ## 8. 2026-09-16에 확인한 실제 현황
 

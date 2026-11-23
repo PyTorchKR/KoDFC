@@ -32,10 +32,10 @@ from kodfc.validation import (
 if TYPE_CHECKING:
     # 지원사업 수락·증거 감사 모듈은 audit_repository에서만 쓴다.
     # 조회 경로(MCP)가 이 모듈들을 불러오지 않도록 타입 검사에서만 가져온다.
-    from kodfc.acceptance import AcceptanceCategoryReport, AcceptanceDecision
-    from kodfc.acceptance_records import AcceptanceRecordReport
-    from kodfc.artifact_audit import ArtifactAuditReport, AuditableCard
-    from kodfc.execution_evidence import ExecutionEvidenceReport
+    from kodfc.program.acceptance import AcceptanceCategoryReport, AcceptanceDecision
+    from kodfc.program.acceptance_records import AcceptanceRecordReport
+    from kodfc.program.artifact_audit import ArtifactAuditReport, AuditableCard
+    from kodfc.program.execution_evidence import ExecutionEvidenceReport
 
 DATASET_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9._-]{2,127}$")
 CARD_SUFFIXES: Final[frozenset[str]] = frozenset({".yaml", ".yml", ".json"})
@@ -128,12 +128,12 @@ class RepositoryAuditReport:
     def as_dict(self) -> dict[str, Any]:
         """결정적인 CLI JSON 문서를 반환한다."""
 
-        from kodfc.acceptance import ELIGIBLE_CARD_STATUSES, ELIGIBLE_CATALOG_STATUSES
-        from kodfc.artifact_audit import (
+        from kodfc.program.acceptance import ELIGIBLE_CARD_STATUSES, ELIGIBLE_CATALOG_STATUSES
+        from kodfc.program.artifact_audit import (
             MAX_PROFILE_REPORT_REFERENCES,
             MAX_PYTORCH_ARTIFACT_REFERENCES,
         )
-        from kodfc.execution_evidence import (
+        from kodfc.program.execution_evidence import (
             LARGE_PROFILE_MAX_DURATION_SECONDS,
             LARGE_PROFILE_MAX_RESOURCE_BYTES,
             LARGE_PROFILE_MIN_RECORD_COUNT,
@@ -584,15 +584,15 @@ class DatasetCatalogService:
         ``not_verifiable``로 제외한다.
         """
 
-        from kodfc.acceptance import (
+        from kodfc.program.acceptance import (
             AcceptanceCategoryReport,
             assess_catalog_entry,
             assess_fitness_card,
         )
-        from kodfc.acceptance_records import load_acceptance_records
-        from kodfc.artifact_audit import AuditableCard, audit_card_artifacts
-        from kodfc.execution_evidence import audit_execution_evidence
-        from kodfc.git_evidence import LocalGitEvidence
+        from kodfc.program.acceptance_records import load_acceptance_records
+        from kodfc.program.artifact_audit import AuditableCard, audit_card_artifacts
+        from kodfc.program.execution_evidence import audit_execution_evidence
+        from kodfc.program.git_evidence import LocalGitEvidence
 
         card_snapshots: dict[str, CardFileSnapshot] = {}
         parsed_cards: dict[str, dict[str, Any]] = {}
@@ -794,7 +794,7 @@ def _with_card_snapshot_integrity(
 ) -> AcceptanceDecision:
     """최종 카드 경로 재검사 결과를 Fitness Card 판정에 반영한다."""
 
-    from kodfc.acceptance import AcceptanceCheck, AcceptanceDecision
+    from kodfc.program.acceptance import AcceptanceCheck, AcceptanceDecision
 
     checks = tuple(
         AcceptanceCheck(

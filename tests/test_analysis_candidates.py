@@ -8,12 +8,12 @@ from typing import Any
 
 import pytest
 
-from kodfc.analysis_candidates import (
+from kodfc.cli import main
+from kodfc.program.analysis_candidates import (
     ANALYSIS_CANDIDATE_PATH,
     AnalysisCandidateReport,
     validate_analysis_candidates,
 )
-from kodfc.cli import main
 from kodfc.schema_store import available_schemas
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]

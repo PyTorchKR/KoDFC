@@ -14,16 +14,16 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from kodfc.errors import KODFCError
-from kodfc.git_evidence import LocalGitEvidence
-from kodfc.program_evidence import (
+from kodfc.program.git_evidence import LocalGitEvidence
+from kodfc.program.program_evidence import (
     EvidenceFileReport,
     check_human_identity,
     check_public_url,
     check_pull_request_url,
     load_evidence_ledger,
 )
+from kodfc.program.roadmap_plan import ROADMAP_MONTHS
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
-from kodfc.roadmap_plan import ROADMAP_MONTHS
 from kodfc.timestamps import instant_precedes_date, parse_rfc3339
 from kodfc.validation import ValidationIssue
 

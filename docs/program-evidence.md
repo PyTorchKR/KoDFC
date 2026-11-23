@@ -134,7 +134,7 @@ manifest 중 한 행이라도 스키마·의미·누적 검사를 통과하지 �
 입력으로도 사용하지 않습니다.
 
 `check_id`는 임의 명령을 필수 gate로 바꾸어 부를 수 없게 합니다. 같은 ID는 한 행에서 한 번만
-기록하며 `src/kodfc/program_evidence.py`의 `CANONICAL_GATE_COMMANDS`와 command가 정확히
+기록하며 `src/kodfc/program/program_evidence.py`의 `CANONICAL_GATE_COMMANDS`와 command가 정확히
 같아야 합니다. readiness는 해당 월의 필수 ID가 전부 `passed`/exit code 0이고, 추가로 기록한
 command도 모두 통과했을 때만 gate를 엽니다.
 

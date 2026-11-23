@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from kodfc.evidence_references import (
+from kodfc.program.evidence_references import (
     canonical_repository_reference,
     is_ci_run_reference,
     is_pull_request_reference,

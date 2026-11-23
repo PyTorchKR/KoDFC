@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from kodfc import __version__
 from kodfc.cli_parser import KoreanArgumentParser
 from kodfc.errors import KODFCError
-from kodfc.roadmap_plan import ROADMAP_MONTHS
+from kodfc.program.roadmap_plan import ROADMAP_MONTHS
 from kodfc.schema_store import available_schemas, schema_text
 
 if TYPE_CHECKING:
@@ -336,7 +336,7 @@ def _repository_get_card(args: argparse.Namespace) -> int:
 
 
 def _evidence_status(args: argparse.Namespace) -> int:
-    from kodfc.program_evidence import validate_program_evidence
+    from kodfc.program.program_evidence import validate_program_evidence
 
     report = validate_program_evidence(Path(cast(str, args.repository_root)))
     print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
@@ -344,7 +344,7 @@ def _evidence_status(args: argparse.Namespace) -> int:
 
 
 def _analysis_candidates_status(args: argparse.Namespace) -> int:
-    from kodfc.analysis_candidates import validate_analysis_candidates
+    from kodfc.program.analysis_candidates import validate_analysis_candidates
 
     report = validate_analysis_candidates(Path(cast(str, args.repository_root)))
     print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
@@ -352,7 +352,7 @@ def _analysis_candidates_status(args: argparse.Namespace) -> int:
 
 
 def _remote_ci_status(args: argparse.Namespace) -> int:
-    from kodfc.remote_ci import validate_remote_ci_matrix
+    from kodfc.program.remote_ci import validate_remote_ci_matrix
 
     report = validate_remote_ci_matrix(Path(cast(str, args.repository_root)))
     print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
@@ -360,7 +360,7 @@ def _remote_ci_status(args: argparse.Namespace) -> int:
 
 
 def _release_evidence_status(args: argparse.Namespace) -> int:
-    from kodfc.release_evidence import validate_release_evidence
+    from kodfc.program.release_evidence import validate_release_evidence
 
     report = validate_release_evidence(Path(cast(str, args.repository_root)))
     print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2, sort_keys=True))
@@ -370,7 +370,7 @@ def _release_evidence_status(args: argparse.Namespace) -> int:
 
 
 def _roadmap_readiness(args: argparse.Namespace) -> int:
-    from kodfc.roadmap_readiness import evaluate_roadmap_readiness
+    from kodfc.program.roadmap_readiness import evaluate_roadmap_readiness
 
     report = evaluate_roadmap_readiness(Path(cast(str, args.repository_root)))
     payload = report.as_dict()

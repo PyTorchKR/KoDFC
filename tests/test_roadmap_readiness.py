@@ -8,16 +8,15 @@ from types import SimpleNamespace
 import pytest
 
 from kodfc.cli import main
-from kodfc.program_evidence import (
+from kodfc.program.program_evidence import (
     REQUIRED_GATE_CHECK_IDS,
     EvidenceFileReport,
     GateEvidenceSnapshot,
     ProgramEvidenceReport,
 )
-from kodfc.release_evidence import ReleaseEvidenceReport
-from kodfc.remote_ci import REMOTE_CI_MATRIX_PATH, RemoteCiMatrixReport
-from kodfc.repository import DatasetCatalogService, RepositoryConfig
-from kodfc.roadmap_readiness import (
+from kodfc.program.release_evidence import ReleaseEvidenceReport
+from kodfc.program.remote_ci import REMOTE_CI_MATRIX_PATH, RemoteCiMatrixReport
+from kodfc.program.roadmap_readiness import (
     FINAL_TARGETS,
     MONTHLY_MINIMUMS,
     ROADMAP_MONTHS,
@@ -27,6 +26,7 @@ from kodfc.roadmap_readiness import (
     _ReleaseEvidenceSummary,
     evaluate_roadmap_readiness,
 )
+from kodfc.repository import DatasetCatalogService, RepositoryConfig
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 AUDIT_DIGEST = f"sha256:{'b' * 64}"
@@ -390,7 +390,7 @@ def test_readiness_cli_can_return_requested_month_gate_status(
         gates=(SimpleNamespace(month="2026-07", ready=True),),
     )
     monkeypatch.setattr(
-        "kodfc.roadmap_readiness.evaluate_roadmap_readiness",
+        "kodfc.program.roadmap_readiness.evaluate_roadmap_readiness",
         lambda _: fake_report,
     )
 
@@ -412,8 +412,8 @@ def test_readiness_cli_can_return_requested_month_gate_status(
 
 
 def test_release_post_target_paths_are_a_subset_of_attestation_paths() -> None:
-    from kodfc.release_evidence import POST_TARGET_EVIDENCE_PATHS
-    from kodfc.roadmap_readiness import POST_TARGET_ATTESTATION_PATHS
+    from kodfc.program.release_evidence import POST_TARGET_EVIDENCE_PATHS
+    from kodfc.program.roadmap_readiness import POST_TARGET_ATTESTATION_PATHS
 
     assert POST_TARGET_EVIDENCE_PATHS < POST_TARGET_ATTESTATION_PATHS
     assert all(path.startswith("evidence/program/") for path in POST_TARGET_ATTESTATION_PATHS)
@@ -422,8 +422,8 @@ def test_release_post_target_paths_are_a_subset_of_attestation_paths() -> None:
 def test_roadmap_plan_is_the_single_consistent_source_of_months_and_targets() -> None:
     from itertools import pairwise
 
-    from kodfc import roadmap_plan
-    from kodfc.program_evidence import REQUIRED_GATE_CHECK_IDS
+    from kodfc.program import roadmap_plan
+    from kodfc.program.program_evidence import REQUIRED_GATE_CHECK_IDS
 
     months = roadmap_plan.ROADMAP_MONTHS
     assert tuple(sorted(months)) == months

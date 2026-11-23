@@ -19,19 +19,19 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from kodfc import __version__
 from kodfc.errors import KODFCError, UnsafeURLError
-from kodfc.evidence_references import reference_matches_repository
-from kodfc.git_evidence import GIT_COMMAND_TIMEOUT_SECONDS
 from kodfc.identities import looks_automated_identity, normalized_identity
 from kodfc.json_safety import ensure_document_depth, iter_jsonl_lines, loads_finite_json
+from kodfc.program.evidence_references import reference_matches_repository
+from kodfc.program.git_evidence import GIT_COMMAND_TIMEOUT_SECONDS
+from kodfc.program.remote_ci import (
+    REMOTE_CI_MATRIX_PATH,
+    RemoteCiMatrixReport,
+    validate_remote_ci_matrix,
+)
 from kodfc.release_artifacts import (
     ReleaseArtifactError,
     inspect_and_hash_artifact,
     inspect_checksum_manifest,
-)
-from kodfc.remote_ci import (
-    REMOTE_CI_MATRIX_PATH,
-    RemoteCiMatrixReport,
-    validate_remote_ci_matrix,
 )
 from kodfc.repository import DatasetCatalogService, RepositoryConfig
 from kodfc.schema_store import load_schema

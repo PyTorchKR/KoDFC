@@ -14,9 +14,9 @@ from urllib.parse import SplitResult, unquote, urlsplit
 from jsonschema import Draft202012Validator, FormatChecker
 
 from kodfc.errors import UnsafeURLError
-from kodfc.evidence_references import canonical_repository_reference
 from kodfc.identities import is_human_identity, normalized_identity
 from kodfc.json_safety import ensure_document_depth, loads_finite_json, unique_json_object
+from kodfc.program.evidence_references import canonical_repository_reference
 from kodfc.schema_store import load_schema
 from kodfc.secure_io import read_repository_file
 from kodfc.timestamps import parse_rfc3339

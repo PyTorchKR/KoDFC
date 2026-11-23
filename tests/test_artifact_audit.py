@@ -10,10 +10,10 @@ from typing import Any, cast
 import pytest
 import yaml
 
-import kodfc.artifact_audit as artifact_audit_module
+import kodfc.program.artifact_audit as artifact_audit_module
 from kodfc import validate_profile_report_file
-from kodfc.acceptance import AcceptanceDecision
-from kodfc.artifact_audit import (
+from kodfc.program.acceptance import AcceptanceDecision
+from kodfc.program.artifact_audit import (
     MAX_PROFILE_REPORT_REFERENCES,
     MAX_PYTORCH_ARTIFACT_REFERENCES,
     ArtifactFileSnapshot,

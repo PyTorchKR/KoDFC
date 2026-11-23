@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from kodfc.artifact_paths import inspect_artifact_path
-from kodfc.evidence_references import (
+from kodfc.program.evidence_references import (
     is_ci_run_reference,
     is_pull_request_reference,
     is_repository_reference,

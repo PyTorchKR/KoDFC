@@ -11,7 +11,7 @@ import pytest
 
 import kodfc.secure_io as secure_io_module
 from kodfc.cli import main
-from kodfc.remote_ci import (
+from kodfc.program.remote_ci import (
     MAX_REMOTE_CI_MATRIX_BYTES,
     REMOTE_CI_MATRIX_PATH,
     REQUIRED_QUALITY_COMMANDS,

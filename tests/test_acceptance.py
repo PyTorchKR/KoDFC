@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kodfc.acceptance import (
+from kodfc.program.acceptance import (
     AcceptanceCategoryReport,
     AcceptanceDecision,
     assess_catalog_entry,

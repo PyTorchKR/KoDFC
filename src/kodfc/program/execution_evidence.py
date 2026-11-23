@@ -13,22 +13,22 @@ from datetime import UTC, date, datetime
 from pathlib import PurePosixPath
 from typing import Any, Final, Literal, cast
 
-from kodfc.acceptance import (
+from kodfc.artifact_paths import inspect_artifact_path
+from kodfc.program.acceptance import (
     AcceptanceCategoryReport,
     AcceptanceCheck,
     AcceptanceDecision,
 )
-from kodfc.acceptance_records import AcceptanceRecordRegistry
-from kodfc.artifact_audit import ArtifactAuditReport, ArtifactTextSnapshot, AuditableCard
-from kodfc.artifact_paths import inspect_artifact_path
-from kodfc.evidence_references import (
+from kodfc.program.acceptance_records import AcceptanceRecordRegistry
+from kodfc.program.artifact_audit import ArtifactAuditReport, ArtifactTextSnapshot, AuditableCard
+from kodfc.program.evidence_references import (
     canonical_repository_reference,
     is_ci_run_reference,
     is_pull_request_reference,
     reference_matches_repository,
 )
-from kodfc.git_evidence import LocalGitEvidence
-from kodfc.roadmap_plan import (
+from kodfc.program.git_evidence import LocalGitEvidence
+from kodfc.program.roadmap_plan import (
     LARGE_PROFILE_TARGET_COUNT,
     PROFILE_TARGET_COUNT,
     PYTORCH_TARGET_COUNT,

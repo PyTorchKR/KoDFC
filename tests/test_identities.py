@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from kodfc.acceptance import looks_automated_reviewer
 from kodfc.identities import is_human_identity, looks_automated_identity, normalized_identity
+from kodfc.program.acceptance import looks_automated_reviewer
 
 
 @pytest.mark.parametrize(

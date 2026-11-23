@@ -17,7 +17,6 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from kodfc import __version__
 from kodfc.errors import UnsafeURLError
-from kodfc.evidence_references import is_ci_run_reference, is_pull_request_reference
 from kodfc.identities import looks_automated_identity, normalized_identity
 from kodfc.json_safety import (
     ensure_document_depth,
@@ -25,10 +24,13 @@ from kodfc.json_safety import (
     loads_finite_json,
     unique_json_object,
 )
-from kodfc.release_evidence import RELEASE_PUBLICATION_PATH, ReleaseEvidenceReport
-from kodfc.release_evidence import validate_release_evidence as validate_release_publications
-from kodfc.remote_ci import RemoteCiMatrixReport
-from kodfc.roadmap_plan import ROADMAP_MONTHS
+from kodfc.program.evidence_references import is_ci_run_reference, is_pull_request_reference
+from kodfc.program.release_evidence import RELEASE_PUBLICATION_PATH, ReleaseEvidenceReport
+from kodfc.program.release_evidence import (
+    validate_release_evidence as validate_release_publications,
+)
+from kodfc.program.remote_ci import RemoteCiMatrixReport
+from kodfc.program.roadmap_plan import ROADMAP_MONTHS
 from kodfc.schema_store import load_schema
 from kodfc.secure_io import read_repository_file
 from kodfc.timestamps import instant_precedes_date, parse_rfc3339

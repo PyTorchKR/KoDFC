@@ -13,11 +13,11 @@ from typing import Any
 
 import pytest
 
+import kodfc.program.release_evidence as release_module
 import kodfc.release_artifacts as artifact_module
-import kodfc.release_evidence as release_module
 import kodfc.secure_io as secure_io_module
 from kodfc.cli import main
-from kodfc.release_evidence import (
+from kodfc.program.release_evidence import (
     MAX_RELEASE_ARTIFACT_BYTES,
     MAX_RELEASE_LEDGER_BYTES,
     RELEASE_PUBLICATION_PATH,

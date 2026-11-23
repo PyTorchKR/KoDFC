@@ -94,7 +94,7 @@ flowchart TD
 | [카드 생성](../src/kodfc/card_template.py) | 카탈로그·보고서에서 초안 생성 | 기존 사람 작성 내용 보존, 공통 근거와 프로젝트별 판단 분리 |
 | [MCP 서버](../src/kodfc/mcp_server.py) | 6개 조회 도구와 검증된 응답 | 실행 계획·작업 상태·취소·결과 전달 |
 | [Repository API](../src/kodfc/repository.py) | 카탈로그·카드 참조와 구조 검증 | 여러 산출물 갱신의 일관성·원복·이전 분석의 유효성 |
-| [기존 readiness](../src/kodfc/roadmap_readiness.py) | 증거 기반 수락 관행 | 새 제품 기준을 검증할 별도 증거 규칙 |
+| [기존 readiness](../src/kodfc/program/roadmap_readiness.py) | 증거 기반 수락 관행 | 새 제품 기준을 검증할 별도 증거 규칙 |
 
 현재 offline adapter는 다운로드 클라이언트가 아니다. 현재 profile report도 그 자체로
 공개 허가를 증명하지 않는다. 위 기능을 연결할 때 기존 CLI·Python 서비스를 재사용하고,

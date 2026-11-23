@@ -11,7 +11,6 @@ from typing import Any, Final, Literal, cast
 from jsonschema import Draft202012Validator, FormatChecker
 
 from kodfc.errors import UnsafeURLError
-from kodfc.evidence_references import is_pull_request_reference
 from kodfc.identities import is_human_identity
 from kodfc.json_safety import (
     ensure_document_depth,
@@ -19,6 +18,7 @@ from kodfc.json_safety import (
     loads_finite_json,
     unique_json_object,
 )
+from kodfc.program.evidence_references import is_pull_request_reference
 from kodfc.schema_store import load_schema
 from kodfc.secure_io import read_repository_file
 from kodfc.timestamps import instant_precedes_date, parse_rfc3339

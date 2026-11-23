@@ -9,16 +9,16 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Literal, cast
 
-from kodfc.acceptance import (
-    ELIGIBLE_CARD_STATUSES,
-    AcceptanceCategoryReport,
-    AcceptanceCheck,
-    AcceptanceDecision,
-)
 from kodfc.artifact_paths import (
     PROFILE_SUFFIXES,
     PYTORCH_SUFFIXES,
     inspect_artifact_path,
+)
+from kodfc.program.acceptance import (
+    ELIGIBLE_CARD_STATUSES,
+    AcceptanceCategoryReport,
+    AcceptanceCheck,
+    AcceptanceDecision,
 )
 from kodfc.secure_io import ArtifactFileSnapshot as ArtifactFileSnapshot
 from kodfc.secure_io import ArtifactTextSnapshot as ArtifactTextSnapshot

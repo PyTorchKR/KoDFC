@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from kodfc.acceptance_records import load_acceptance_records
 from kodfc.json_safety import NonFiniteJSONNumberError, iter_jsonl_lines, loads_finite_json
-from kodfc.program_evidence import ADAPTER_APPROVAL_PATH, validate_program_evidence
-from kodfc.release_evidence import RELEASE_PUBLICATION_PATH, validate_release_evidence
-from kodfc.remote_ci import REMOTE_CI_MATRIX_PATH, validate_remote_ci_matrix
+from kodfc.program.acceptance_records import load_acceptance_records
+from kodfc.program.program_evidence import ADAPTER_APPROVAL_PATH, validate_program_evidence
+from kodfc.program.release_evidence import RELEASE_PUBLICATION_PATH, validate_release_evidence
+from kodfc.program.remote_ci import REMOTE_CI_MATRIX_PATH, validate_remote_ci_matrix
 from kodfc.validation import (
     parse_and_validate_card_content,
     parse_and_validate_profile_content,
