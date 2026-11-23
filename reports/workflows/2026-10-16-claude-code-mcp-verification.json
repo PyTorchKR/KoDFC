@@ -1,0 +1,214 @@
+{
+  "format_version": "0.1.0",
+  "observed_at": "2026-10-16T10:46:00+09:00",
+  "status": "claude_desktop_and_claude_code_mcp_verified_with_exhaustive_size_check",
+  "scope": "KODFC 읽기 전용 stdio MCP 서버를 Claude Desktop(이 Mac, 실제 색인)과 Claude Code에서 실제로 호출하는지, 실제 색인 전 항목의 응답이 Claude 크기 제한 안에 들어오는지 검증",
+  "execution_surface": {
+    "client": "Claude Code 2.1.301 (claude -p, --output-format stream-json)",
+    "model": "claude-sonnet-5-5",
+    "server": "python -m kodfc.mcp_server (MCP Python SDK 2.0.0, 응답 계약 0.2.0)",
+    "host": "클라우드 Linux 컨테이너. 실제 3.5GB 색인 크기 확인만 이 컴퓨터의 Linux VM에서 실행",
+    "config_scope": "Claude Code local 범위(claude mcp add -s local)",
+    "claude_desktop": {
+      "app_version": "2.42304.0",
+      "platform": "darwin arm64",
+      "install": "integrations/claude-desktop 확장(.mcpb, 이 Mac 경로를 기본값으로 넣은 로컬 빌드)",
+      "server_launch": "Claude Desktop이 /bin/sh server/launch.sh로 저장소 .venv Python과 실제 색인을 실행",
+      "observed_state": "announced",
+      "called_from": "같은 앱에 연결된 Claude 세션에 노출된 도구"
+    }
+  },
+  "data": {
+    "inventory_index": "F02 보고서의 실제 snapshot 3개(aida-models, kci-public-api-catalog, national-monthly-20260930-new-records)를 --migrate-tier inventory로 색인한 55건",
+    "repository": "저장소 curated 카탈로그 3건과 0.2.0 카드 2건",
+    "synthetic_large_entry": "나눠 보기 검증용 합성 코드북 항목 1건(시트 4개 × 600행, 68,000자 문서). 저장소에는 넣지 않음",
+    "real_index_size_check": "data/preview/2026-10-15/inventory-index-v0.2 (1,311,959건)"
+  },
+  "before_fix": {
+    "oversized_get_dataset_saved_to_file_instead_of_context": true,
+    "largest_observed_failure_chars": 798812,
+    "smallest_observed_failure_chars": 111394,
+    "largest_observed_success_chars": 34774,
+    "real_index_entries_over_40000_chars": 1202,
+    "real_index_entries_over_100000_chars": 47,
+    "real_index_largest_entry_chars": 1537141
+  },
+  "checks": {
+    "claude_mcp_list_connected": true,
+    "kodfc_tools_exposed_per_server": 6,
+    "status_search_detail_card_schema_values_match": true,
+    "pagination_next_offset_followed": true,
+    "tier_has_card_view_filters": true,
+    "error_json_codes_read_by_model": [
+      "DATASET_NOT_FOUND",
+      "CARD_NOT_AVAILABLE",
+      "INVALID_FILTER"
+    ],
+    "resource_list_and_template_read": true,
+    "prompt_exposed_as_slash_command": true,
+    "oversized_entries_returned_in_context_after_fix": true,
+    "after_fix_result_chars": {
+      "aida_798812_char_entry": 8118,
+      "aida_111394_char_entry": 5005
+    },
+    "full_search_page_size_limited": true,
+    "model_followed_kodfc_omitted_pointer_without_instructions": true,
+    "pointer_answers_match_source": true,
+    "empty_env_root_cwd_stdio_start": true,
+    "real_index_max_response_cost": 15805,
+    "response_budget": {
+      "estimated_tokens": 16000,
+      "characters": 40000
+    },
+    "claude_desktop_real_index": {
+      "tools_exposed": 6,
+      "dataset_count": 1311959,
+      "search_query_교통사고_total": 2030,
+      "largest_entry_fitted_with_marker": "kamis-open-api-15",
+      "pointer_part_sheets_total": 8,
+      "card_not_available_error_json": true,
+      "full_search_size_limited": true
+    },
+    "claude_code_quirk_fixes": {
+      "multiword_prompt_goal_reflected": true,
+      "prompt_without_arguments_asks_goal": true,
+      "card_resource_uri_found_without_hint": true,
+      "missing_card_reason_obtained_via_tool": true,
+      "claude_code_prompt_argument_parsing": "공백으로 나눠 앞에서부터 대입하고 나머지는 버림(따옴표 무시)",
+      "resource_not_found_code_kept": -32602
+    },
+    "exhaustive_real_index": {
+      "entries": 1311959,
+      "unchanged_within_budget": 1310754,
+      "oversized_fitted": 1205,
+      "fitted_violations": 0,
+      "max_fitted_cost": 16000,
+      "max_fitted_chars": 40000,
+      "markers_followed": 1912,
+      "part_pages": 2028,
+      "part_page_violations": 0,
+      "reassembled_equal": 1205,
+      "search_pages": 1569,
+      "search_page_violations": 0
+    },
+    "claude_code_cli_real_index": {
+      "index_transfer": "zstd 압축 386,178,441바이트 2분할 전송 후 복원",
+      "database_sha256_matches_manifest": true,
+      "claude_mcp_list": "Connected",
+      "dataset_count": 1311959,
+      "search_query_교통사고_total": 2030,
+      "kamis_open_api_15_sheet_names_via_pointer": 8,
+      "card_not_available_error_json": true,
+      "full_search_size_limited": true,
+      "host": "클라우드 Linux 컨테이너"
+    }
+  },
+  "client_notes": [
+    "Claude Code는 도구 결과가 기본 25,000토큰 또는 50,000자를 넘으면 대화 대신 파일로 남긴다",
+    "ListMcpResourcesTool은 URI 템플릿을 나열하지 않는다. instructions와 kodfc://guide로 보완했다",
+    "리소스 없음(-32602) 오류는 Claude Code 자체 문구로 바뀐다. 명세를 지켜 코드는 유지하고 도구 오류로 이유를 확인하도록 안내했다",
+    "Claude Code는 prompt 인자를 공백으로 나눠 앞부분만 넘긴다. 인자를 선택으로 바꾸고 원문 전체를 해석하도록 안내했다",
+    "프로젝트 .mcp.json 서버는 승인 전까지 Pending approval이다",
+    "3.5GB 색인 서버 기동은 이 컴퓨터의 Linux VM에서 21~35초였다. Claude Desktop은 시간 초과 없이 연결했다"
+  ],
+  "not_verified": [
+    "이 Mac에서 Claude Code CLI 실행: 이 Mac의 Linux VM에 있는 claude는 호스트 설정으로 막혀 있음(claude is not enabled in this environment). 같은 서버 명령은 Claude Desktop으로 이 Mac에서, CLI는 같은 실제 색인으로 클라우드 Linux에서 확인. 2026-10-23 사용자 결정으로 미검증 상태로 마감",
+    "macOS 기동 시간 직접 측정: 2026-10-23 사용자 결정으로 미검증 상태로 마감",
+    "Claude Desktop 앱 화면의 대화 UI 조작(앱 화면은 자동 조작 대상이 아님)"
+  ],
+  "evidence": {
+    "before_fix_oversized_entry": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/before-fix-oversized-entry.json",
+      "bytes": 3194,
+      "sha256": "658b3810a8f7f213a2c97be1a49711807686fff4e5d773f7362964e8fa53aaa2"
+    },
+    "before_fix_size_boundary": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/before-fix-size-boundary.json",
+      "bytes": 4234,
+      "sha256": "ca6bae773ba6b772185bd1fe0562d978bd382a91ed4116bb7e9943fef084ad11"
+    },
+    "card_resource_missing": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/card-resource-missing.json",
+      "bytes": 5052,
+      "sha256": "632649427fdbd213b39d18c78be8627ccaf89d9bd583023f69a7ba245e402569"
+    },
+    "claude_desktop_real_index": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/claude-desktop-real-index.json",
+      "bytes": 2194,
+      "sha256": "47686787a882d3c12c8924163d26961fb89c7c9123579204beb560e3bf664ad0"
+    },
+    "curated_resources": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/curated-resources.json",
+      "bytes": 7837,
+      "sha256": "df06f1f6c36bd6bd71eb2a599946192b1b2b8a77fdf961f4f08040c305fef92b"
+    },
+    "exhaustive_oversized": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/exhaustive-oversized.jsonl",
+      "bytes": 84716,
+      "sha256": "a47ee3889a391de771dd53b5554d647fc5bab863332859317b660b8ad402003e"
+    },
+    "exhaustive_state": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/exhaustive-state.json",
+      "bytes": 510,
+      "sha256": "ced1d7417a39e54578c9cc5455f0ef40a88e375ab60a1a6ae0fec41c9960bfe7"
+    },
+    "exhaustive_check": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/exhaustive_check.py",
+      "bytes": 9170,
+      "sha256": "e8e659544faa492f2dc5295d8ed92bf5e69ff2241b6cc528fc0727e889a5bbfa"
+    },
+    "inventory_basics": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/inventory-basics.json",
+      "bytes": 8782,
+      "sha256": "e1f524e9f51bdfc0336a56974afa187a74a65f785b326e74ff03b09dfd254aba"
+    },
+    "large_entries": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/large-entries.json",
+      "bytes": 5087,
+      "sha256": "cd170fdab171d8fe0f9ed064af8e201266f02567c2d966e65711cc255ef5c884"
+    },
+    "pointer_drilldown": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/pointer-drilldown.json",
+      "bytes": 4889,
+      "sha256": "6c2e93325ef7022c3789a012fe888c28022eff7c12345dea277037bd699423ca"
+    },
+    "prompt_multiword": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/prompt-multiword.json",
+      "bytes": 10584,
+      "sha256": "8c5cee4ca041942355ece0e4448bc544594e3795a952e89ef93b6377c0173940"
+    },
+    "prompt_noargs": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/prompt-noargs.json",
+      "bytes": 2819,
+      "sha256": "a79c8a737532902aa9c4ff3f5693d75db2647cd9a34010039abd20104c54ed68"
+    },
+    "prompt_slash": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/prompt-slash.json",
+      "bytes": 13518,
+      "sha256": "ece2508872c8e37d846ee86cc7345b30258e1b0ef242017d4c10ef5b48c85f6e"
+    },
+    "real_index_size_check": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/real-index-size-check.txt",
+      "bytes": 1542,
+      "sha256": "659e619420e1758cea416c8d3ef5993cf4df965d980113555208837692d452b8"
+    },
+    "resource_discovery": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/resource-discovery.json",
+      "bytes": 2976,
+      "sha256": "cde54f33c69d1fbac6909b97c1fa4e679ec1a574d901137bb1d3a9a3c2befb7c"
+    },
+    "claude_code_real_index": {
+      "path": "data/inventory/2026-10-16/claude-code-verification/claude-code-real-index.json",
+      "bytes": 10702,
+      "sha256": "c82e7514489b728e19e5bbdc8e8a23cef6276ab3670fa061e5c56489d42fdacb"
+    }
+  },
+  "startup_seconds": {
+    "linux_local_disk_real_index": [
+      5.34,
+      4.17
+    ],
+    "linux_vm_on_this_mac_virtiofs": "21~35",
+    "macos_native": "미측정(2026-10-23 사용자 결정으로 미검증 상태로 마감)"
+  }
+}

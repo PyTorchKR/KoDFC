@@ -1,0 +1,67 @@
+{
+  "manifest_version": "0.3",
+  "name": "kodfc",
+  "display_name": "KoDFC Dataset Discovery",
+  "version": "0.1.0",
+  "description": "한국 공공 AI 데이터셋 카탈로그와 Fitness Card를 읽기 전용으로 조회합니다.",
+  "long_description": "이 컴퓨터의 KoDFC 저장소 가상환경으로 읽기 전용 stdio MCP 서버를 실행합니다. 저장소의 curated 카탈로그나 python -m kodfc.inventory_index로 만든 수집 색인을 조회하며, 네트워크 요청·파일 쓰기·모델 실행을 하지 않습니다.",
+  "author": {
+    "name": "PyTorchKR contributors"
+  },
+  "license": "Apache-2.0",
+  "keywords": ["dataset", "korean", "open-data", "pytorch", "mcp"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/launch.sh",
+    "mcp_config": {
+      "command": "/bin/sh",
+      "args": [
+        "${__dirname}/server/launch.sh",
+        "${user_config.kodfc_root}",
+        "${user_config.catalog_path}"
+      ],
+      "env": {}
+    }
+  },
+  "tools": [
+    {
+      "name": "search_datasets",
+      "description": "검색어와 출처·분류·접근 조건·상태·카드 유무로 데이터셋을 검색합니다."
+    },
+    {
+      "name": "get_dataset",
+      "description": "카탈로그 항목을 조회합니다. 큰 provider_metadata는 pointer로 나눠 봅니다."
+    },
+    {
+      "name": "get_fitness_card",
+      "description": "구조·무결성 검사를 통과한 Fitness Card를 조회합니다."
+    },
+    {
+      "name": "get_catalog_status",
+      "description": "항목 수, 카드 연결·검증 수와 무결성 문제를 조회합니다."
+    },
+    {
+      "name": "get_schema",
+      "description": "KoDFC JSON Schema를 이름과 버전으로 조회합니다."
+    },
+    {
+      "name": "get_taxonomy",
+      "description": "제공처와 도메인·모달리티·태스크 분류체계를 조회합니다."
+    }
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "linux"]
+  },
+  "user_config": {
+    "kodfc_root": {
+      "type": "directory",
+      "title": "KoDFC 저장소",
+      "description": "uv sync로 .venv를 만든 KoDFC 저장소 폴더입니다."
+    },
+    "catalog_path": {
+      "type": "directory",
+      "title": "조회할 카탈로그(선택)",
+      "description": "수집 색인 폴더(manifest.json, catalog.sqlite) 또는 저장소 루트입니다. 비우면 KoDFC 저장소의 catalog/를 조회합니다."
+    }
+  }
+}

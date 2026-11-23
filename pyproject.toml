@@ -73,6 +73,7 @@ include = [
   "/docs",
   "/examples",
   "/evidence",
+  "/integrations",
   "/reports",
   "/schemas",
   "/scripts",

@@ -4,6 +4,32 @@
 
 ## 0.1.0 - 개발 중
 
+### 2026-10-16 MCP 응답 크기 상한과 Claude 클라이언트 검증
+
+- 새 `kodfc.mcp_budget`: MCP 응답을 압축 JSON 기준 추정 16,000토큰(ASCII 3자=1, 그 밖의 문자
+  1자=1)·40,000자 이하로 맞춤. Claude Code는 도구 결과가 기본 25,000토큰 또는 50,000자를 넘으면
+  대화에 넣지 않는다.
+  실제 수집 색인에서 4만 자 초과 항목 약 1,200건, 10만 자 초과 47건(최대 1.5MB)이 해당
+- 상한을 넘는 `get_dataset`·`kodfc://datasets/{id}`·`full` 검색 항목은 `provider_metadata`만
+  줄임: 긴 인라인 `data:` URI를 표시로 바꾸고, 그래도 크면 큰 하위 값을
+  `{"kodfc_omitted": {pointer, type, length, approx_tokens}}`로 바꿈. license·access 등은 그대로
+- `get_dataset`에 `pointer`(RFC 6901, `/provider_metadata` 아래)·`offset` 인자: 생략된 값을
+  배열 원소·객체 키·문자열 글자 단위로 나눠 반환. 오류 코드 `INVALID_POINTER` 추가
+- 검색 페이지는 상한에 닿으면 `limit`보다 적게 담고 `size_limited: true`, `next_offset`으로 이어 봄
+- 스키마 리소스 설명의 고정 `v0.1` 표기를 실제 최신 버전으로 수정
+- Claude Code 2.1.301(claude-sonnet-5-5)에서 실제 데이터로 도구 6개·오류·페이지·리소스·prompt와
+  큰 항목 나눠 보기를 검증. 절차와 설정은 `docs/mcp-preview.md`의 Claude 절
+- 컴퓨터별 절대경로가 들어가는 프로젝트 `.mcp.json`을 Git에서 제외
+- Claude Desktop 확장 원본 `integrations/claude-desktop`(manifest 0.3, `server/launch.sh`)과
+  `scripts/build_claude_desktop_extension.py`. 저장소 `.venv`로 서버를 띄우고 수집 색인·저장소를
+  폴더 내용으로 구분. 이 Mac의 Claude Desktop에 설치해 실제 색인 1,311,959건으로 호출 확인
+- Claude Code 대응: URI 템플릿을 나열하지 않는 클라이언트를 위해 instructions와 고정 리소스
+  `kodfc://guide`에 템플릿·크기 상한·오류 형식을 적음. 카드 리소스 설명에 이유 확인 방법 추가
+- `plan_dataset_selection` 인자를 모두 선택으로 바꾸고 명령과 함께 쓴 문장 전체를 해석하도록
+  안내(Claude Code는 prompt 인자를 공백으로 나눠 앞부분만 넘김)
+- 실제 색인 1,311,959건 전수 검사: 모든 `get_dataset` 응답이 상한 안, 상한 이하 항목은 그대로,
+  상한 초과 1,205건은 생략 표시를 모두 따라가 원래 값으로 다시 맞춰짐
+
 ### 2026-10-15 수집 목록 단일 MCP 서버 전환
 
 - `python -m kodfc.inventory_index`에 `--resume`·`--time-budget`: snapshot 단위·검색 표 5만 행

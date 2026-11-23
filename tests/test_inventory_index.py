@@ -288,6 +288,7 @@ def test_index_stdio_six_tools_resources_and_unchanged_file(
                 "limit": 1,
                 "next_offset": None,
                 "has_more": False,
+                "size_limited": False,
             }
             first = await client.call_tool("search_datasets", {"limit": 1})
             assert first.structured_content is not None

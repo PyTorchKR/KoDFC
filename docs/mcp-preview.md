@@ -181,15 +181,129 @@ bundled Codex app-server에서 **17개 서버·102개 읽기 전용 도구**의 
 uv run --offline python -B data/inventory/2026-10-14/f12-host-after-f02/after_f02.py verify
 ```
 
+## Claude Code·Claude Desktop 적용
+
+같은 stdio 서버를 Claude Desktop과 Claude Code에서 그대로 씁니다. 경로는 컴퓨터마다 다르므로
+아래 예시의 `/absolute/path/to/KoDFC`를 바꿔 씁니다. 두 앱 모두 서버를 띄울 때 터미널의 `PATH`와
+작업 디렉터리를 물려받지 않을 수 있으므로 `uv`나 상대경로 대신 절대경로를 씁니다.
+
+### Claude Desktop 확장(.mcpb)
+
+`integrations/claude-desktop`은 Claude Desktop 확장 묶음의 원본입니다. 의존성을 넣지 않고,
+사용자가 고른 KoDFC 저장소의 `.venv/bin/python`으로 서버를 실행합니다(macOS·Linux).
+
+```bash
+uv run python scripts/build_claude_desktop_extension.py --output dist/kodfc.mcpb
+```
+
+만든 `kodfc.mcpb`를 열면 Claude Desktop의 설치 창이 뜹니다. 설정은 두 가지입니다.
+
+- **KoDFC 저장소**: `uv sync`로 `.venv`를 만든 체크아웃 폴더
+- **조회할 카탈로그(선택)**: 수집 색인 폴더(`manifest.json`, `catalog.sqlite`) 또는 저장소 루트.
+  비우면 KoDFC 저장소의 `catalog/`를 조회합니다.
+
+`--kodfc-root`·`--catalog-path`에 절대경로를 주면 그 값을 설정 기본값으로 넣은 파일을 만듭니다.
+이 파일에는 그 컴퓨터의 경로가 들어가므로 공유하지 않습니다. 실행 스크립트
+`server/launch.sh`는 폴더 안 파일을 보고 `--inventory-index`와 `--repository-root` 중 하나를
+고르며, 비어 있는 설정·`${HOME}`·`~/`도 처리합니다. 오류 메시지에는 경로를 넣지 않습니다.
+
+확장 대신 `claude_desktop_config.json`(macOS는 `~/Library/Application Support/Claude/`)의
+`mcpServers`에 아래 Claude Code 예시와 같은 `command`·`args`를 직접 넣어도 됩니다. 이때는 앱을
+다시 시작해야 합니다.
+
+### Claude Code
+
+이 컴퓨터에만 둘 때는 local 범위로 추가합니다. `~/.claude.json`에 저장되어 Git에 들어가지
+않습니다.
+
+```bash
+claude mcp add -s local kodfc-inventory -- \
+  /absolute/path/to/KoDFC/.venv/bin/python -m kodfc.mcp_server \
+  --inventory-index /absolute/path/to/KoDFC/data/preview/2026-10-15/inventory-index-v0.2
+claude mcp list   # kodfc-inventory: ... - Connected
+```
+
+저장소 루트의 `.mcp.json`도 읽습니다. 절대경로가 들어가므로 `.gitignore`에서 제외했고,
+처음 열 때 한 번 승인해야 연결됩니다.
+
+```json
+{
+  "mcpServers": {
+    "kodfc-inventory": {
+      "type": "stdio",
+      "command": "/absolute/path/to/KoDFC/.venv/bin/python",
+      "args": ["-m", "kodfc.mcp_server", "--inventory-index",
+               "/absolute/path/to/KoDFC/data/preview/2026-10-15/inventory-index-v0.2"]
+    }
+  }
+}
+```
+
+색인 서버는 시작할 때 DB 전체 SHA-256을 확인합니다. 3.5GB 색인의 기동 시간은 로컬 디스크의
+Linux에서 4~5초, 이 Mac의 공유 폴더를 거치는 Linux VM에서 21~35초였습니다. macOS에서 직접
+잰 값은 아직 없습니다(검증 요약의 `not_verified`). Claude Code에서
+연결이 시간 초과로 실패하면 `MCP_TIMEOUT=120000 claude`처럼 시작 대기 시간(밀리초)을 늘립니다.
+
+### 2026-10-16 검증
+
+[검증 요약](../reports/workflows/2026-10-16-claude-code-mcp-verification.json)
+
+**Claude Desktop(이 Mac, 실제 색인)**: 확장을 설치하자 Claude Desktop이 이 Mac에서 서버를 직접
+띄웠고, 같은 앱에 연결된 Claude 세션에 도구 6개가 노출됐습니다. 그 도구로 다음을 확인했습니다.
+
+- 상태 1,311,959건, `교통사고` 검색 2,030건
+- 1.5MB 항목(`kamis-open-api-15`)이 생략 표시로 줄어 반환되고, 그 `pointer`로 코드표 시트 8개를
+  나눠 받음
+- `CARD_NOT_AVAILABLE` 오류 JSON, `full` 검색의 `size_limited`
+
+**Claude Code 2.1.301(모델 claude-sonnet-5-5, `claude -p`)**: 이 Mac의 실제 색인 전체를 압축
+전송해 지문(SHA-256)이 manifest와 같은지 확인한 뒤 local 범위 서버로 연결했습니다. 모델이 상태
+1,311,959건, `교통사고` 2,030건, `kamis-open-api-15`의 생략 표시를 따라 코드표 시트 8개 이름,
+`CARD_NOT_AVAILABLE`, `full` 검색의 `size_limited`를 도구 결과 그대로 보고했습니다. 이 Mac의
+Linux VM에 있는 `claude`는 호스트 설정으로 막혀 있어(`claude is not enabled in this environment`)
+CLI는 클라우드 Linux에서 실행했습니다. 그 밖에 실제 수집 snapshot 3개(55건)로 만든 0.2.0 색인,
+저장소 curated 카탈로그 3건, 나눠 보기용 합성 코드북 항목으로 다음을 확인했습니다.
+
+- `claude mcp list` 연결, 도구 6개 노출, 상태·검색·상세·카드·스키마 값 일치
+- `next_offset` 페이지 이동, `tier`·`has_card`·`view` 필터, 오류 JSON의 `code`·`next_action` 해석
+- 수정 전에는 798,812자·111,394자 항목의 `get_dataset` 결과가 상한 초과로 대화에 들어가지 않음.
+  수정 후 각각 8,118자·5,005자로 정상 반환
+- 모델이 따로 설명을 받지 않고 생략 표시의 `pointer`와 `offset`을 써서 600행 중 450번 행과
+  68,000자 문서의 끝부분을 찾음
+
+**실제 색인 전수 검사**: 1,311,959건 모두 `get_dataset` 응답이 상한 안이었습니다. 상한 이하인
+1,310,754건은 바뀌지 않았습니다. 상한을 넘는 1,205건은 생략 표시 1,912개와 2,028쪽을 모두
+따라가 상한 안에서 원래 `provider_metadata`(인라인 `data:` URI 표시 처리 후)로 다시 맞춰졌습니다.
+큰 항목이 든 위치와 출처별 첫 페이지 1,569개의 검색 응답도 상한 안이었습니다.
+
+### Claude Code에서 알아 둘 점
+
+- 도구는 지연 로딩되어 모델이 ToolSearch로 불러온 뒤 호출합니다. 서버 instructions와 도구
+  설명이 찾는 근거가 됩니다.
+- `ListMcpResourcesTool`은 고정 리소스만 보여 주고 URI 템플릿은 보여 주지 않습니다. 그래서
+  템플릿을 instructions와 고정 리소스 `kodfc://guide`에 적었습니다. 검증에서는 모델이 URI를
+  따로 듣지 않고도 `kodfc://cards/aihub-569`를 바로 읽었습니다.
+- 리소스 없음 오류(`-32602`, MCP 명세)는 Claude Code가 자체 문구("Resource not found ...")로
+  바꿉니다. 명세를 지키려고 오류 코드는 바꾸지 않았습니다. 대신 카드 리소스 설명과 guide에
+  `get_fitness_card` 도구 오류로 이유를 확인하라고 적었고, 검증에서 모델이 그렇게 해서
+  `CARD_NOT_AVAILABLE`과 `next_action`을 얻었습니다.
+- Claude Code는 prompt 인자를 공백으로 나눠 앞에서부터 넘기고 나머지는 버립니다. 따옴표로
+  묶어도 마찬가지입니다. 그래서 `plan_dataset_selection`의 인자를 모두 선택으로 바꾸고, 명령과
+  함께 쓴 문장 전체를 목표·제약으로 해석하라고 prompt에 적었습니다. 검증에서 여러 단어 목표를
+  그대로 반영했고, 인자 없이 실행하면 목표를 먼저 물었습니다.
+- 프로젝트 `.mcp.json` 서버는 승인 전까지 `claude mcp list`에 "Pending approval"로 표시됩니다.
+- `get_catalog_status`의 `schema_version`(`0.1.0`)은 상태 응답 형식의 버전입니다. 모델이 이를
+  카탈로그 스키마 버전과 혼동한 적이 있어 도구 설명에 구분을 적었습니다.
+
 ## Tools
 
 | 이름 | 역할 |
 |---|---|
 | `search_datasets` | 검색어, 출처, 모달리티, 태스크, 언어, 접근 조건으로 검색 |
-| `get_dataset` | `dataset_id`로 카탈로그 항목 조회 |
+| `get_dataset` | `dataset_id`로 카탈로그 항목 조회. `pointer`·`offset`으로 생략된 `provider_metadata`를 나눠 조회 |
 | `get_fitness_card` | 안전하게 연결되고 구조·무결성 검사를 통과한 카드 조회 |
 | `get_catalog_status` | 항목 수, 카드 연결·검증 수와 무결성 문제 조회 |
-| `get_schema` | 이름으로 KODFC v0.1 JSON Schema 조회 |
+| `get_schema` | 이름과 버전(생략 시 최신)으로 KODFC JSON Schema 조회 |
 | `get_taxonomy` | 제공처와 도메인·모달리티·태스크 분류체계 조회 |
 
 검색은 `limit`을 생략하면 20개와 서버 최대 결과 수 중 작은 값만큼 반환하며, 지정한 `limit`은
@@ -234,7 +348,33 @@ CLI(`kodfc repository search` 등) 출력은 v0.1과 같습니다. 구현은 `ko
 - **출력 스키마**: `search_datasets`, `get_catalog_status`, `get_taxonomy`는 고정 필드의
   `outputSchema`를 가집니다. `get_catalog_status`에는 `contract_version`이 추가됩니다.
   `get_dataset`·`get_fitness_card`·`get_schema`는 각각 `catalog`·`fitness-card` 스키마나 JSON
-  Schema 문서 자체를 그대로 반환합니다.
+  Schema 문서 자체를 그대로 반환합니다. 단, `get_dataset`은 응답 크기 상한을 넘을 때
+  `provider_metadata`만 아래처럼 줄이며, `search_datasets` 페이지에는 `size_limited`가 있습니다.
+- **응답 크기 상한**: 모든 검색·상세 응답은 압축 JSON 기준 추정 16,000토큰, 40,000자 이하로
+  맞춥니다(`kodfc.mcp_budget.RESPONSE_TOKEN_BUDGET`·`RESPONSE_CHAR_BUDGET`). 토큰은 ASCII 3자를
+  1토큰, 한글 등 그 밖의 문자 1자를 1토큰으로 추정합니다. Claude Code는 도구 결과가 기본
+  25,000토큰(`MAX_MCP_OUTPUT_TOKENS`) 또는 50,000자를 넘으면 대화에 넣지 않고 파일로만
+  남기므로 여유를 둡니다. 상한 이하인 항목은 바꾸지 않습니다.
+- **`provider_metadata` 생략 표시**: 항목이 상한을 넘으면 `provider_metadata` 안만 줄입니다.
+  먼저 긴 인라인 `data:` URI(base64 이미지)를 `[kodfc_omitted: inline data URI image/png, N chars]`로
+  바꾸고, 그래도 크면 큰 하위 값을 아래 표시로 바꿉니다. `license`·`access`·`source` 등 다른
+  필드와 판단 근거는 줄이지 않습니다. `full` 검색 항목과 `kodfc://datasets/{dataset_id}`도 같습니다.
+
+```json
+{"kodfc_omitted": {"pointer": "/provider_metadata/official_codebook/sheets",
+                   "type": "array", "length": 12, "approx_tokens": 567000}}
+```
+
+- **나눠 보기**: `get_dataset`에 같은 `dataset_id`와 표시의 `pointer`(RFC 6901 JSON Pointer,
+  `/provider_metadata` 아래만)를 넘기면 `{contract_version, dataset_id, pointer, type, value,
+  total, offset, next_offset, has_more}`를 돌려줍니다. 배열과 객체는 `offset`이 0이면 먼저 큰
+  하위 값 몇 개만 표시로 바꾼 개요를 주고, 그렇게 맞지 않으면 배열 원소·객체 키 순서로
+  나눕니다. 문자열은 글자 단위로 나누며, 이때 `offset`·`total`은 인라인 `data:` URI를 표시로
+  바꾼 뒤의 글자 수입니다. 다음 부분은 `next_offset`을 `offset`으로 넘깁니다.
+- **검색 페이지 크기**: 상한에 닿으면 `limit`보다 적게 담고 `size_limited`를 `true`로 둡니다.
+  남은 항목은 `next_offset`으로 이어 봅니다. 2026-10-16 실제 색인에서 항목 JSON이 4만 자를
+  넘는 항목은 약 1,200건, 10만 자를 넘는 항목은 47건(최대 약 1.5MB)이었고 크기 대부분은
+  `provider_metadata`였습니다.
 - **오류**: 도구 오류는 `isError: true`이고 본문은 아래 JSON입니다. MCP SDK가 앞에
   `Error executing tool <이름>:`을 붙이므로 클라이언트는 첫 `{`부터 해석하거나
   `kodfc.mcp_contract.parse_tool_error`를 씁니다. 경로와 원문 값은 넣지 않습니다.
@@ -245,7 +385,7 @@ CLI(`kodfc repository search` 등) 출력은 v0.1과 같습니다. 구현은 `ko
 ```
 
 주요 오류 코드는 `INVALID_LIMIT`, `INVALID_OFFSET`, `INVALID_QUERY`, `INVALID_FILTER`,
-`INVALID_DATASET_ID`, `DATASET_NOT_FOUND`, `CARD_NOT_AVAILABLE`, `CARD_INVALID`, `CARD_STALE`,
+`INVALID_DATASET_ID`, `INVALID_POINTER`, `DATASET_NOT_FOUND`, `CARD_NOT_AVAILABLE`, `CARD_INVALID`, `CARD_STALE`,
 `SCHEMA_NOT_FOUND`, `SCHEMA_VERSION_UNSUPPORTED`, `INDEX_INVALID`입니다. 코드가 없는 내부 메시지는 `KODFC_ERROR`로 표시합니다.
 
 **v0.1에서 바뀌는 점**: 검색 항목의 기본 형태가 요약이고, 페이지 필드가 늘었으며, 등록되지
@@ -255,6 +395,7 @@ CLI(`kodfc repository search` 등) 출력은 v0.1과 같습니다. 구현은 `ko
 ## Resources와 Prompt
 
 - `kodfc://status`
+- `kodfc://guide` (도구 순서, URI 템플릿, 응답 크기 상한, 오류 형식 안내)
 - `kodfc://schemas/catalog`
 - `kodfc://schemas/fitness-card`
 - `kodfc://schemas/profile-report`

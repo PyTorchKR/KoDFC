@@ -24,8 +24,17 @@ from kodfc.catalog_backend import (
 from kodfc.cli_parser import KoreanArgumentParser
 from kodfc.errors import KODFCError
 from kodfc.inventory_index import InventoryIndexConfig
+from kodfc.mcp_budget import (
+    OMITTED_KEY,
+    PROVIDER_METADATA_POINTER,
+    RESPONSE_CHAR_BUDGET,
+    RESPONSE_TOKEN_BUDGET,
+    dataset_part,
+    fit_entry,
+)
 from kodfc.mcp_contract import (
     MCP_CONTRACT_VERSION,
+    RESOURCE_TEMPLATES,
     SEARCH_VIEWS,
     CatalogStatus,
     SearchPage,
@@ -34,9 +43,15 @@ from kodfc.mcp_contract import (
     local_input_template,
     search_page,
     tool_error_text,
+    usage_guide,
 )
 from kodfc.repository import DATASET_ID_PATTERN, RepositoryConfig
-from kodfc.schema_store import available_schemas, load_schema, schema_versions
+from kodfc.schema_store import (
+    available_schemas,
+    latest_schema_version,
+    load_schema,
+    schema_versions,
+)
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
@@ -56,7 +71,15 @@ INSTRUCTIONS = (
     "4) 사용자가 확보한 파일을 로컬에서 처리하려면 리소스 "
     "kodfc://datasets/{dataset_id}/local-input-template로 계약을 채우고, 사용자 승인 뒤 "
     "MCP 밖의 kodfc workflow CLI로 실행합니다. MCP는 파일을 읽거나 실행하지 않습니다. "
-    '5) 도구 오류 본문은 {"error": {"code", "message", "retryable", "next_action"}} JSON입니다.'
+    '5) 도구 오류 본문은 {"error": {"code", "message", "retryable", "next_action"}} JSON입니다. '
+    f"6) 응답은 약 {RESPONSE_TOKEN_BUDGET:,}토큰(추정)·{RESPONSE_CHAR_BUDGET:,}자 이하로 맞춥니다. "
+    "검색 페이지가 limit보다 "
+    "적으면(size_limited=true) next_offset으로 이어 봅니다. 큰 항목의 provider_metadata 일부는 "
+    f'{{"{OMITTED_KEY}": {{"pointer", ...}}}}로 생략되며, get_dataset에 그 pointer를 넘겨 '
+    "나눠 봅니다. license·access 등 판단 필드는 생략하지 않습니다. "
+    "7) 리소스 URI 템플릿: "
+    + ", ".join(uri for uri, _ in RESOURCE_TEMPLATES)
+    + ". 목록에 템플릿이 보이지 않는 클라이언트는 kodfc://guide를 읽습니다."
 )
 
 
@@ -139,7 +162,8 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
         Field(
             description=(
                 "summary는 dataset_id·이름·출처·상태·접근 유형·라이선스명·분류·갱신일·카드 유무만, "
-                "full은 카탈로그 항목 전체를 반환합니다."
+                "full은 카탈로그 항목 전체를 반환합니다. full은 응답 상한 때문에 한 페이지에 "
+                "적게 담길 수 있습니다."
             )
         ),
     ]
@@ -148,6 +172,26 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
         Field(
             description="search_datasets가 돌려준 dataset_id",
             json_schema_extra={"pattern": DATASET_ID_PATTERN.pattern},
+        ),
+    ]
+    pointer_type = Annotated[
+        str | None,
+        Field(
+            description=(
+                f"생략하면 항목 전체. 응답의 {OMITTED_KEY}.pointer(JSON Pointer, "
+                f"{PROVIDER_METADATA_POINTER}로 시작)를 넘기면 그 값만 나눠 반환합니다."
+            ),
+            json_schema_extra={"maxLength": 2048, "pattern": "^/provider_metadata(/.*)?$"},
+        ),
+    ]
+    part_offset_type = Annotated[
+        int,
+        Field(
+            description=(
+                "pointer와 함께 쓰는 시작 위치(배열은 원소, 객체는 키 순서, 문자열은 글자). "
+                "이전 응답의 next_offset을 그대로 넘깁니다."
+            ),
+            json_schema_extra={"minimum": 0},
         ),
     ]
     schema_name_type = Annotated[
@@ -172,6 +216,7 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
             "검색어와 출처·모달리티·태스크·도메인·언어·접근 조건·상태·카드 유무로 "
             "데이터셋을 검색합니다. "
             "결과는 카탈로그 순서이며 total·next_offset·has_more로 페이지를 이어 갑니다. "
+            "응답 크기 상한에 닿으면 limit보다 적게 담고 size_limited=true가 됩니다. "
             "판단에 쓰는 상세는 get_dataset·get_fitness_card로 확인하세요."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
@@ -224,13 +269,33 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
         name="get_dataset",
         description=(
             "dataset_id로 검증된 카탈로그 항목 전체를 조회합니다. "
-            "구조는 get_schema('catalog') 또는 리소스 kodfc://schemas/catalog를 따릅니다."
+            "구조는 get_schema('catalog') 또는 리소스 kodfc://schemas/catalog를 따릅니다. "
+            f"응답이 약 {RESPONSE_TOKEN_BUDGET:,}토큰(추정)이나 "
+            f"{RESPONSE_CHAR_BUDGET:,}자를 넘으면 provider_metadata의 큰 값만 "
+            f'{{"{OMITTED_KEY}": {{"pointer", "type", "length", "approx_tokens"}}}}로 바꾸고, '
+            "다른 필드는 그대로 둡니다. 생략된 값은 같은 dataset_id와 그 pointer로 다시 "
+            "호출하면 value·total·next_offset으로 나눠 받습니다."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
         structured_output=True,
     )
-    def get_dataset(dataset_id: dataset_id_type) -> dict[str, Any]:
-        return _tool_call(lambda: service.get_dataset(dataset_id))
+    def get_dataset(
+        dataset_id: dataset_id_type,
+        pointer: pointer_type = None,
+        offset: part_offset_type = 0,
+    ) -> dict[str, Any]:
+        def run() -> dict[str, Any]:
+            entry = service.get_dataset(dataset_id)
+            if not pointer:
+                if offset:
+                    raise KODFCError("INVALID_OFFSET: offset은 pointer와 함께만 씁니다.")
+                return fit_entry(entry)
+            part = dataset_part(
+                entry, contract_version=MCP_CONTRACT_VERSION, pointer=pointer, offset=offset
+            )
+            return dict(part)
+
+        return _tool_call(run)
 
     @server.tool(
         name="get_fitness_card",
@@ -248,7 +313,9 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
     @server.tool(
         name="get_catalog_status",
         description=(
-            "카탈로그 항목 수, 카드 연결·검증 수, 무결성 문제와 응답 계약 버전을 조회합니다."
+            "카탈로그 항목 수, 카드 연결·검증 수, 무결성 문제와 응답 계약 버전을 조회합니다. "
+            "schema_version은 이 상태 응답 형식의 버전이며, 항목·카드의 스키마 버전은 각 문서의 "
+            "schema_version을 봅니다."
         ),
         annotations=READ_ONLY_ANNOTATIONS,
         structured_output=True,
@@ -297,7 +364,7 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
     @server.resource(
         "kodfc://schemas/catalog",
         name="catalog-schema",
-        description="KODFC 메타데이터 카탈로그 JSON Schema v0.1",
+        description=_schema_resource_description("KODFC 메타데이터 카탈로그", "catalog"),
         mime_type="application/schema+json",
     )
     def catalog_schema_resource() -> str:
@@ -306,7 +373,7 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
     @server.resource(
         "kodfc://schemas/fitness-card",
         name="fitness-card-schema",
-        description="KODFC Fitness Card JSON Schema v0.1",
+        description=_schema_resource_description("KODFC Fitness Card", "fitness-card"),
         mime_type="application/schema+json",
     )
     def fitness_card_schema_resource() -> str:
@@ -315,11 +382,26 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
     @server.resource(
         "kodfc://schemas/profile-report",
         name="profile-report-schema",
-        description="KODFC 로컬 프로파일링 집계 보고서 JSON Schema v0.1",
+        description=_schema_resource_description(
+            "KODFC 로컬 프로파일링 집계 보고서", "profile-report"
+        ),
         mime_type="application/schema+json",
     )
     def profile_report_schema_resource() -> str:
         return _json_text(service.get_schema("profile-report"))
+
+    @server.resource(
+        "kodfc://guide",
+        name="usage-guide",
+        description=(
+            "도구 사용 순서, 리소스 URI 템플릿("
+            + ", ".join(uri for uri, _ in RESOURCE_TEMPLATES)
+            + "), 응답 크기 상한과 pointer 나눠 보기, 오류 형식 안내"
+        ),
+        mime_type="application/json",
+    )
+    def guide_resource() -> str:
+        return _json_text(usage_guide())
 
     @server.resource(
         "kodfc://taxonomy",
@@ -333,22 +415,19 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
     @server.resource(
         "kodfc://datasets/{dataset_id}",
         name="dataset",
-        description="dataset_id로 조회하는 카탈로그 항목",
+        description=RESOURCE_TEMPLATES[0][1],
         mime_type="application/json",
     )
     def dataset_resource(dataset_id: str) -> str:
         try:
-            return _json_text(service.get_dataset(dataset_id))
+            return _json_text(fit_entry(service.get_dataset(dataset_id)))
         except KODFCError as error:
             raise _resource_error(error) from None
 
     @server.resource(
         "kodfc://datasets/{dataset_id}/local-input-template",
         name="local-input-template",
-        description=(
-            "dataset_id의 출처 식별 필드만 채운 로컬 입력 계약 템플릿. "
-            "권한을 부여하지 않으며 workflow CLI에서 사용합니다."
-        ),
+        description=RESOURCE_TEMPLATES[2][1],
         mime_type="application/json",
     )
     def local_input_template_resource(dataset_id: str) -> str:
@@ -360,7 +439,7 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
     @server.resource(
         "kodfc://cards/{dataset_id}",
         name="fitness-card",
-        description="dataset_id에 연결되고 구조·무결성 검사를 통과한 Fitness Card",
+        description=RESOURCE_TEMPLATES[1][1],
         mime_type="application/json",
     )
     def card_resource(dataset_id: str) -> str:
@@ -371,12 +450,18 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
 
     @server.prompt(
         name="plan_dataset_selection",
-        description="KODFC 근거를 확인하며 프로젝트용 데이터셋 후보를 검토하는 절차",
+        description=(
+            "KODFC 근거를 확인하며 프로젝트용 데이터셋 후보를 검토하는 절차. 인자는 모두 선택이며, "
+            "명령 뒤에 쓴 문장 전체를 목표·제약으로 해석합니다."
+        ),
     )
-    def plan_dataset_selection(project_goal: str, constraints: str = "") -> str:
+    def plan_dataset_selection(project_goal: str = "", constraints: str = "") -> str:
         return (
-            f"프로젝트 목표: {project_goal}\n"
-            f"제약조건: {constraints or '별도 제약조건 없음'}\n\n"
+            f"프로젝트 목표(전달된 인자): {project_goal or '(없음)'}\n"
+            f"제약조건(전달된 인자): {constraints or '(없음)'}\n"
+            "일부 클라이언트는 prompt 인자를 공백 단위로 잘라 앞 단어만 넘깁니다. 사용자가 이 "
+            "명령과 함께 쓴 문장이 대화에 있으면 그 전체를 목표와 제약으로 해석하세요. 목표가 "
+            "비어 있거나 불분명하면 검색 전에 사용자에게 목표를 한 번 물어보세요.\n\n"
             "1. search_datasets로 조건에 맞는 후보를 제한된 수로 찾습니다. 기본 요약 응답을 쓰고, "
             "필요하면 next_offset으로 다음 페이지를 봅니다.\n"
             "2. get_dataset으로 원 제공처, 접근 조건, 라이선스 상태와 확인 날짜를 봅니다.\n"
@@ -441,6 +526,10 @@ def _access_types() -> list[str]:
     schema = load_schema("catalog")
     values = schema["properties"]["access"]["properties"]["type"]["enum"]
     return [value for value in values if isinstance(value, str)]
+
+
+def _schema_resource_description(label: str, name: str) -> str:
+    return f"{label} JSON Schema(최신 v{latest_schema_version(name)})"
 
 
 def _json_text(value: object) -> str:

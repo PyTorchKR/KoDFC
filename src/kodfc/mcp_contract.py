@@ -6,6 +6,8 @@
 - 페이지에는 ``next_offset``·``has_more``를 넣어 다음 호출을 계산하지 않게 한다.
 - 도구 오류는 ``{"error": {"code", "message", "retryable", "next_action"}}`` JSON 문자열이다.
   MCP SDK가 앞에 붙이는 ``Error executing tool ...:`` 접두어는 :func:`parse_tool_error`가 건너뛴다.
+- 응답은 :mod:`kodfc.mcp_budget`의 추정 토큰 상한 안으로 맞춘다. 검색 페이지는 상한에 닿으면
+  ``limit``보다 적게 담고 ``size_limited``를 ``true``로 둔다.
 """
 
 from __future__ import annotations
@@ -15,6 +17,14 @@ from collections.abc import Mapping
 from typing import Any, Literal, TypedDict
 
 from kodfc.errors import KODFCError
+from kodfc.mcp_budget import (
+    OMITTED_KEY,
+    RESPONSE_CHAR_BUDGET,
+    RESPONSE_TOKEN_BUDGET,
+    fit_entry,
+    fit_page_items,
+    text_cost,
+)
 
 MCP_CONTRACT_VERSION = "0.2.0"
 
@@ -39,7 +49,11 @@ SUMMARY_FIELDS: tuple[str, ...] = (
 
 _NEXT_ACTIONS: dict[str, str] = {
     "INVALID_LIMIT": "limit을 입력 스키마의 minimum~maximum 범위로 지정하세요.",
-    "INVALID_OFFSET": "offset을 0 이상으로 지정하세요.",
+    "INVALID_OFFSET": "offset을 0 이상, 이전 응답의 next_offset 이하로 지정하세요.",
+    "INVALID_POINTER": (
+        "응답의 kodfc_omitted.pointer 값을 그대로 넘기세요. /provider_metadata 아래만 "
+        "조회할 수 있습니다."
+    ),
     "INVALID_QUERY": "query를 200자 이하로 줄이세요.",
     "INVALID_FILTER": "입력 스키마의 enum 또는 get_taxonomy가 돌려준 값을 사용하세요.",
     "INVALID_DATASET_ID": "search_datasets가 돌려준 dataset_id를 그대로 사용하세요.",
@@ -90,6 +104,7 @@ class SearchPage(TypedDict):
     limit: int
     next_offset: int | None
     has_more: bool
+    size_limited: bool
 
 
 class StatusIssue(TypedDict):
@@ -150,26 +165,45 @@ def summarize_entry(entry: Mapping[str, Any]) -> DatasetSummary:
     }
 
 
-def search_page(result: Mapping[str, Any], *, view: SearchView) -> SearchPage:
-    """서비스 검색 결과를 v0.2 페이지로 바꾼다."""
+def search_page(
+    result: Mapping[str, Any],
+    *,
+    view: SearchView,
+    budget: int = RESPONSE_TOKEN_BUDGET,
+) -> SearchPage:
+    """서비스 검색 결과를 v0.2 페이지로 바꾼다.
 
-    items = list(result["items"])
+    항목은 응답 상한 안에서 앞에서부터 담는다. 상한에 닿으면 남은 항목은 ``next_offset``으로
+    넘기고 ``size_limited``를 ``true``로 둔다. ``full`` 보기의 각 항목은 먼저
+    :func:`kodfc.mcp_budget.fit_entry`로 한 항목이 상한을 넘지 않게 맞춘다.
+    """
+
     offset = int(result["offset"])
     total = int(result["total"])
-    following = offset + len(items)
-    next_offset = following if items and following < total else None
-    return {
+    page: SearchPage = {
         "contract_version": MCP_CONTRACT_VERSION,
         "view": view,
-        "items": [
-            dict(summarize_entry(item)) if view == "summary" else dict(item) for item in items
-        ],
+        "items": [],
         "total": total,
         "offset": offset,
         "limit": int(result["limit"]),
-        "next_offset": next_offset,
-        "has_more": next_offset is not None,
+        "next_offset": None,
+        "has_more": False,
+        "size_limited": False,
     }
+    available = budget - text_cost(json.dumps(page, ensure_ascii=False, separators=(",", ":")))
+    candidates = [
+        dict(summarize_entry(item)) if view == "summary" else fit_entry(item, budget=available)
+        for item in result["items"]
+    ]
+    items = fit_page_items(candidates, budget=available)
+    following = offset + len(items)
+    next_offset = following if items and following < total else None
+    page["items"] = items
+    page["next_offset"] = next_offset
+    page["has_more"] = next_offset is not None
+    page["size_limited"] = len(items) < len(candidates)
+    return page
 
 
 def catalog_status(status: Mapping[str, Any]) -> CatalogStatus:
@@ -291,6 +325,56 @@ def local_input_template(entry: Mapping[str, Any]) -> dict[str, Any]:
             "사용자가 처리 권한을 확인한 뒤 kodfc workflow run --job-id <ID> "
             "--allow-local-processing",
         ],
+    }
+
+
+RESOURCE_TEMPLATES: tuple[tuple[str, str], ...] = (
+    (
+        "kodfc://datasets/{dataset_id}",
+        "카탈로그 항목. get_dataset과 같은 응답 크기 상한을 적용합니다.",
+    ),
+    (
+        "kodfc://cards/{dataset_id}",
+        "연결된 Fitness Card. 카드가 없으면 리소스 없음 오류이며, 이유와 다음 행동은 "
+        "get_fitness_card 도구 오류의 code·next_action으로 확인합니다.",
+    ),
+    (
+        "kodfc://datasets/{dataset_id}/local-input-template",
+        "로컬 입력 계약 템플릿. 권한을 부여하지 않으며 kodfc workflow CLI에서 사용합니다.",
+    ),
+)
+
+
+def usage_guide() -> dict[str, Any]:
+    """URI 템플릿을 나열하지 않는 클라이언트도 읽을 수 있는 고정 사용 안내."""
+
+    return {
+        "contract_version": MCP_CONTRACT_VERSION,
+        "workflow": [
+            "search_datasets로 후보를 찾습니다(기본 view=summary). 다음 페이지는 next_offset을 "
+            "offset으로 넘기고 has_more=false면 끝입니다.",
+            "get_dataset으로 출처·접근 조건·라이선스를, get_fitness_card로 검토 수준·근거·한계를 "
+            "확인합니다.",
+            "unknown, not_assessed 또는 카드에 없는 내용은 추정하지 않습니다.",
+        ],
+        "resource_templates": [
+            {"uri_template": uri, "description": description}
+            for uri, description in RESOURCE_TEMPLATES
+        ],
+        "response_size": {
+            "max_estimated_tokens": RESPONSE_TOKEN_BUDGET,
+            "max_characters": RESPONSE_CHAR_BUDGET,
+            "search": "상한에 닿으면 limit보다 적게 담고 size_limited=true입니다. next_offset으로 "
+            "이어 봅니다.",
+            "omitted_value": f'{{"{OMITTED_KEY}": {{"pointer", "type", "length", '
+            '"approx_tokens"}}',
+            "follow": "get_dataset(dataset_id, pointer=<그 pointer>, offset=<next_offset>)으로 "
+            "나눠 봅니다. provider_metadata 밖의 필드는 생략하지 않습니다.",
+        },
+        "errors": {
+            "format": '{"error": {"code", "message", "retryable", "next_action"}}',
+            "codes": sorted(_NEXT_ACTIONS),
+        },
     }
 
 

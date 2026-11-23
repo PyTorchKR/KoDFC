@@ -369,3 +369,48 @@ def test_search_default_limit_and_schema_follow_max_results(repository_root: Pat
             assert "INVALID_LIMIT" in _content_text(too_many.content)
 
     asyncio.run(scenario())
+
+
+def test_mcp_guide_lists_resource_templates_and_prompt_args_are_optional(
+    repository_root: Path,
+) -> None:
+    async def scenario() -> None:
+        server = create_mcp_server(RepositoryConfig(repository_root=repository_root))
+        async with Client(server) as client:
+            resources = {
+                str(resource.uri): resource
+                for resource in (await client.list_resources()).resources
+            }
+            templates = await client.list_resource_templates()
+            template_uris = {
+                str(template.uri_template) for template in templates.resource_templates
+            }
+            guide_resource = resources["kodfc://guide"]
+            # 템플릿을 나열하지 않는 클라이언트도 고정 리소스 목록에서 템플릿을 알 수 있다.
+            assert all(uri in (guide_resource.description or "") for uri in template_uris)
+
+            guide = json.loads((await client.read_resource("kodfc://guide")).contents[0].text)
+            assert {item["uri_template"] for item in guide["resource_templates"]} == template_uris
+            assert guide["response_size"]["max_characters"] == 40_000
+            assert "INVALID_POINTER" in guide["errors"]["codes"]
+
+            initialized = server.instructions or ""
+            assert all(uri in initialized for uri in template_uris)
+            assert "kodfc://guide" in initialized
+
+            prompts = await client.list_prompts()
+            arguments = prompts.prompts[0].arguments or []
+            assert {argument.name: argument.required for argument in arguments} == {
+                "project_goal": False,
+                "constraints": False,
+            }
+            bare = await client.get_prompt("plan_dataset_selection", {})
+            text = bare.messages[0].content.text
+            assert "(없음)" in text and "공백 단위" in text
+            # Claude Code처럼 공백으로 잘린 인자가 와도 원문 전체를 보라고 안내한다.
+            split = await client.get_prompt(
+                "plan_dataset_selection", {"project_goal": "한국어", "constraints": "표"}
+            )
+            assert "한국어" in split.messages[0].content.text
+
+    asyncio.run(scenario())
