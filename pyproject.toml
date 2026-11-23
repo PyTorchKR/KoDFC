@@ -40,6 +40,9 @@ dependencies = [
 pytorch = [
   "torch>=2,<3",
 ]
+hf = [
+  "huggingface_hub>=0.30,<2",
+]
 
 [project.scripts]
 kodfc = "kodfc.cli:main"
@@ -112,6 +115,10 @@ python_version = "3.12"
 strict = true
 mypy_path = "src"
 packages = ["kodfc"]
+
+[[tool.mypy.overrides]]
+module = ["huggingface_hub.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 addopts = [

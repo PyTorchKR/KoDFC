@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from kodfc.errors import KODFCError
+from kodfc.providers.base import ProviderDataset, SavedFile
+from kodfc.publish import prepare_publication, publish
+from kodfc.workspace import DataRoot, Workspace
+
+
+class RecordingUploader:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def upload(
+        self,
+        *,
+        repo_id: str,
+        private: bool,
+        files: Sequence[tuple[Path, str]],
+        card: str,
+        token: str,
+    ) -> str:
+        self.calls.append(
+            {
+                "repo_id": repo_id,
+                "private": private,
+                "names": [name for _, name in files],
+                "card": card,
+                "token": token,
+            }
+        )
+        return f"https://huggingface.co/datasets/{repo_id}"
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Workspace:
+    mine = tmp_path / "mine"
+    (mine / "sub").mkdir(parents=True)
+    (mine / "train.jsonl").write_text('{"text": "안녕하세요"}\n{"text": "반갑습니다"}\n', "utf-8")
+    (mine / "sub" / "notes.txt").write_text("설명 문서\n", "utf-8")
+    (mine / ".secret").write_text("x", "utf-8")
+    return Workspace(tmp_path / "ws", {"mine": DataRoot("mine", mine.resolve(), preview=True)})
+
+
+def _prepare(workspace: Workspace, location: str = "@mine", **overrides: Any) -> dict[str, Any]:
+    arguments: dict[str, Any] = {
+        "repo_id": "tester/korean-greetings",
+        "license_id": "cc-by-4.0",
+        "pretty_name": "한국어 인사말",
+        "description": "합성 인사말 문장 모음",
+        "task_categories": ["text-classification"],
+    }
+    arguments.update(overrides)
+    return prepare_publication(workspace, location, **arguments)
+
+
+def test_own_data_plan_then_confirmed_publish(workspace: Workspace) -> None:
+    plan = _prepare(workspace)
+    assert plan["ready"] is True and plan["private"] is True and plan["source"] is None
+    assert [item["path"] for item in plan["files"]] == ["sub/notes.txt", "train.jsonl"]
+    assert "license: cc-by-4.0" in plan["card_preview"]
+    assert "레코드 3건" in plan["card_preview"] and "- n<1K" in plan["card_preview"]
+
+    uploader = RecordingUploader()
+    with pytest.raises(KODFCError, match="CONFIRMATION_REQUIRED"):
+        publish(workspace, plan["plan_id"], confirm=False, token="t", uploader=uploader)
+    assert uploader.calls == []
+
+    result = publish(workspace, plan["plan_id"], confirm=True, token="hf_T", uploader=uploader)
+    assert result["url"].endswith("tester/korean-greetings") and result["private"] is True
+    assert uploader.calls[0]["names"] == ["sub/notes.txt", "train.jsonl"]
+    assert "hf_T" not in str(result)
+
+
+def test_changed_files_invalidate_the_plan(workspace: Workspace) -> None:
+    plan = _prepare(workspace)
+    (workspace.data_roots["mine"].path / "train.jsonl").write_text('{"text": "바뀜"}\n', "utf-8")
+    with pytest.raises(KODFCError, match="PUBLICATION_STALE"):
+        publish(workspace, plan["plan_id"], confirm=True, token="t", uploader=RecordingUploader())
+
+
+def test_pii_shapes_block_until_acknowledged_and_values_are_not_echoed(
+    workspace: Workspace,
+) -> None:
+    path = workspace.data_roots["mine"].path / "people.csv"
+    path.write_text("name,rrn,phone\n홍길동,900101-1234567,010-1234-5678\n", "utf-8")
+    plan = _prepare(workspace)
+    assert plan["ready"] is False
+    assert [item["code"] for item in plan["blocking"]] == ["PII_REVIEW_REQUIRED"]
+    assert plan["pii_scan"]["matches"] == {
+        "resident_registration_number": 1,
+        "mobile_phone_number": 1,
+    }
+    assert "900101" not in str(plan) and "1234-5678" not in str(plan)
+    with pytest.raises(KODFCError, match="PUBLICATION_BLOCKED"):
+        publish(workspace, plan["plan_id"], confirm=True, token="t", uploader=RecordingUploader())
+    assert _prepare(workspace, pii_acknowledged=True)["ready"] is True
+
+
+def test_provider_data_requires_rights_confirmation(workspace: Workspace) -> None:
+    directory, location = workspace.download_dir("aihub", "569")
+    (directory / "data.txt").write_text("합성 문장\n", "utf-8")
+    dataset = ProviderDataset("aihub", "569", "합성 행정 문서", "https://aihub.or.kr/x")
+    workspace.record_source(directory, dataset, [SavedFile("data.txt", 14, "0" * 64)])
+
+    plan = _prepare(workspace, location)
+    assert [item["code"] for item in plan["blocking"]] == ["RIGHTS_CONFIRMATION_REQUIRED"]
+    assert plan["source"]["provider"] == "aihub" and plan["warnings"]
+    confirmed = _prepare(workspace, location, rights_confirmed=True)
+    assert confirmed["ready"] is True and "합성 행정 문서" in confirmed["card_preview"]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "code"),
+    [
+        ({"repo_id": "no-owner"}, "INVALID_REPO_ID"),
+        ({"license_id": "my-license"}, "INVALID_LICENSE"),
+        ({"pretty_name": "a\nb"}, "INVALID_CARD_FIELD"),
+        ({"languages": ["ko; rm -rf"]}, "INVALID_CARD_FIELD"),
+    ],
+)
+def test_invalid_arguments(workspace: Workspace, overrides: dict[str, Any], code: str) -> None:
+    with pytest.raises(KODFCError, match=code):
+        _prepare(workspace, **overrides)
+
+
+def test_unknown_plan_id(workspace: Workspace) -> None:
+    for plan_id in ("0" * 16, "../../x"):
+        with pytest.raises(KODFCError) as raised:
+            publish(workspace, plan_id, confirm=True, token="t", uploader=RecordingUploader())
+        assert raised.value.code in {"PLAN_NOT_FOUND", "INVALID_PLAN_ID"}
