@@ -1,17 +1,34 @@
 """공공데이터포털(data.go.kr) 커넥터.
 
-- 검색: 목록개방현황 조회서비스 ``https://api.odcloud.kr/api/15077093/v1/dataset``
-  (``Authorization: Infuser <키>`` 헤더, ``cond[title::LIKE]`` 필터). 포털에서 이 서비스의
-  활용신청이 필요하다.
-- 상세·파일: 포털이 공개하는 schema.org JSON ``https://www.data.go.kr/catalog/{id}/fileData.json``
-  (오픈API는 ``openapi.json``). 키가 필요 없다.
+검색
+    목록개방현황 조회서비스 ``GET https://api.odcloud.kr/api/15077093/v1/dataset``.
+    ``Authorization: Infuser <키>`` 헤더와 ``cond[title::LIKE]`` 필터를 쓴다. 포털에서 이
+    서비스의 활용신청이 필요하다. 행 필드는 공개 Swagger의 ``dataset_model``을 따른다
+    (2026-11-24 확인): ``id``, ``title``, ``desc``, ``keywords``, ``org_nm``, ``ext``,
+    ``list_type``, ``updated_at``, ``page_url``, ``providing_scope`` 등.
 
-응답 필드 이름은 서비스 개정에 따라 달라질 수 있어 후보 이름을 순서대로 찾고, 원래 행을
-``provider_metadata``에 그대로 남긴다. 개별 오픈API 호출(활용신청 필요)은 이 커넥터 범위 밖이다.
+상세
+    포털이 공개하는 schema.org JSON ``https://www.data.go.kr/catalog/{id}/fileData.json``
+    (오픈API는 ``openapi.json``). 키가 필요 없다. ``name``, ``description``,
+    ``license``(이용허락범위 문구), ``creator.name``, ``encodingFormat``, ``dateModified`` 등이
+    있고 파일 주소는 없다(2026-11-24 확인).
+
+파일
+    파일데이터 가운데 포털이 자동 변환 API를 만든 것은
+    ``https://infuser.odcloud.kr/oas/docs?namespace={id}/v1``의 Swagger에 경로가 있다.
+    이 경로를 ``api.odcloud.kr``에서 페이지 단위로 받아 CSV로 저장한다. 데이터별 활용신청이
+    필요하다.
+
+자동 변환 API가 없는 파일데이터는 포털 상세 페이지에서 직접 받아야 한다. 일반 오픈API(기관 서버
+호출)는 이 커넥터 범위 밖이다.
 """
 
 from __future__ import annotations
 
+import csv
+import hashlib
+import io
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
@@ -31,19 +48,25 @@ from kodfc.providers.base import (
 )
 from kodfc.secrets import SecretStore
 
-CATALOG_API_URL: Final[str] = "https://api.odcloud.kr/api/15077093/v1/dataset"
+API_URL: Final[str] = "https://api.odcloud.kr/api"
+CATALOG_API_URL: Final[str] = f"{API_URL}/15077093/v1/dataset"
+OAS_URL: Final[str] = "https://infuser.odcloud.kr/oas/docs"
 PORTAL_URL: Final[str] = "https://www.data.go.kr"
 _KINDS: Final[tuple[str, ...]] = ("fileData", "openapi")
+_PAGE_URL = re.compile(r"/data/(\d{1,12})/(fileData|openapi|standard)\.do")
+_PER_PAGE: Final[int] = 1000
+_DEFAULT_MAX_ROWS: Final[int] = 100_000
+_MAX_ROWS_LIMIT: Final[int] = 5_000_000
 
 
 class DataGoKrProvider:
     provider_id = "data-go-kr"
     title = "공공데이터포털"
-    key_needed_for = frozenset({"search"})
+    key_needed_for = frozenset({"search", "download"})
 
     def __init__(self, secrets: SecretStore, client: HttpClient | None = None) -> None:
         self._secrets = secrets
-        self._client = client or HttpClient(["api.odcloud.kr", "data.go.kr"])
+        self._client = client or HttpClient(["odcloud.kr", "data.go.kr"])
 
     def search(self, query: str, *, limit: int, offset: int) -> SearchResult:
         cleaned = validate_query(query, limit=limit, offset=offset)
@@ -51,22 +74,19 @@ class DataGoKrProvider:
             raise KODFCError(
                 "INVALID_OFFSET: 공공데이터포털 검색의 offset은 limit의 배수여야 합니다."
             )
-        response = self._client.get(
+        document = self._api(
             CATALOG_API_URL,
-            params={
+            {
                 "page": str(offset // limit + 1),
                 "perPage": str(limit),
                 "returnType": "JSON",
                 "cond[title::LIKE]": cleaned,
             },
-            headers={"Authorization": f"Infuser {self._secrets.require(self.provider_id)}"},
         )
-        raise_for_status(response.status, CATALOG_API_URL)
-        document = response.json()
-        rows = document.get("data") if isinstance(document, dict) else None
+        rows = document.get("data")
         if not isinstance(rows, list):
             raise KODFCError(
-                "PROVIDER_RESPONSE_INVALID: 공공데이터포털 목록 응답 형식이 예상과 다릅니다."
+                "PROVIDER_RESPONSE_INVALID: 공공데이터포털 목록 응답에 data가 없습니다."
             )
         items = tuple(
             dataset
@@ -83,7 +103,7 @@ class DataGoKrProvider:
         creator = document.get("creator")
         organization = first_text(creator, "name") if isinstance(creator, dict) else None
         license_value = text_or_none(document.get("license"))
-        files = _distributions(document)
+        is_url = (license_value or "").startswith(("https://", "http://"))
         return ProviderDataset(
             provider=self.provider_id,
             dataset_id=dataset_id,
@@ -91,22 +111,41 @@ class DataGoKrProvider:
             url=first_text(document, "url") or f"{PORTAL_URL}/data/{dataset_id}/{kind}.do",
             description=first_text(document, "description"),
             organization=organization,
-            license_text=license_value,
-            license_url=license_value if (license_value or "").startswith("https://") else None,
-            access_type=(
-                "approval_required" if kind == "openapi" else "open" if files else "unknown"
+            # 포털이 적은 이용허락범위 문구만 옮긴다. 주소만 있으면 문구는 없는 것으로 둔다.
+            license_text=None if is_url else license_value,
+            license_url=license_value if is_url else None,
+            access_type="approval_required" if kind == "openapi" else "unknown",
+            access_note=(
+                "오픈API는 포털에서 활용신청 후 인증키로 호출합니다. 이 도구는 기관 API를 대신 "
+                "호출하지 않습니다."
+                if kind == "openapi"
+                else "포털 상세 페이지에서 직접 받거나, list_dataset_files에 자동 변환 API가 "
+                "나오면 포털에서 그 데이터의 활용신청을 한 뒤 이 도구로 받을 수 있습니다."
             ),
-            access_note=_access_note(kind, bool(files)),
-            formats=tuple(dict.fromkeys(f.format for f in files if f.format)),
+            formats=tuple(v.lower() for v in split_values(document.get("encodingFormat"))),
             languages=("ko",),
             keywords=split_values(document.get("keywords")),
             updated_at=first_text(document, "dateModified", "datePublished"),
-            provider_metadata={"kind": kind, "schema_org": document},
+            provider_metadata={
+                "kind": kind,
+                "category": first_text(document, "additionalType"),
+                "update_cycle": first_text(document, "datasetTimeInterval"),
+                "alternate_name": first_text(document, "alternateName"),
+            },
         )
 
     def list_files(self, dataset_id: str) -> list[ProviderFile]:
-        document, _ = self._catalog_document(dataset_id)
-        return _distributions(document)
+        _check_id(dataset_id)
+        return [
+            ProviderFile(
+                file_id=path,
+                name=summary or path.rsplit("/", 1)[-1],
+                format="csv",
+                note="자동 변환 API를 페이지 단위로 받아 "
+                "CSV로 저장합니다. 포털에서 활용신청이 필요합니다.",
+            )
+            for path, summary in self._auto_api_paths(dataset_id).items()
+        ]
 
     def download(
         self,
@@ -117,40 +156,142 @@ class DataGoKrProvider:
         max_bytes: int,
         options: Mapping[str, str],
     ) -> list[SavedFile]:
-        document, _ = self._catalog_document(dataset_id)
-        files = _distributions(document)
-        if not files:
+        _check_id(dataset_id)
+        paths = self._auto_api_paths(dataset_id)
+        if not paths:
             raise KODFCError(
-                "NO_DOWNLOADABLE_FILES: 이 항목은 받을 수 있는 파일 주소를 공개하지 않습니다. "
-                "포털 상세 페이지에서 제공 방식을 확인하세요."
+                "NO_DOWNLOADABLE_FILES: 이 항목은 자동 변환 API가 없어 이 도구로 받을 수 없습니다. "
+                "포털 상세 페이지에서 직접 받아 데이터 루트에 두고 분석하세요."
             )
-        urls = _distribution_urls(document)
-        wanted = file_ids or [files[0].file_id]
-        unknown = [file_id for file_id in wanted if file_id not in urls]
-        if unknown:
+        wanted = list(dict.fromkeys(file_ids)) or [next(iter(paths))]
+        if any(path not in paths for path in wanted):
             raise KODFCError(
                 "INVALID_FILE_ID: list_dataset_files가 돌려준 file_id만 쓸 수 있습니다."
             )
+        max_rows = _max_rows(options.get("max_rows"))
         saved: list[SavedFile] = []
         remaining = max_bytes
-        by_id = {item.file_id: item for item in files}
-        for file_id in dict.fromkeys(wanted):
-            name = safe_segment(by_id[file_id].name, fallback=f"file-{file_id}")
-            result = self._client.download(urls[file_id], destination / name, max_bytes=remaining)
-            remaining -= result.size_bytes
-            saved.append(SavedFile(name, result.size_bytes, result.sha256))
+        for index, path in enumerate(wanted, start=1):
+            payload = self._download_rows(path, max_rows=max_rows, max_bytes=remaining)
+            remaining -= len(payload)
+            name = safe_segment(f"{paths[path] or dataset_id}-{index}") + ".csv"
+            try:
+                with (destination / name).open("xb") as handle:
+                    handle.write(payload)
+            except FileExistsError as error:
+                raise KODFCError(
+                    "DOWNLOAD_TARGET_EXISTS: 같은 이름의 파일이 이미 있습니다."
+                ) from error
+            except OSError as error:
+                raise KODFCError(
+                    "WORKSPACE_UNAVAILABLE: 받은 자료를 저장할 수 없습니다."
+                ) from error
+            saved.append(SavedFile(name, len(payload), hashlib.sha256(payload).hexdigest()))
         return saved
 
+    def _download_rows(self, path: str, *, max_rows: int, max_bytes: int) -> bytes:
+        buffer = io.StringIO(newline="")
+        writer: csv.DictWriter[str] | None = None
+        columns: list[str] = []
+        written = 0
+        page = 1
+        while written < max_rows:
+            try:
+                document = self._api(
+                    API_URL + path,
+                    {"page": str(page), "perPage": str(_PER_PAGE), "returnType": "JSON"},
+                )
+            except KODFCError as error:
+                if error.code == "PROVIDER_AUTH_FAILED":
+                    raise KODFCError(
+                        "PROVIDER_ACCESS_NOT_APPROVED: "
+                        "공공데이터포털이 호출을 거부했습니다. 포털에서 "
+                        "이 데이터의 오픈API 활용신청이 승인됐는지 확인하세요."
+                    ) from error
+                raise
+            rows = document.get("data")
+            if not isinstance(rows, list):
+                raise KODFCError(
+                    "PROVIDER_RESPONSE_INVALID: 공공데이터포털 자료 응답에 data가 없습니다."
+                )
+            rows = [row for row in rows if isinstance(row, dict)]
+            if not rows:
+                break
+            if writer is None:
+                columns = list(rows[0])
+                writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore")
+                writer.writeheader()
+            for row in rows[: max_rows - written]:
+                writer.writerow(
+                    {key: "" if row.get(key) is None else str(row[key]) for key in columns}
+                )
+            written += len(rows)
+            if buffer.tell() > max_bytes:
+                raise KODFCError(
+                    "DOWNLOAD_TOO_LARGE: 받은 자료가 내려받기 상한을 넘습니다. options.max_rows를 "
+                    "줄이세요."
+                )
+            total = document.get("totalCount")
+            if len(rows) < _PER_PAGE or (isinstance(total, int) and written >= total):
+                break
+            page += 1
+        if writer is None:
+            raise KODFCError("PROVIDER_NOT_FOUND: 공공데이터포털이 자료 행을 돌려주지 않았습니다.")
+        payload = buffer.getvalue().encode("utf-8")
+        if len(payload) > max_bytes:
+            raise KODFCError("DOWNLOAD_TOO_LARGE: 받은 자료가 내려받기 상한을 넘습니다.")
+        return payload
+
+    def _api(self, url: str, params: Mapping[str, str]) -> dict[str, Any]:
+        response = self._client.get(
+            url,
+            params=params,
+            headers={"Authorization": f"Infuser {self._secrets.require(self.provider_id)}"},
+        )
+        raise_for_status(response.status, url)
+        document = response.json()
+        if not isinstance(document, dict):
+            raise KODFCError(
+                "PROVIDER_RESPONSE_INVALID: 공공데이터포털 응답 형식이 예상과 다릅니다."
+            )
+        return document
+
+    def _auto_api_paths(self, dataset_id: str) -> dict[str, str]:
+        """자동 변환 API의 경로와 이름. Swagger가 없으면 빈 사전이다."""
+
+        response = self._client.get(OAS_URL, params={"namespace": f"{dataset_id}/v1"})
+        if response.status == 404:
+            return {}
+        raise_for_status(response.status, OAS_URL)
+        try:
+            document = response.json()
+        except KODFCError:
+            return {}
+        paths = document.get("paths") if isinstance(document, dict) else None
+        if not isinstance(paths, dict):
+            return {}
+        prefix = f"/{dataset_id}/"
+        result: dict[str, str] = {}
+        for path, operations in paths.items():
+            if not isinstance(path, str) or not path.startswith(prefix) or ".." in path:
+                continue
+            operation = operations.get("get") if isinstance(operations, dict) else None
+            summary = first_text(operation, "summary") if isinstance(operation, dict) else None
+            result[path] = summary or ""
+        return result
+
     def _catalog_document(self, dataset_id: str) -> tuple[dict[str, Any], str]:
-        if not dataset_id.isdigit() or len(dataset_id) > 12:
-            raise KODFCError("INVALID_DATASET_ID: 공공데이터포털 ID는 숫자입니다(예: 15012345).")
+        _check_id(dataset_id)
         for kind in _KINDS:
             url = f"{PORTAL_URL}/catalog/{dataset_id}/{kind}.json"
             response = self._client.get(url)
             if response.status == 404:
                 continue
             raise_for_status(response.status, url)
-            document = response.json()
+            try:
+                document = response.json()
+            except KODFCError:
+                continue
             if isinstance(document, dict) and document.get("name"):
                 return document, kind
         raise KODFCError(
@@ -158,61 +299,44 @@ class DataGoKrProvider:
         )
 
     def _from_row(self, row: Mapping[str, Any]) -> ProviderDataset | None:
-        dataset_id = first_text(row, "list_id", "id", "data_id", "public_data_pk")
-        title = first_text(row, "title", "list_title", "data_nm")
-        if dataset_id is None or title is None:
+        page_url = first_text(row, "page_url")
+        match = _PAGE_URL.search(page_url or "")
+        dataset_id = match.group(1) if match else first_text(row, "id")
+        title = first_text(row, "title")
+        if dataset_id is None or not dataset_id.isdigit() or title is None:
             return None
+        kind = match.group(2) if match else None
         return ProviderDataset(
             provider=self.provider_id,
             dataset_id=dataset_id,
             title=title,
-            url=first_text(row, "page_url", "url") or f"{PORTAL_URL}/data/{dataset_id}/fileData.do",
-            description=first_text(row, "desc", "description"),
-            organization=first_text(row, "org_nm", "organization", "provider"),
-            license_text=first_text(row, "license", "use_prmisn_ennc"),
-            formats=split_values(first_text(row, "ext", "extension", "data_format")),
+            url=page_url or f"{PORTAL_URL}/data/{dataset_id}/fileData.do",
+            description=first_text(row, "desc"),
+            organization=first_text(row, "org_nm"),
+            access_type="approval_required" if kind == "openapi" else "unknown",
+            formats=tuple(value.lower() for value in split_values(row.get("ext"))),
             languages=("ko",),
-            keywords=split_values(first_text(row, "keywords", "keyword")),
-            updated_at=first_text(row, "updated_at", "updt_dt", "modified_date"),
-            provider_metadata={"row": dict(row)},
+            keywords=split_values(row.get("keywords")),
+            updated_at=first_text(row, "updated_at"),
+            provider_metadata={
+                "kind": kind,
+                "list_type": first_text(row, "list_type"),
+                "category": first_text(row, "new_category_nm", "category_nm"),
+                "providing_scope": first_text(row, "providing_scope"),
+            },
         )
 
 
-def _access_note(kind: str, has_files: bool) -> str:
-    if kind == "openapi":
-        return (
-            "오픈API는 포털에서 활용신청 후 인증키로 호출합니다. 이 도구는 개별 API를 대신 "
-            "호출하지 않습니다."
+def _check_id(dataset_id: str) -> None:
+    if not dataset_id.isdigit() or len(dataset_id) > 12:
+        raise KODFCError("INVALID_DATASET_ID: 공공데이터포털 ID는 숫자입니다(예: 15012345).")
+
+
+def _max_rows(value: str | None) -> int:
+    if value is None:
+        return _DEFAULT_MAX_ROWS
+    if not value.isdigit() or not 1 <= int(value) <= _MAX_ROWS_LIMIT:
+        raise KODFCError(
+            f"INVALID_OPTION: max_rows는 1 이상 {_MAX_ROWS_LIMIT:,} 이하 정수여야 합니다."
         )
-    if has_files:
-        return "포털이 파일 주소를 공개한 파일데이터입니다."
-    return "파일 주소가 공개되어 있지 않습니다. 포털 상세 페이지에서 제공 방식을 확인하세요."
-
-
-def _distribution_entries(document: Mapping[str, Any]) -> list[dict[str, Any]]:
-    raw = document.get("distribution")
-    entries = raw if isinstance(raw, list) else [raw]
-    return [entry for entry in entries if isinstance(entry, dict) and entry.get("contentUrl")]
-
-
-def _distributions(document: Mapping[str, Any]) -> list[ProviderFile]:
-    title = first_text(document, "name") or "data"
-    files = []
-    for index, entry in enumerate(_distribution_entries(document), start=1):
-        extension = first_text(entry, "encodingFormat", "fileFormat")
-        suffix = f".{extension.lower()}" if extension and extension.isalnum() else ""
-        files.append(
-            ProviderFile(
-                file_id=str(index),
-                name=first_text(entry, "name") or f"{title}{suffix}",
-                format=extension.lower() if extension else None,
-            )
-        )
-    return files
-
-
-def _distribution_urls(document: Mapping[str, Any]) -> dict[str, str]:
-    return {
-        str(index): str(entry["contentUrl"])
-        for index, entry in enumerate(_distribution_entries(document), start=1)
-    }
+    return int(value)

@@ -145,11 +145,15 @@ def test_kosis_errors_are_mapped_without_leaking_key(tmp_path: Path) -> None:
 # --- 공공데이터포털 ----------------------------------------------------------
 
 
+PORTAL_PATH = "/15000001/v1/uddi:11111111-2222-3333-4444-555555555555"
+
+
 def _portal_handler(request: HttpRequest) -> FakeResponse:
     parts = urlsplit(request.url)
-    if parts.hostname == "api.odcloud.kr":
+    query = _query(request)
+    if parts.hostname == "api.odcloud.kr" and parts.path == "/api/15077093/v1/dataset":
         assert request.headers["Authorization"] == "Infuser PORTAL-KEY"
-        assert _query(request)["cond[title::LIKE]"] == "교통"
+        assert query["cond[title::LIKE]"] == "교통"
         return json_response(
             {
                 "page": 1,
@@ -157,13 +161,37 @@ def _portal_handler(request: HttpRequest) -> FakeResponse:
                 "matchCount": 5,
                 "data": [
                     {
-                        "list_id": 15000001,
+                        "id": "uddi:internal-id",
                         "title": "합성 교통량",
+                        "desc": "합성 설명",
                         "org_nm": "합성기관",
                         "ext": "CSV",
+                        "keywords": "교통,합성",
+                        "list_type": "FILE",
+                        "updated_at": "2026-01-02",
+                        "page_url": "https://www.data.go.kr/data/15000001/fileData.do",
+                        "providing_scope": "합성 범위",
                     },
                     {"title": "ID 없는 행"},
                 ],
+            }
+        )
+    if parts.hostname == "api.odcloud.kr" and parts.path == "/api" + PORTAL_PATH:
+        assert request.headers["Authorization"] == "Infuser PORTAL-KEY"
+        rows = [{"지점": f"P{index}", "교통량": index} for index in range(1500)]
+        page = int(query["page"])
+        chunk = rows[(page - 1) * 1000 : page * 1000]
+        return json_response({"page": page, "totalCount": 1500, "data": chunk})
+    if parts.hostname == "infuser.odcloud.kr":
+        if query["namespace"] != "15000001/v1":
+            return FakeResponse(404)
+        return json_response(
+            {
+                "swagger": "2.0",
+                "paths": {
+                    PORTAL_PATH: {"get": {"summary": "합성 교통량_20260102"}},
+                    "/99999999/v1/other": {"get": {"summary": "다른 데이터"}},
+                },
             }
         )
     if parts.path == "/catalog/15000001/fileData.json":
@@ -172,58 +200,74 @@ def _portal_handler(request: HttpRequest) -> FakeResponse:
                 "name": "합성 교통량",
                 "description": "합성 설명",
                 "url": "https://www.data.go.kr/data/15000001/fileData.do",
-                "license": "https://data.go.kr/ugs/selectPortalPolicyView.do",
-                "keywords": ["교통,합성"],
+                "license": "이용허락범위 제한 없음",
+                "keywords": "교통,합성",
                 "creator": {"name": "합성기관"},
                 "dateModified": "2026-01-02",
-                "distribution": [
-                    {
-                        "contentUrl": "https://www.data.go.kr/cmm/fileDownload.do?id=1",
-                        "encodingFormat": "CSV",
-                    }
-                ],
+                "encodingFormat": "CSV",
+                "additionalType": "교통물류 - 도로",
             }
         )
-    if parts.path == "/cmm/fileDownload.do":
-        return FakeResponse(200, "지점,교통량\nA,1\n".encode())
     return FakeResponse(404)
 
 
-def test_data_go_kr_search_detail_files_download(tmp_path: Path) -> None:
-    opener = FakeOpener(_portal_handler)
-    provider = DataGoKrProvider(
-        _store(tmp_path, DATA_GO_KR_KEY="PORTAL-KEY"),
-        HttpClient(["api.odcloud.kr", "data.go.kr"], opener=opener),
+def _portal(tmp_path: Path, **env: str) -> DataGoKrProvider:
+    return DataGoKrProvider(
+        _store(tmp_path, **env),
+        HttpClient(["odcloud.kr", "data.go.kr"], opener=FakeOpener(_portal_handler)),
     )
+
+
+def test_data_go_kr_search_detail_files_download(tmp_path: Path) -> None:
+    provider = _portal(tmp_path, DATA_GO_KR_KEY="PORTAL-KEY")
     result = provider.search("교통", limit=2, offset=0)
     assert (len(result.items), result.total, result.has_more) == (1, 5, True)
-    assert result.items[0].dataset_id == "15000001" and result.items[0].formats == ("CSV",)
+    first = result.items[0]
+    assert (first.dataset_id, first.formats, first.license_text) == ("15000001", ("csv",), None)
+    assert first.provider_metadata["kind"] == "fileData"
 
     detail = provider.get("15000001")
-    assert detail.access_type == "open" and detail.keywords == ("교통", "합성")
-    assert detail.to_dict()["license_basis"] == "provider_declared"
+    assert detail.license_text == "이용허락범위 제한 없음" and detail.access_type == "unknown"
+    assert detail.keywords == ("교통", "합성") and detail.formats == ("csv",)
     files = provider.list_files("15000001")
-    assert [(f.file_id, f.name, f.format) for f in files] == [("1", "합성 교통량.csv", "csv")]
+    assert [(f.file_id, f.name) for f in files] == [(PORTAL_PATH, "합성 교통량_20260102")]
 
-    saved = provider.download("15000001", [], tmp_path, max_bytes=1000, options={})
-    assert (tmp_path / saved[0].path).read_text(encoding="utf-8").startswith("지점,교통량")
+    saved = provider.download("15000001", [], tmp_path, max_bytes=1_000_000, options={})
+    lines = (tmp_path / saved[0].path).read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "지점,교통량" and len(lines) == 1501 and lines[-1] == "P1499,1499"
+
+    capped = tmp_path / "capped"
+    capped.mkdir()
+    limited = provider.download(
+        "15000001", [PORTAL_PATH], capped, max_bytes=1_000_000, options={"max_rows": "10"}
+    )
+    assert len((capped / limited[0].path).read_text(encoding="utf-8").splitlines()) == 11
     with pytest.raises(KODFCError, match="INVALID_FILE_ID"):
-        provider.download("15000001", ["9"], tmp_path, max_bytes=1000, options={})
+        provider.download("15000001", ["/99999999/v1/other"], tmp_path, max_bytes=1000, options={})
     with pytest.raises(KODFCError, match="PROVIDER_NOT_FOUND"):
         provider.get("15999999")
 
 
-def test_data_go_kr_refuses_download_url_on_other_host(tmp_path: Path) -> None:
-    def handler(request: HttpRequest) -> FakeResponse:
-        return json_response(
-            {"name": "x", "distribution": [{"contentUrl": "https://evil.test/a.csv"}]}
-        )
+def test_data_go_kr_without_auto_api_or_approval(tmp_path: Path) -> None:
+    provider = _portal(tmp_path, DATA_GO_KR_KEY="PORTAL-KEY")
+    assert provider.list_files("15000002") == []
+    with pytest.raises(KODFCError, match="NO_DOWNLOADABLE_FILES"):
+        provider.download("15000002", [], tmp_path, max_bytes=1000, options={})
 
-    provider = DataGoKrProvider(
-        _store(tmp_path), HttpClient(["data.go.kr"], opener=FakeOpener(handler))
+    def denied(request: HttpRequest) -> FakeResponse:
+        if urlsplit(request.url).hostname == "infuser.odcloud.kr":
+            return json_response({"paths": {PORTAL_PATH: {"get": {"summary": "x"}}}})
+        return FakeResponse(401, b"{}")
+
+    refused = DataGoKrProvider(
+        _store(tmp_path, DATA_GO_KR_KEY="PORTAL-KEY"),
+        HttpClient(["odcloud.kr"], opener=FakeOpener(denied)),
     )
-    with pytest.raises(KODFCError, match="PROVIDER_URL_NOT_ALLOWED"):
-        provider.download("15000001", [], tmp_path, max_bytes=1000, options={})
+    with pytest.raises(KODFCError) as raised:
+        refused.download("15000001", [], tmp_path, max_bytes=1000, options={})
+    assert raised.value.code == "PROVIDER_ACCESS_NOT_APPROVED"
+    assert "PORTAL-KEY" not in str(raised.value)
+    assert list(tmp_path.glob("*.csv")) == []
 
 
 # --- AI Hub -----------------------------------------------------------------
@@ -281,6 +325,8 @@ def test_aihub_search_download_extracts_and_merges_parts(tmp_path: Path) -> None
 
     def handler(request: HttpRequest) -> FakeResponse:
         path = urlsplit(request.url).path
+        if path.startswith("/mcp/"):
+            return FakeResponse(500)
         if path == "/info/dataset.do":
             return FakeResponse(200, AIHUB_LIST.encode())
         if path == "/info/569.do":
@@ -291,7 +337,7 @@ def test_aihub_search_download_extracts_and_merges_parts(tmp_path: Path) -> None
 
     opener = FakeOpener(handler)
     provider = AihubProvider(
-        _store(tmp_path, AIHUB_APIKEY="AIHUB-KEY"), HttpClient(["api.aihub.or.kr"], opener=opener)
+        _store(tmp_path, AIHUB_APIKEY="AIHUB-KEY"), HttpClient(["aihub.or.kr"], opener=opener)
     )
     result = provider.search("행정 문서", limit=10, offset=0)
     assert [item.dataset_id for item in result.items] == ["569"]
@@ -306,6 +352,89 @@ def test_aihub_search_download_extracts_and_merges_parts(tmp_path: Path) -> None
     assert (target / "합성" / "TL1.zip").read_bytes() == b"AAABBB"
     assert not (tmp_path / "outside.txt").exists()
     assert sorted(p.name for p in target.rglob("*") if p.is_file()) == ["TL1.zip", "outside.txt"]
+
+
+def test_aihub_metadata_api_is_used_when_a_key_is_set(tmp_path: Path) -> None:
+    def wrap(value: object) -> dict[str, object]:
+        return {"value": value, "label": "라벨", "description": "설명"}
+
+    def handler(request: HttpRequest) -> FakeResponse:
+        parts = urlsplit(request.url)
+        assert parts.hostname == "aihub.or.kr"
+        assert request.headers["X-API-KEY"] == "AIHUB-KEY"
+        if parts.path == "/mcp/dataSetList.do":
+            assert request.headers["X-MCP-Tool"] == "searchDataSets"
+            assert _query(request) == {
+                "searchKeyword": "감성",
+                "firstIndex": "0",
+                "recordCountPerPage": "5",
+            }
+            rows = [
+                {
+                    "dataSetSn": wrap("71349"),
+                    "dataNm": wrap("합성 감성 음성"),
+                    "dataRealmNm": wrap("음성"),
+                    "aiLrnDataMainKwrds": wrap("감성,음성합성"),
+                }
+            ]
+            return json_response(
+                {"result": "SUCCESS", "data": {"list": wrap(rows)}, "totalCount": {"총 개수": 12}}
+            )
+        assert request.headers["X-MCP-Tool"] == "getDataSet"
+        return json_response(
+            {
+                "result": "SUCCESS",
+                "data": {
+                    "주요 정보": {"dataNm": wrap("합성 감성 음성"), "dataTys": wrap("오디오")},
+                    "데이터 개요": {"dataIntrcn": wrap("&lt;p&gt;합성&nbsp;<b>소개</b>&lt;/p&gt;")},
+                },
+            }
+        )
+
+    provider = AihubProvider(
+        _store(tmp_path, AIHUB_APIKEY="AIHUB-KEY"),
+        HttpClient(["aihub.or.kr"], opener=FakeOpener(handler)),
+    )
+    result = provider.search("감성", limit=5, offset=0)
+    assert (result.total, result.has_more, result.note) == (12, True, None)
+    assert result.items[0].dataset_id == "71349"
+    assert result.items[0].keywords == ("감성", "음성합성")
+    detail = provider.get("71349")
+    assert detail.description == "합성 소개" and detail.license_text is None
+    assert detail.provider_metadata["detail_sections"] == ["데이터 개요", "주요 정보"]
+    assert detail.access_type == "approval_required"
+
+
+def test_aihub_falls_back_to_name_list_and_accepts_proxy_status_with_body(
+    tmp_path: Path,
+) -> None:
+    def handler(request: HttpRequest) -> FakeResponse:
+        parts = urlsplit(request.url)
+        if parts.path.startswith("/mcp/"):
+            return json_response({"result": "FAIL", "message": "잘못된 접근입니다."})
+        if parts.path == "/info/dataset.do":
+            return FakeResponse(502, AIHUB_LIST.encode())
+        return FakeResponse(503, b"<html>Bad Gateway</html>")
+
+    provider = AihubProvider(
+        _store(tmp_path, AIHUB_APIKEY="AIHUB-KEY"),
+        HttpClient(["aihub.or.kr"], opener=FakeOpener(handler)),
+    )
+    result = provider.search("행정", limit=5, offset=0)
+    assert [item.dataset_id for item in result.items] == ["569"] and result.note
+    assert provider.get("569").title == "합성 행정 문서 데이터"
+    with pytest.raises(KODFCError, match="PROVIDER_RESPONSE_INVALID"):
+        provider.list_files("569")
+
+    def rejected(request: HttpRequest) -> FakeResponse:
+        return json_response({"result": "FAIL", "message": "API 키가 올바르지 않습니다."})
+
+    bad_key = AihubProvider(
+        _store(tmp_path, AIHUB_APIKEY="AIHUB-KEY"),
+        HttpClient(["aihub.or.kr"], opener=FakeOpener(rejected)),
+    )
+    with pytest.raises(KODFCError, match="PROVIDER_AUTH_FAILED"):
+        bad_key.search("행정", limit=5, offset=0)
 
 
 def test_aihub_denied_download_explains_approval(tmp_path: Path) -> None:
@@ -386,6 +515,26 @@ def test_huggingface_search_detail_and_pinned_download(tmp_path: Path) -> None:
         provider.download("synthetic/korean-qa", ["nope"], tmp_path, max_bytes=100, options={})
     with pytest.raises(KODFCError, match="INVALID_DATASET_ID"):
         provider.get("../../etc")
+
+
+def test_huggingface_file_list_follows_next_links(tmp_path: Path) -> None:
+    def handler(request: HttpRequest) -> FakeResponse:
+        parts = urlsplit(request.url)
+        if parts.path == "/api/datasets/synthetic/big":
+            return json_response({"id": "synthetic/big", "sha": SHA})
+        if "cursor=2" in parts.query:
+            return json_response([{"type": "file", "path": "b.csv", "size": 2}])
+        link = (
+            f'<https://huggingface.co/api/datasets/synthetic/big/tree/{SHA}?cursor=2>; rel="next"'
+        )
+        return FakeResponse(
+            200, b'[{"type": "file", "path": "a.csv", "size": 1}]', headers={"link": link}
+        )
+
+    provider = HuggingFaceProvider(
+        _store(tmp_path), HttpClient(["huggingface.co"], opener=FakeOpener(handler))
+    )
+    assert [f.file_id for f in provider.list_files("synthetic/big")] == ["a.csv", "b.csv"]
 
 
 def test_huggingface_gated_dataset_tells_user_to_accept_terms(tmp_path: Path) -> None:
