@@ -1,0 +1,44 @@
+name: 제공처 커넥터 제안·오류
+description: 새 제공처 커넥터를 제안하거나, 기존 커넥터가 실제 응답과 맞지 않는 문제를 알립니다.
+title: "[provider] "
+labels: ["provider"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **인증키, 개인정보, 원문 데이터를 붙이지 마세요.** 응답은 필드 이름과 구조만 적어 주세요.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 종류
+      options:
+        - 새 제공처 제안
+        - 기존 커넥터가 실제 응답과 다름
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: 제공처
+      description: 이름과 공식 누리집 주소
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: 공식 API 문서
+      description: 검색·상세·파일 목록·내려받기에 쓸 API의 공식 문서 주소와 인증 방식
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: 관찰한 내용
+      description: 호출한 도구, 오류 코드, 응답의 필드 이름과 구조(값은 가림)
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 확인
+      options:
+        - label: 인증키·개인정보·원문 데이터를 넣지 않았습니다.
+          required: true

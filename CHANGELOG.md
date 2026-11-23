@@ -4,6 +4,33 @@
 
 ## 0.1.0 - 개발 중
 
+### 2026-11-24 에이전트 워크벤치 재설계
+
+[재설계안](docs/redesign-2026-11.md) 채택(로드맵 결정 대기 D3). 지원사업 gate 기준은 그대로
+
+- 제공처 커넥터 `kodfc.providers`: 공공데이터포털·AI Hub·KOSIS·Hugging Face의 실시간 검색·상세·
+  파일 목록·내려받기. 사용자의 인증키 사용. 합성 응답으로만 테스트(실제 호출 미검증)
+- 인증키 `kodfc.secrets`와 `kodfc auth set/status/remove`: 환경변수 우선, 사용자 설정 파일(0600).
+  키는 인자·응답·오류·기록에 나오지 않음
+- HTTP `kodfc.http`: HTTPS·허용 호스트만 호출, 리다이렉트 때 호스트가 바뀌면 인증 헤더 제거,
+  크기 상한, 쿼리를 뺀 오류 문구
+- 작업공간 `kodfc.workspace`: 도구는 `downloads/…`·`@루트/…` 위치만 받음. 심볼릭 링크·루트 밖
+  거부. 받은 자료에 출처 기록(`.kodfc-source.json`)
+- 분석 `kodfc.analysis`: 기존 프로파일러를 MCP에서 호출. 원문(열 이름·라벨 값·미리보기)은 받은
+  공개 자료와 `:preview`로 등록한 데이터 루트에서만 공개
+- 적합성 `kodfc.fit`: `problem_spec`의 요구조건별 `met`·`not_met`·`unknown`, 근거, 다음 행동.
+  종합 점수 없음. 라이선스 조건은 알려진 공개 라이선스 표기에서만 읽음
+- 공개 `kodfc.publish`: 점검(파일 지문, 개인정보 형태 검사, 권리 확인) → 계획 저장 → 사용자
+  확인 → 업로드. 기본 비공개. `huggingface_hub`는 선택 의존성 `kodfc[hf]`
+- MCP: `--workspace`를 주면 워크벤치 도구 11개 등록. 카탈로그 없이도 서버 실행 가능
+  (`kodfc-mcp --workspace DIR`). 권한 `--enable network,download,publish`(기본 `network`)
+- 오류 계약: 새 오류 코드의 `next_action`, `PROVIDER_RATE_LIMITED`·`PROVIDER_UNAVAILABLE`은
+  `retryable: true`
+- 에이전트 스킬 `skills/kodfc`(SKILL.md와 참고 문서)
+- 지원사업 수락·증거·릴리스 검증 모듈 12개를 `kodfc.program` 하위 패키지로 이동(동작 변경 없음)
+- README 재작성(이전 내용은 `docs/history/readme-2026-10.md`), 제공처 커넥터 안내, 기여 가이드에
+  커밋 규칙·워크벤치 규칙 추가, 제공처 이슈 템플릿
+
 ### 2026-10-16 MCP 응답 크기 상한과 Claude 클라이언트 검증
 
 - 새 `kodfc.mcp_budget`: MCP 응답을 압축 JSON 기준 추정 16,000토큰(ASCII 3자=1, 그 밖의 문자

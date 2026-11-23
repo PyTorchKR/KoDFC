@@ -90,14 +90,47 @@ repository trees it validates.
 - `cli_parser.KoreanArgumentParser` rewrites argparse usage errors into Korean and deliberately
   never echoes the user's input or absolute paths. New custom parser errors must be added to its
   allowlists or they collapse into a generic message.
-- `kodfc-mcp` runs `mcp_server.main`. The MCP server is a thin wrapper that exposes six read-only
-  tools, resources, and one prompt on top of `DatasetCatalogService`. It requires an explicit
-  `--repository-root` or `KODFC_REPOSITORY_ROOT` and must not gain profiling, evidence, or
-  write capabilities.
+- `kodfc-mcp` runs `mcp_server.main`. `create_mcp_server(config, workbench)` registers two
+  independent tool sets: the six read-only catalog tools (`_register_catalog`, needs
+  `--repository-root`, `--inventory-index`, or `KODFC_REPOSITORY_ROOT`) and the eleven workbench
+  tools (`mcp_workbench.register_workbench_tools`, needs `--workspace`). At least one must be
+  configured. The catalog tool set stays read-only and must not gain evidence or write
+  capabilities; side effects belong to the workbench tools.
 - `kodfc/__init__.py` exposes the public API lazily through `__getattr__`. A new public name
   needs three edits there: the `TYPE_CHECKING` import, `__all__`, and `_LAZY_EXPORTS`.
   `tests/test_public_api_surface.py` pins `__all__` as a versioned snapshot and checks that every
   export resolves.
+
+### Workbench (adopted 2026-11-24, see `docs/redesign-2026-11.md`)
+
+`workbench.Workbench` is the single service behind the workbench MCP tools. It composes:
+
+- `secrets.SecretStore`: provider keys from env vars, then `~/.config/kodfc/secrets.toml`
+  (0600). Key values must never reach MCP responses, errors, manifests, or logs. `kodfc auth`
+  reads keys from a prompt or stdin, never argv.
+- `http.HttpClient`: stdlib-only GET client restricted to HTTPS and an allowlist of hosts,
+  with manual redirects (auth headers dropped across hosts) and size limits. Tests inject a fake
+  `opener` (`tests/provider_fakes.py`); there are no live calls in the suite.
+- `providers/`: one module per provider implementing `providers.base.Provider`
+  (`search`, `get`, `list_files`, `download`), registered in `providers/__init__.py`. They pass
+  license and access statements through and never infer them. `docs/providers.md` lists the
+  endpoints and what still needs live verification.
+- `workspace.Workspace`: tools address data only as `downloads/<provider>/<id>/...` or
+  `@<root>/...`; `resolve()` walks each component and rejects symlinks. Data roots are fixed at
+  server start (`--data-root name=path[:preview]`). Raw values (column names, label values,
+  previews) are shown only when `ResolvedLocation.preview_allowed` is true.
+- `analysis`: wraps `profilers.local.profile_path` and stores the full report under
+  `<workspace>/reports/<report_id>.json`.
+- `fit`: `assess_fit(problem_spec, dataset, profile)` returns per-requirement
+  `met`/`not_met`/`unknown` with evidence. No overall score. `classify_license` reads terms only
+  from well-known license identifiers.
+- `publish`: `prepare_publication` writes a plan (file hashes, PII-shape scan counts, card draft,
+  blocking items); `publish` uploads only an unblocked, unchanged plan with `confirm=True`.
+  `huggingface_hub` is the optional extra `hf`.
+
+Capabilities (`network`, `download`, `publish`) come only from `--enable` and are checked in
+`Workbench._require`, not in tool descriptions. `skills/kodfc/SKILL.md` documents the agent
+procedure; update it when a tool contract changes.
 
 ### Validation layers
 

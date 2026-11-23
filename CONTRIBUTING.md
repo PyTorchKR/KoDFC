@@ -11,18 +11,23 @@ KODFC에 관심을 가져 주셔서 감사합니다. 이 문서는 처음 기여
 
 ### 프로젝트의 현재 상태
 
-- KODFC는 `v0.1` **개발 snapshot**입니다. 게시된 릴리스가 없습니다.
+- KODFC는 **개발 snapshot**입니다. 게시된 릴리스가 없습니다.
+- 2026-11-24에 [에이전트 워크벤치 재설계](docs/redesign-2026-11.md)를 채택했습니다. 실시간 제공처
+  검색, 적합성 검토, 로컬 분석, Hugging Face 공개가 MCP 도구로 들어왔습니다.
+- **가장 도움이 되는 기여는 제공처 커넥터의 실제 호출 확인입니다.** 커넥터는 합성 응답으로만
+  테스트했습니다. 본인 키로 써 보고 응답 형식이 다른 곳을 알려 주세요
+  ([확인 절차](docs/providers.md#실제-호출-확인-절차)).
 - 공식 Git remote, 이슈 트래커 URL, 담당 owner, 비공개 보안 채널이 **아직 지정되지 않았습니다.**
   지정되면 이 문서와 [유지보수·보안 정책](docs/maintenance-security-policy.md)을 함께 갱신합니다.
-- 카탈로그 3건과 카드 2건은 모두 자동화 보조 `draft`입니다. 사람 검토 콘텐츠가 가장 부족합니다.
+- 카탈로그 3건과 카드 2건은 모두 자동화 보조 `draft`입니다. 사람 검토 콘텐츠도 부족합니다.
 
 ### 지켜야 할 다섯 가지
 
 KODFC는 데이터셋을 평가절하하거나 순위를 매기는 프로젝트가 아닙니다. 모든 기여는 아래를
 전제로 합니다.
 
-1. **원본을 올리지 않습니다.** 원본 데이터, 승인받은 샘플, 개인정보, API 키, 제한 파생물은
-   커밋하지 않습니다. 스크린샷과 로그도 마찬가지입니다.
+1. **원본과 키를 올리지 않습니다.** 원본 데이터, 승인받은 샘플, 개인정보, API 키, 제한 파생물,
+   실제 제공처 응답을 녹화한 파일은 커밋하지 않습니다. 스크린샷과 로그도 마찬가지입니다.
 2. **추정하지 않습니다.** 확인하지 못한 라이선스·재배포·상업 이용·접근 조건은 `unknown` 또는
    `null`, 확인하지 않은 품질은 `not_assessed`로 남깁니다.
 3. **근거를 붙입니다.** 제공기관의 공식 페이지 같은 1차 출처나 재현 가능한 분석 결과를 연결합니다.
@@ -37,6 +42,9 @@ KODFC는 데이터셋을 평가절하하거나 순위를 매기는 프로젝트�
 |---|---|---|---|
 | 튜토리얼 따라 하기와 피드백 | 로컬 Python 환경 | 쉬움 | 기록된 외부 세션이면 인정 가능 |
 | 문서 개선·오류 수정 | 없음 | 쉬움 | — |
+| 제공처 커넥터 실제 호출 확인 | 본인 인증키 | 쉬움 | — |
+| 새 제공처 커넥터 | 공식 API 문서, 합성 테스트 | 보통 | — |
+| 스킬·도구 설명 개선 | 에이전트 호스트 | 쉬움 | — |
 | 카탈로그 `draft` 항목 추가 | 공식 출처 URL | 쉬움 | 사람 대조·승인 후 인정 |
 | Fitness Card 초안·근거 보강 | 공식 문서 검토 | 보통 | 사람 reviewer·승인 후 인정 |
 | 코드·테스트 (검증, CLI, 수집기, 프로파일러) | Python 3.12+, uv | 보통~어려움 | — |
@@ -89,19 +97,21 @@ uv run kodfc repository audit --repository-root .
 
 ### 구조 한눈에 보기
 
-| 위치 | 역할 |
+| 위치 | 내용 |
 |---|---|
-| `schemas/*.schema.json` | 모든 문서 형식의 기준. 새 스키마·버전은 `src/kodfc/schema_store.py`의 `SCHEMA_VERSIONS`에 등록. 배포한 버전 파일은 바꾸지 않음([버전 정책](docs/schema-versioning.md)) |
-| `src/kodfc/cli.py`, `cli_parser.py` | argparse CLI. 서브명령마다 `_handler(args) -> int` |
-| `src/kodfc/validation.py` | JSON Schema 검사 뒤 의미 검사 |
-| `src/kodfc/repository.py` | 읽기 전용 `DatasetCatalogService`. CLI와 MCP가 공유 |
-| `src/kodfc/collectors/` | 오프라인 수집·정규화. 출력은 항상 `draft` |
-| `src/kodfc/profilers/` | `allowed_root` 안의 결정적 로컬 프로파일러 |
-| `src/kodfc/acceptance*.py`, `*_evidence.py`, `roadmap_readiness.py` | 승인·실행·월별 gate 증거 검증 |
-| `src/kodfc/mcp_server.py` | 로컬 stdio 읽기 전용 MCP |
-| `tests/` | pytest. `tests/conftest.py`의 `repository_root` fixture 사용 |
+| `src/kodfc/providers/` | 제공처 커넥터. 추가 방법은 [제공처 커넥터 안내](docs/providers.md#3-새-제공처-커넥터-추가) |
+| `src/kodfc/secrets.py`, `http.py` | 인증키 보관, 허용 호스트만 호출하는 HTTP 클라이언트 |
+| `src/kodfc/workspace.py`, `analysis.py` | 작업공간 경로 경계, 프로파일·미리보기 |
+| `src/kodfc/fit.py`, `publish.py` | 문제별 적합성 대조, 공개 전 점검과 업로드 |
+| `src/kodfc/workbench.py`, `mcp_workbench.py` | 서비스와 MCP 도구 등록. 도구는 얇게, 검사는 서비스에 |
+| `src/kodfc/mcp_server.py`, `repository.py`, `inventory_index.py` | 카탈로그 조회 MCP와 백엔드 |
+| `src/kodfc/validation.py`, `profilers/`, `collectors/` | 스키마·의미 검증, 로컬 프로파일러, 오프라인 수집 |
+| `src/kodfc/program/` | 지원사업 gate의 수락·증거·릴리스 검증 |
+| `skills/kodfc/` | 에이전트 스킬. 도구 계약이 바뀌면 함께 고칩니다 |
+| `schemas/`, `catalog/`, `cards/` | 스키마와 카탈로그·Fitness Card 데이터 |
 
-더 자세한 구조는 [CLAUDE.md](CLAUDE.md)의 Architecture 절에 있습니다.
+더 자세한 설명은 [CLAUDE.md](CLAUDE.md)의 Architecture 절과
+[재설계안](docs/redesign-2026-11.md)에 있습니다.
 
 ### 코드 규칙
 
@@ -124,6 +134,18 @@ uv run kodfc repository audit --repository-root .
 - **선택 의존성:** `torch`는 core 의존성에 넣지 않습니다.
 - **릴리스 도구:** `src/kodfc/release_artifacts.py`는 표준 라이브러리만 쓰고 `kodfc`를 import하지
   않습니다.
+
+### 워크벤치·커넥터 규칙
+
+- MCP 도구는 절대경로와 인증키를 받지 않습니다. 새 도구 인자가 파일을 가리키면
+  `Workspace.resolve()`를 거치게 합니다.
+- 네트워크 호출·내려받기·업로드는 `Workbench._require()`의 권한 검사를 지나야 합니다. 도구
+  annotation이나 스킬 문구를 접근 제어로 쓰지 않습니다.
+- 키가 응답·오류·manifest·로그에 들어가지 않는지 테스트로 확인합니다.
+- 이용조건을 추정하는 코드를 넣지 않습니다. `fit.classify_license`에 라이선스를 더할 때는 그
+  라이선스의 공식 조건을 PR에 적습니다.
+- 적합성 결과에 종합 점수·순위를 넣지 않습니다.
+- 커넥터 테스트는 합성 응답만 씁니다(`tests/provider_fakes.py`).
 
 ### 테스트 규칙
 
@@ -269,6 +291,22 @@ fixture로 한 batch의 shape, dtype, label mapping을 검증합니다. 실제 �
 데이터 실행으로 인정되지 않습니다.
 
 ## 10. Pull Request
+
+### 커밋과 PR 제목
+
+[Conventional Commits](https://www.conventionalcommits.org/ko/v1.0.0/) 접두어를 씁니다.
+
+| 접두어 | 쓰는 때 | 예 |
+|---|---|---|
+| `feat` | 새 기능 | `feat(providers): add Seoul open data connector` |
+| `fix` | 버그 수정 | `fix(kosis): handle tables without classification levels` |
+| `docs` | 문서만 | `docs: explain data root preview flag` |
+| `refactor` | 동작이 같은 구조 변경 | `refactor: split catalog tool registration` |
+| `test` | 테스트만 | `test(fit): cover KOGL type 3` |
+| `chore` | 빌드·설정·의존성 | `chore: bump huggingface_hub` |
+
+범위(`(providers)` 등)는 선택입니다. 한 커밋에는 한 가지 변경을 담고, 커밋마다 네 가지 검사
+(ruff check, ruff format, mypy, pytest)가 통과하게 합니다. PR 제목도 같은 접두어로 시작합니다.
 
 ### 제출
 

@@ -1,3 +1,6 @@
+<!-- PR 제목은 커밋과 같은 접두어로 시작합니다: feat, fix, docs, refactor, test, chore
+     예) feat(providers): 서울 열린데이터광장 커넥터 추가 -->
+
 ## 변경 내용
 
 <!-- 무엇을 왜 변경했는지 설명해 주세요. -->
@@ -8,6 +11,7 @@
 - [ ] Fitness Card
 - [ ] 스키마 또는 공개 API
 - [ ] Python 코드 또는 CLI
+- [ ] 제공처 커넥터 또는 워크벤치(MCP 도구·스킬)
 - [ ] 수집 mapping 또는 프로파일링 결과
 - [ ] 테스트
 - [ ] 문서 또는 커뮤니티 운영 자료
@@ -23,6 +27,8 @@
 <!-- 프로파일링 결과가 있으면 report 상대경로, 입력 범위(원본 제외), fingerprint, 환경, sampling/limits와 재현 명령을 적어 주세요. -->
 
 ## 확인 사항
+
+- [ ] 인증키·원문 데이터·개인정보·실제 응답 녹화 파일이 들어 있지 않습니다.
 
 - [ ] `uv run ruff check .`를 통과했습니다.
 - [ ] `uv run ruff format --check .`를 통과했습니다.
