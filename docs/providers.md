@@ -8,8 +8,8 @@
 
 | 제공처 | ID | 키가 필요한 일 | 키 환경변수 |
 |---|---|---|---|
-| 공공데이터포털 | `data-go-kr` | 검색 | `DATA_GO_KR_KEY` |
-| AI Hub | `aihub` | 내려받기 | `AIHUB_APIKEY` |
+| 공공데이터포털 | `data-go-kr` | 검색, 내려받기 | `DATA_GO_KR_KEY` |
+| AI Hub | `aihub` | 내려받기. 키가 있으면 키워드 검색·상세 조회도 됨 | `AIHUB_APIKEY` |
 | KOSIS | `kosis` | 전부 | `KOSIS_API_KEY` |
 | Hugging Face Hub | `huggingface` | 비공개·gated 자료, 업로드 | `HF_TOKEN` |
 
@@ -17,28 +17,35 @@
 
 | 제공처 | 기능 | 호출 | 근거 |
 |---|---|---|---|
-| 공공데이터포털 | 검색 | `GET api.odcloud.kr/api/15077093/v1/dataset` (`Authorization: Infuser 키`, `cond[title::LIKE]`) | 포털의 "목록개방현황 조회서비스" Swagger. 활용신청 필요 |
-| | 상세·파일 | `GET www.data.go.kr/catalog/{id}/fileData.json` (또는 `openapi.json`) | 포털이 공개하는 schema.org JSON |
-| AI Hub | 목록 | `GET api.aihub.or.kr/info/dataset.do` | 공식 `aihubshell`이 쓰는 API |
+| 공공데이터포털 | 검색 | `GET api.odcloud.kr/api/15077093/v1/dataset` (`Authorization: Infuser 키`, `cond[title::LIKE]`) | "목록개방현황 조회서비스"의 [공개 Swagger](https://infuser.odcloud.kr/oas/docs?namespace=15077093/v1). 활용신청 필요 |
+| | 상세 | `GET www.data.go.kr/catalog/{id}/fileData.json` (또는 `openapi.json`) | 포털이 공개하는 schema.org JSON |
+| | 파일 목록 | `GET infuser.odcloud.kr/oas/docs?namespace={id}/v1` | 파일데이터 자동 변환 API의 Swagger |
+| | 내려받기 | `GET api.odcloud.kr/api/{id}/v1/uddi:…?page=&perPage=1000` → CSV로 저장 | 위 Swagger의 경로. 데이터별 활용신청 필요 |
+| AI Hub | 검색·상세(키 있음) | `GET aihub.or.kr/mcp/dataSetList.do`, `dataSetDetail.do` (`X-API-KEY`, `X-MCP-Tool` 헤더) | 공식 MCP 서버가 쓰는 메타데이터 API |
+| | 목록(키 없음) | `GET api.aihub.or.kr/info/dataset.do` | 공식 `aihubshell`이 쓰는 API |
 | | 파일 구조 | `GET api.aihub.or.kr/info/{datasetkey}.do` | 위와 같음 |
 | | 내려받기 | `GET api.aihub.or.kr/down/0.6/{datasetkey}.do?fileSn=…` (`apikey` 헤더) | 위와 같음. tar 응답 |
 | KOSIS | 검색 | `GET kosis.kr/openapi/statisticsSearch.do?method=getList` | [통합검색 개발가이드](https://kosis.kr/openapi/devGuide/devGuide_0701List.do) |
 | | 상세 | `GET kosis.kr/openapi/statisticsData.do?method=getMeta&type=TBL\|PRD\|ITM` | 통계표설명 개발가이드 |
 | | 내려받기 | `GET kosis.kr/openapi/Param/statisticsParameterData.do?method=getList` | [통계자료 개발가이드](https://kosis.kr/openapi/devGuide/devGuide_0201List.do) |
-| Hugging Face | 검색·상세·파일 | `GET huggingface.co/api/datasets[/{id}[/tree/{sha}]]` | [Hub API](https://huggingface.co/docs/hub/api) |
+| Hugging Face | 검색·상세·파일 | `GET huggingface.co/api/datasets[/{id}[/tree/{sha}]]` (파일 목록은 `Link: rel="next"`를 따라감) | [Hub API](https://huggingface.co/docs/hub/api) |
 | | 내려받기 | `GET huggingface.co/datasets/{id}/resolve/{sha}/{path}` | 위와 같음 |
+
+AI Hub API 형식은 공식 Shell 안내와 커뮤니티 명세
+[AIHub4All](https://github.com/acidsound/aihub4all)(aihubshell v0.6 소스, 공식 MCP 서버 소스,
+2026-11-08 실측 기록)을 근거로 했습니다.
 
 ## 2. 검증 상태 (2026-11-24)
 
-**모든 커넥터는 합성 응답으로만 테스트했습니다.** 개발 환경이 제공처에 연결할 수 없어 실제 키를
-쓴 호출은 하지 못했습니다. 특히 아래는 실제 응답으로 확인이 필요합니다.
+**커넥터 테스트는 합성 응답만 씁니다.** 개발 환경이 제공처에 직접 연결할 수 없어 실제 키를 쓴
+호출은 하지 못했습니다. 아래 표는 공개 자료로 형식을 확인한 것과 아직 확인하지 못한 것입니다.
 
-| 제공처 | 확인이 필요한 것 |
-|---|---|
-| 공공데이터포털 | `/v1/dataset` 응답 행의 필드 이름(ID·제목·기관·확장자). 후보 이름을 순서대로 찾도록 해 두었고 원래 행은 `provider_metadata.row`에 남깁니다. `fileData.json`의 `distribution.contentUrl` 유무 |
-| AI Hub | 목록·파일 구조 텍스트의 줄 형식, 내려받기 API 버전(`0.6`), tar 안 조각 이름 규칙(`.part숫자`) |
-| KOSIS | `getMeta`의 `type` 값과 필드, 분류 단계 수 계산, 오류 코드 |
-| Hugging Face | gated 자료의 응답 상태, CDN 리다이렉트 호스트(`*.hf.co` 밖이면 차단됨) |
+| 제공처 | 공개 자료로 확인한 것 | 실제 호출로 확인이 필요한 것 |
+|---|---|---|
+| 공공데이터포털 | 검색 API의 인증·필터·행 필드 이름(공개 Swagger), 상세 JSON의 키(실제 문서 1건) | 자동 변환 API Swagger의 경로 형식(`/{id}/v1/uddi:…`)과 자료 응답의 `data`·`totalCount`, 활용신청이 안 된 경우의 응답 상태 |
+| AI Hub | 경로, 헤더, 메타데이터 API의 응답 포장, `/info`가 502·503과 함께 본문을 주는 동작, tar 조각 이름(`.part<바이트 위치>`) (AIHub4All 기록) | 목록·파일 구조 텍스트의 줄 형식, 승인이 안 된 내려받기의 응답 |
+| KOSIS | 요청 인자와 통합검색 응답 필드(공식 개발가이드) | `getMeta`의 `type` 값과 필드, 분류 단계 수 계산, 오류 코드 |
+| Hugging Face | 사용하는 `huggingface_hub` 1.33의 업로드 함수 시그니처 | gated 자료의 응답 상태, CDN 리다이렉트 호스트(`*.hf.co` 밖이면 차단됨), 실제 업로드 |
 
 ### 실제 호출 확인 절차
 
