@@ -122,7 +122,16 @@ def test_profile_evidence_overrides_declared_and_checks_fields() -> None:
         ("cc-by-4.0", ("allowed", "allowed")),
         ("CC BY-NC-SA 4.0", ("prohibited", "conditional")),
         ("공공누리 제1유형", ("allowed", "allowed")),
-        ("공공누리 제2유형: 출처표시 + 상업적 이용금지", ("prohibited", "conditional")),
+        ("공공누리 제2유형", ("prohibited", "conditional")),
+        ("cc-by-sa-4.0", ("allowed", "conditional")),
+        ("cc-by-nd-4.0", ("allowed", "conditional")),
+        # 부분 일치로 허용이라고 읽으면 안 되는 문구들
+        ("공공누리 제2유형: 출처표시 + 상업적 이용금지", ("unknown", "unknown")),
+        ("CC BY 4.0 (non-commercial use only)", ("unknown", "unknown")),
+        ("Unlicensed - all rights reserved", ("unknown", "unknown")),
+        ("Not Apache; proprietary", ("unknown", "unknown")),
+        ("공공누리 제1유형 아님, 별도 협의", ("unknown", "unknown")),
+        ("연구 목적에 한함 (CC-BY 준용)", ("unknown", "unknown")),
         ("이용허락범위 제한 없음", ("allowed", "allowed")),
         ("other", ("unknown", "unknown")),
         ("https://data.go.kr/ugs/selectPortalPolicyView.do", ("unknown", "unknown")),
@@ -157,3 +166,18 @@ def test_license_terms_are_read_only_from_known_licenses(
 def test_invalid_specs_are_rejected(document: dict[str, Any]) -> None:
     with pytest.raises(KODFCError, match="INVALID_PROBLEM_SPEC"):
         parse_problem_spec(document)
+
+
+def test_dates_are_normalized_before_comparison_and_api_key_is_not_approval_free() -> None:
+    spec = _spec(
+        {"id": "fresh", "kind": "updated_after", "value": "2023-12"},
+        {"id": "open", "kind": "no_approval"},
+    )
+    compact = {**HF_DATASET, "updated_at": "202306", "access_type": "api_key"}
+    by_id = {r["requirement_id"]: r for r in assess_fit(spec, compact)["results"]}
+    assert by_id["fresh"]["status"] == "not_met"
+    assert by_id["open"]["status"] == "unknown"
+    coarse = {**HF_DATASET, "updated_at": "2023"}
+    assert assess_fit(spec, coarse)["results"][0]["status"] == "unknown"
+    dotted = {**HF_DATASET, "updated_at": "2024.01.15"}
+    assert assess_fit(spec, dotted)["results"][0]["status"] == "met"

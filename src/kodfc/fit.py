@@ -43,26 +43,60 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _DATE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
 _NO_APPROVAL: Final[dict[str, str]] = {
     "open": "met",
-    "api_key": "met",
     "approval_required": "not_met",
     "gated": "not_met",
     "login": "not_met",
     "restricted": "not_met",
 }
-# (패턴, 상업 이용, 재배포). 위에서부터 처음 맞는 것을 쓴다. 비상업 조건을 먼저 본다.
-_NONCOMMERCIAL = (
-    r"cc[-_ ]?by[-_ ]?nc|noncommercial|비상업"
-    r"|공공누리\s*제?\s*[24]\s*유형|kogl[-_ ]?type[-_ ]?[24]"
-)
-_OPEN_LICENSES = (
-    r"cc0|cc[-_ ]?by|apache|\bmit\b|bsd|odc[-_ ]?by|odbl|pddl|cdla[-_ ]?permissive|unlicense"
-)
-_OPEN_KOREAN = r"공공누리\s*제?\s*[13]\s*유형|kogl[-_ ]?type[-_ ]?[13]|이용허락범위\s*제한\s*없음"
-_LICENSE_TERMS: Final[tuple[tuple[re.Pattern[str], str, str], ...]] = (
-    (re.compile(_NONCOMMERCIAL), "prohibited", "conditional"),
-    (re.compile(_OPEN_LICENSES), "allowed", "allowed"),
-    (re.compile(_OPEN_KOREAN), "allowed", "allowed"),
-)
+# 정확히 이 표기일 때만 조건을 읽는다(공백·-·_·대소문자는 무시). 부분 일치는 쓰지 않는다:
+# "CC BY 4.0 (비상업 한정)" 같은 문구를 허용으로 읽지 않기 위해서다. 값은 (상업 이용, 재배포).
+_OPEN = ("allowed", "allowed")
+_SHARE_CONDITIONS = ("allowed", "conditional")
+_NONCOMMERCIAL = ("prohibited", "conditional")
+_LICENSE_TABLE: Final[dict[str, tuple[str, str]]] = {
+    **dict.fromkeys(
+        (
+            "cc0",
+            "cc01.0",
+            "ccby4.0",
+            "ccby3.0",
+            "ccby2.0",
+            "apache2.0",
+            "mit",
+            "bsd2clause",
+            "bsd3clause",
+            "odcby",
+            "pddl",
+            "cdlapermissive1.0",
+            "cdlapermissive2.0",
+            "unlicense",
+            "공공누리제1유형",
+            "kogltype1",
+            "이용허락범위제한없음",
+        ),
+        _OPEN,
+    ),
+    **dict.fromkeys(
+        ("ccbysa4.0", "ccbysa3.0", "ccbynd4.0", "odbl", "공공누리제3유형", "kogltype3"),
+        _SHARE_CONDITIONS,
+    ),
+    **dict.fromkeys(
+        (
+            "ccbync4.0",
+            "ccbync3.0",
+            "ccbyncsa4.0",
+            "ccbyncsa3.0",
+            "ccbyncnd4.0",
+            "공공누리제2유형",
+            "공공누리제4유형",
+            "kogltype2",
+            "kogltype4",
+        ),
+        _NONCOMMERCIAL,
+    ),
+}
+_LICENSE_SEPARATORS = re.compile(r"[\s_\-]+")
+_OBSERVED_DATE = re.compile(r"^(\d{4})(?:[-./]?(\d{2}))?(?:[-./]?(\d{2}))?")
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,15 +225,15 @@ def assess_fit(
 
 
 def classify_license(text: str | None) -> tuple[str, str]:
-    """라이선스 표기에서 (상업 이용, 재배포) 조건을 읽는다. 모르면 ``unknown``이다."""
+    """라이선스 표기에서 (상업 이용, 재배포) 조건을 읽는다.
+
+    널리 알려진 라이선스 식별자와 정확히 같을 때만 읽고, 그 밖의 문구는 ``unknown``이다.
+    """
 
     if not text:
         return "unknown", "unknown"
-    lowered = text.casefold()
-    for pattern, commercial, redistribution in _LICENSE_TERMS:
-        if pattern.search(lowered):
-            return commercial, redistribution
-    return "unknown", "unknown"
+    normalized = _LICENSE_SEPARATORS.sub("", text.casefold())
+    return _LICENSE_TABLE.get(normalized, ("unknown", "unknown"))
 
 
 def _facts(dataset: Mapping[str, Any]) -> _Facts:
@@ -265,7 +299,10 @@ def _check(
         status = _NO_APPROVAL.get(facts.access_type, "unknown")
         evidence = [_evidence(facts.source, "access_type", facts.access_type)]
         if status != "met":
-            next_action = "제공처에서 이용 신청·승인 절차와 소요 기간을 확인하세요."
+            next_action = (
+                "제공처에서 이용 신청·승인 절차와 소요 기간을 확인하세요. 인증키만 필요한 자료도 "
+                "활용신청이 필요할 수 있습니다."
+            )
     elif kind in {"language", "modality", "task"}:
         field_name = {"language": "languages", "modality": "modalities", "task": "tasks"}[kind]
         declared = getattr(facts, field_name)
@@ -303,8 +340,9 @@ def _check(
     elif kind == "updated_after":
         observed = facts.updated_at
         evidence = [_evidence(facts.source, "updated_at", observed)]
-        if observed and len(observed) >= len(value):
-            status = "met" if observed[: len(value)] >= value else "not_met"
+        comparable = _comparable_date(observed, len(value))
+        if comparable is not None:
+            status = "met" if comparable >= value else "not_met"
         else:
             next_action = "제공처 상세 페이지에서 수정일·수록 기간을 확인하세요."
     else:
@@ -352,6 +390,16 @@ def _check_fields(
             "없는 필드를 다른 자료로 보완할 수 있는지 확인하세요.",
         )
     return "met", {"missing": []}, evidence, None
+
+
+def _comparable_date(observed: str | None, length: int) -> str | None:
+    """제공처 날짜를 YYYY[-MM[-DD]]로 맞춘다. 필요한 자리까지 없으면 ``None``."""
+
+    match = _OBSERVED_DATE.match(observed or "")
+    if match is None:
+        return None
+    normalized = "-".join(part for part in match.groups() if part)
+    return normalized[:length] if len(normalized) >= length else None
 
 
 def _contains_all(declared: tuple[str, ...], expected: list[str]) -> str:
