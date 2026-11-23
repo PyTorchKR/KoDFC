@@ -14,7 +14,7 @@ import json
 import os
 import re
 import stat
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +28,7 @@ REPORTS_DIR: Final[str] = "reports"
 PUBLICATIONS_DIR: Final[str] = "publications"
 SOURCE_MANIFEST: Final[str] = ".kodfc-source.json"
 DEFAULT_MAX_DOWNLOAD_BYTES: Final[int] = 2 * 1024**3
+PREVIEWABLE_ACCESS_TYPES: Final[frozenset[str]] = frozenset({"open", "api_key"})
 MAX_LOCATION_LENGTH: Final[int] = 500
 MAX_LISTED_FILES: Final[int] = 500
 _ROOT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -107,7 +108,13 @@ def add_workbench_arguments(parser: Any) -> None:
 class Workspace:
     """작업공간 폴더와 등록된 데이터 루트."""
 
-    def __init__(self, root: Path, data_roots: Mapping[str, DataRoot] | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        data_roots: Mapping[str, DataRoot] | None = None,
+        *,
+        protected_dirs: Sequence[Path] = (),
+    ) -> None:
         try:
             root = root.expanduser()
             root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -122,6 +129,13 @@ class Workspace:
                 raise KODFCError(
                     "INVALID_DATA_ROOT: 데이터 루트와 작업공간은 서로를 포함할 수 없습니다."
                 )
+            for protected in protected_dirs:
+                target = protected.expanduser().resolve(strict=False)
+                if data_root.path == target or data_root.path in target.parents:
+                    raise KODFCError(
+                        "INVALID_DATA_ROOT: 인증키 설정 폴더를 포함하는 폴더(예: 홈 폴더 전체)는 "
+                        "데이터 루트로 쓸 수 없습니다. 데이터가 있는 하위 폴더를 지정하세요."
+                    )
 
     @property
     def root(self) -> Path:
@@ -149,7 +163,13 @@ class Workspace:
             preview_allowed = data_root.preview
         elif parts[0] == DOWNLOADS_DIR:
             root, relative, kind = self._root / DOWNLOADS_DIR, Path(*parts[1:]), "download"
-            preview_allowed = True
+            # 승인·동의가 필요한 자료는 내려받았더라도 원문을 기본으로 보여 주지 않는다.
+            manifest = (
+                self._read_manifest(root / Path(*relative.parts[:2]))
+                if len(relative.parts) >= 2
+                else None
+            )
+            preview_allowed = (manifest or {}).get("access_type") in PREVIEWABLE_ACCESS_TYPES
         else:
             raise KODFCError(
                 "INVALID_LOCATION: 위치는 'downloads/…' 또는 '@루트이름/…' 형식이어야 합니다."
@@ -160,7 +180,8 @@ class Workspace:
     def download_dir(self, provider: str, dataset_id: str) -> tuple[Path, str]:
         """내려받을 폴더를 만들고 (경로, 위치 문자열)을 돌려준다."""
 
-        relative = Path(safe_segment(provider)) / safe_segment(dataset_id)
+        # 'a/b'와 'a_b'가 같은 폴더가 되지 않도록 구분자를 따로 적는다.
+        relative = Path(safe_segment(provider)) / safe_segment(dataset_id.replace("/", "__"))
         target = self._root / DOWNLOADS_DIR / relative
         try:
             target.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -174,8 +195,13 @@ class Workspace:
     ) -> None:
         """내려받은 자료의 출처·이용조건 표기·파일 지문을 폴더에 남긴다(키는 쓰지 않는다)."""
 
-        manifest = self._read_manifest(directory) or {"files": []}
-        known = {item["path"]: item for item in manifest.get("files", []) if "path" in item}
+        manifest = self._read_manifest(directory) or {}
+        previous = manifest.get("files")
+        known = {
+            item["path"]: item
+            for item in (previous if isinstance(previous, list) else [])
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        }
         for saved in files:
             known[saved.path] = {
                 "path": saved.path,
@@ -220,7 +246,7 @@ class Workspace:
                         "location": f"{DOWNLOADS_DIR}/{provider_dir.name}/{dataset_dir.name}",
                         "ref": _ref(manifest),
                         "title": manifest.get("title"),
-                        "file_count": len(manifest.get("files", [])),
+                        "file_count": len(manifest.get("files") or []),
                         "retrieved_at": manifest.get("retrieved_at"),
                     }
                 )
@@ -249,9 +275,11 @@ class Workspace:
             if len(entries) >= limit:
                 truncated = True
                 break
-            entries.append(
-                {"path": path.relative_to(base).as_posix(), "size_bytes": path.lstat().st_size}
-            )
+            try:
+                size = path.lstat().st_size
+            except OSError:
+                continue
+            entries.append({"path": path.relative_to(base).as_posix(), "size_bytes": size})
         return {
             "location": location,
             "kind": resolved.kind,
@@ -285,6 +313,8 @@ def _location_parts(location: str) -> list[str]:
     parts = location.rstrip("/").split("/")
     if any(part in {"", ".", ".."} for part in parts):
         raise KODFCError("INVALID_LOCATION: 위치에 빈 조각이나 '.', '..'을 쓸 수 없습니다.")
+    if any(part.startswith(".") for part in parts):
+        raise KODFCError("INVALID_LOCATION: 점(.)으로 시작하는 숨김 파일·폴더는 쓸 수 없습니다.")
     return parts
 
 

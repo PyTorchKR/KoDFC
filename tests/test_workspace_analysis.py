@@ -36,14 +36,27 @@ def workspace(tmp_path: Path) -> Workspace:
 def _download(workspace: Workspace) -> str:
     directory, location = workspace.download_dir("kosis", "101:DT_SYN")
     (directory / "data.csv").write_text("PRD_DE,DT\n2024,10\n2025,11\n", encoding="utf-8")
-    dataset = ProviderDataset("kosis", "101:DT_SYN", "합성 통계", "https://kosis.kr/x")
+    dataset = ProviderDataset(
+        "kosis", "101:DT_SYN", "합성 통계", "https://kosis.kr/x", access_type="api_key"
+    )
     workspace.record_source(directory, dataset, [SavedFile("data.csv", 27, "0" * 64)])
     return location
 
 
 @pytest.mark.parametrize(
     "location",
-    ["/etc/passwd", "~/x", "downloads/../..", "reports/x", "@private/../x", "", "a\\b", "@nope"],
+    [
+        "/etc/passwd",
+        "~/x",
+        "downloads/../..",
+        "reports/x",
+        "@private/../x",
+        "",
+        "a\\b",
+        "@nope",
+        "@private/.env",
+        "@shared/.git/config",
+    ],
 )
 def test_locations_outside_roots_are_rejected(workspace: Workspace, location: str) -> None:
     with pytest.raises(KODFCError) as raised:
@@ -112,3 +125,34 @@ def test_preview_requires_permission_and_infers_types(workspace: Workspace) -> N
     assert csv_preview["rows"] == [{"PRD_DE": "2024", "DT": "10"}]
     with pytest.raises(KODFCError, match="INVALID_LOCATION"):
         preview_location(workspace, "@shared")
+
+
+def test_restricted_downloads_are_not_previewable_by_default(workspace: Workspace) -> None:
+    directory, location = workspace.download_dir("aihub", "569")
+    (directory / "data.csv").write_text("text,label\n가,a\n", encoding="utf-8")
+    dataset = ProviderDataset(
+        "aihub", "569", "합성", "https://aihub.or.kr/x", access_type="approval_required"
+    )
+    workspace.record_source(directory, dataset, [SavedFile("data.csv", 16, "0" * 64)])
+    with pytest.raises(KODFCError, match="PREVIEW_NOT_ALLOWED"):
+        preview_location(workspace, location + "/data.csv")
+    assert profile_location(workspace, location)["column_name_mode"] == "sha256"
+    # 출처 기록이 없는 폴더와 상위 폴더도 원문을 보여 주지 않는다.
+    assert workspace.resolve("downloads").preview_allowed is False
+
+
+def test_data_root_containing_the_key_folder_is_rejected(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    (home / ".config" / "kodfc").mkdir(parents=True)
+    with pytest.raises(KODFCError, match="INVALID_DATA_ROOT"):
+        Workspace(
+            tmp_path / "ws",
+            {"home": DataRoot("home", home.resolve())},
+            protected_dirs=[home / ".config" / "kodfc"],
+        )
+
+
+def test_slash_and_underscore_ids_get_different_folders(workspace: Workspace) -> None:
+    _, first = workspace.download_dir("huggingface", "a_b/c")
+    _, second = workspace.download_dir("huggingface", "a/b_c")
+    assert first != second

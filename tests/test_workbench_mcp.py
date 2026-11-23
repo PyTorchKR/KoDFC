@@ -95,8 +95,9 @@ def test_capabilities_parse_and_validate(tmp_path: Path) -> None:
     assert parse_capabilities("none") == frozenset()
     with pytest.raises(KODFCError, match="INVALID_CAPABILITY"):
         WorkbenchConfig(tmp_path, capabilities=frozenset({"root"}))
-    with pytest.raises(KODFCError, match="INVALID_CAPABILITY"):
-        WorkbenchConfig(tmp_path, capabilities=frozenset({"download"}))
+    for alone in ("download", "publish"):
+        with pytest.raises(KODFCError, match="INVALID_CAPABILITY"):
+            WorkbenchConfig(tmp_path, capabilities=frozenset({alone}))
 
 
 def test_capability_gates_are_enforced_in_the_service(tmp_path: Path) -> None:
@@ -182,7 +183,7 @@ def test_full_flow_through_mcp_tools(tmp_path: Path) -> None:
                 client, "download_dataset", {"ref": ref, "file_ids": ["train.jsonl"]}
             )
             location = saved["location"]
-            assert location == "downloads/huggingface/synthetic_korean-qa"
+            assert location == "downloads/huggingface/synthetic__korean-qa"
             listing = await call(client, "list_workspace", {})
             assert listing["downloads"][0]["ref"] == ref
 
@@ -265,5 +266,100 @@ def test_stdio_server_starts_with_workspace_only(tmp_path: Path) -> None:
             assert status.structured_content["capabilities"]["network"] is False
             denied = await client.call_tool("search_live", {"query": "korean"})
             assert denied.is_error
+
+    asyncio.run(scenario())
+
+
+def test_failed_download_leaves_nothing_and_can_be_retried(tmp_path: Path) -> None:
+    workbench = _workbench(tmp_path)
+    ref = "huggingface:synthetic/korean-qa"
+    small = Workbench(
+        WorkbenchConfig(
+            workspace_root=tmp_path / "ws",
+            capabilities=parse_capabilities("all"),
+            max_download_bytes=5,
+        ),
+        secrets=workbench._secrets,
+        providers=workbench._providers,
+    )
+    with pytest.raises(KODFCError, match="DOWNLOAD_TOO_LARGE"):
+        small.download_dataset(ref, file_ids=["train.jsonl"])
+    folder = tmp_path / "ws" / "downloads" / "huggingface" / "synthetic__korean-qa"
+    assert list(folder.iterdir()) == []
+
+    saved = workbench.download_dataset(ref, file_ids=["train.jsonl"])
+    assert saved["file_count"] == 1 and (folder / "train.jsonl").is_file()
+    assert sorted(p.name for p in folder.iterdir()) == [".kodfc-source.json", "train.jsonl"]
+    with pytest.raises(KODFCError, match="DOWNLOAD_TARGET_EXISTS"):
+        workbench.download_dataset(ref, file_ids=["train.jsonl"])
+    assert sorted(p.name for p in folder.iterdir()) == [".kodfc-source.json", "train.jsonl"]
+
+
+def test_profile_of_other_data_cannot_back_a_live_dataset(tmp_path: Path) -> None:
+    workbench = _workbench(tmp_path)
+    report = workbench.profile_data("@mine/notes.csv")
+    spec = {"goal": "g", "requirements": [{"kind": "min_records", "value": 1}]}
+    with pytest.raises(KODFCError, match="REPORT_MISMATCH"):
+        workbench.assess_fit(
+            spec, dataset_ref="huggingface:synthetic/korean-qa", report_id=report["report_id"]
+        )
+
+
+def test_publication_cannot_skip_rights_or_reach_hidden_files(tmp_path: Path) -> None:
+    workbench = _workbench(tmp_path)
+    workbench.download_dataset("huggingface:synthetic/korean-qa", file_ids=["train.jsonl"])
+    arguments = {
+        "repo_id": "tester/x",
+        "license_id": "cc-by-4.0",
+        "pretty_name": "x",
+        "description": "x",
+    }
+    for shallow in ("downloads", "downloads/huggingface"):
+        with pytest.raises(KODFCError, match="SOURCE_RECORD_MISSING"):
+            workbench.prepare_publication(shallow, **arguments)
+    (tmp_path / "mine" / ".env").write_text("TOKEN=secret", "utf-8")
+    with pytest.raises(KODFCError, match="INVALID_LOCATION"):
+        workbench.prepare_publication("@mine/.env", **arguments)
+    plan = workbench.prepare_publication("@mine", **arguments)
+    assert [item["path"] for item in plan["files"]] == ["notes.csv"]
+
+
+def test_tampered_plan_is_rejected(tmp_path: Path) -> None:
+    uploader = RecordingUploader()
+    workbench = _workbench(tmp_path, uploader=uploader)
+    workbench.download_dataset("huggingface:synthetic/korean-qa", file_ids=["train.jsonl"])
+    plan = workbench.prepare_publication(
+        "downloads/huggingface/synthetic__korean-qa",
+        repo_id="tester/x",
+        license_id="cc-by-4.0",
+        pretty_name="x",
+        description="x",
+    )
+    assert plan["ready"] is False
+    path = tmp_path / "ws" / "publications" / f"{plan['plan_id']}.json"
+    document = json.loads(path.read_text("utf-8"))
+    document["blocking"] = []
+    path.write_text(json.dumps(document, ensure_ascii=False), "utf-8")
+    with pytest.raises(KODFCError, match="PLAN_NOT_FOUND"):
+        workbench.publish_dataset(plan["plan_id"], confirm=True)
+    assert uploader.repos == []
+
+
+def test_unexpected_exceptions_do_not_leak_details(tmp_path: Path) -> None:
+    workbench = _workbench(tmp_path)
+
+    def boom(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("/Users/someone/secret/path hf_SECRET")
+
+    workbench.setup_status = boom  # type: ignore[method-assign]
+
+    async def scenario() -> None:
+        async with Client(create_mcp_server(workbench=workbench)) as client:
+            result = await client.call_tool("get_setup_status", {})
+            assert result.is_error
+            text = result.content[0].text  # type: ignore[union-attr]
+            error = parse_tool_error(text)
+            assert error is not None and error["code"] == "INTERNAL_ERROR"
+            assert "secret" not in text and "hf_SECRET" not in text
 
     asyncio.run(scenario())

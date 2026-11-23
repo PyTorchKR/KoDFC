@@ -7,6 +7,9 @@ CLI와 MCP가 같은 서비스를 호출한다. 네트워크 호출·내려받�
 
 from __future__ import annotations
 
+import json
+import shutil
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +28,8 @@ DEFAULT_CAPABILITIES: Final[frozenset[str]] = frozenset({"network"})
 MAX_DOWNLOAD_BYTES_LIMIT: Final[int] = 1024**4
 DEFAULT_LIVE_LIMIT: Final[int] = 10
 _MAX_FILE_IDS: Final[int] = 200
-_MAX_LISTED_PROVIDER_FILES: Final[int] = 300
+_MAX_LISTED_PROVIDER_FILES: Final[int] = 150
+_MAX_METADATA_CHARS: Final[int] = 6_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,8 +45,11 @@ class WorkbenchConfig:
             raise KODFCError(
                 "INVALID_CAPABILITY: 권한은 " + ", ".join(CAPABILITIES) + " 중에서 고릅니다."
             )
-        if "download" in self.capabilities and "network" not in self.capabilities:
-            raise KODFCError("INVALID_CAPABILITY: download 권한에는 network 권한이 필요합니다.")
+        needs_network = {"download", "publish"} & set(self.capabilities)
+        if needs_network and "network" not in self.capabilities:
+            raise KODFCError(
+                "INVALID_CAPABILITY: download·publish 권한에는 network 권한이 함께 필요합니다."
+            )
         if not 1 <= self.max_download_bytes <= MAX_DOWNLOAD_BYTES_LIMIT:
             raise KODFCError("INVALID_CAPABILITY: max_download_bytes 범위가 올바르지 않습니다.")
         names = [root.name for root in self.data_roots]
@@ -78,7 +85,9 @@ class Workbench:
         self._uploader = uploader
         self._catalog = catalog
         self._workspace = Workspace(
-            config.workspace_root, {root.name: root for root in config.data_roots}
+            config.workspace_root,
+            {root.name: root for root in config.data_roots},
+            protected_dirs=(self._secrets.path.parent,),
         )
 
     @property
@@ -169,7 +178,15 @@ class Workbench:
     def get_live_dataset(self, ref: str) -> dict[str, Any]:
         self._require("network")
         provider, dataset_id = self._split(ref)
-        return provider.get(dataset_id).to_dict()
+        document = provider.get(dataset_id).to_dict()
+        metadata = document["provider_metadata"]
+        if len(json.dumps(metadata, ensure_ascii=False, default=str)) > _MAX_METADATA_CHARS:
+            document["provider_metadata"] = {
+                "kodfc_truncated": True,
+                "keys": sorted(str(key) for key in metadata)[:50],
+                "note": "제공처 원문 메타데이터가 커서 생략했습니다. url의 상세 페이지를 보세요.",
+            }
+        return document
 
     def list_dataset_files(self, ref: str) -> dict[str, Any]:
         self._require("network")
@@ -206,13 +223,30 @@ class Workbench:
         provider, dataset_id = self._split(ref)
         dataset = provider.get(dataset_id)
         directory, location = self._workspace.download_dir(provider.provider_id, dataset_id)
-        saved = provider.download(
-            dataset_id,
-            list(file_ids),
-            directory,
-            max_bytes=self._config.max_download_bytes,
-            options=cleaned_options,
-        )
+        # 임시 폴더에 다 받은 뒤 옮긴다. 중간에 실패하면 받은 조각을 남기지 않는다.
+        staging = directory / f".incoming-{uuid.uuid4().hex}"
+        try:
+            staging.mkdir(mode=0o700)
+            saved = provider.download(
+                dataset_id,
+                list(file_ids),
+                staging,
+                max_bytes=self._config.max_download_bytes,
+                options=cleaned_options,
+            )
+            if any((directory / item.path).exists() for item in saved):
+                raise KODFCError(
+                    "DOWNLOAD_TARGET_EXISTS: 같은 파일을 이미 받았습니다. list_workspace로 받은 "
+                    "자료를 확인하고 그대로 쓰세요."
+                )
+            for item in saved:
+                target = directory / item.path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                (staging / item.path).replace(target)
+        except OSError as error:
+            raise KODFCError("WORKSPACE_UNAVAILABLE: 받은 자료를 저장할 수 없습니다.") from error
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
         self._workspace.record_source(directory, dataset, saved)
         return {
             "ref": ref,
@@ -266,7 +300,8 @@ class Workbench:
     ) -> dict[str, Any]:
         """``dataset_ref``는 ``제공처:ID``(실시간 조회) 또는 카탈로그 ``dataset_id``다."""
 
-        if dataset_ref.partition(":")[0] in self._providers and ":" in dataset_ref:
+        is_live = ":" in dataset_ref and dataset_ref.partition(":")[0] in self._providers
+        if is_live:
             dataset = self.get_live_dataset(dataset_ref)
         elif self._catalog is not None:
             dataset = self._catalog.get_dataset(dataset_ref)
@@ -276,9 +311,24 @@ class Workbench:
                 "연결되어 있지 않습니다."
             )
         profile = None
+        profile_location = None
         if report_id is not None:
-            profile = analysis.load_report(self._workspace, report_id)["report"]
-        return assess_fit(problem_spec, dataset, profile=profile)
+            saved = analysis.load_report(self._workspace, report_id)
+            profile, profile_location = saved["report"], str(saved.get("location"))
+            if is_live:
+                provider, dataset_id = self._split(dataset_ref)
+                _, expected = self._workspace.download_dir(provider.provider_id, dataset_id)
+                if not (
+                    profile_location == expected or profile_location.startswith(expected + "/")
+                ):
+                    raise KODFCError(
+                        "REPORT_MISMATCH: 이 프로파일은 "
+                        "다른 위치의 자료입니다. 해당 데이터셋을 받은 "
+                        f"위치({expected})를 프로파일한 report_id를 넘기세요."
+                    )
+        result = assess_fit(problem_spec, dataset, profile=profile)
+        result["evidence_used"]["profile_location"] = profile_location
+        return result
 
     def prepare_publication(self, location: str, **arguments: Any) -> dict[str, Any]:
         return publish.prepare_publication(self._workspace, location, **arguments)

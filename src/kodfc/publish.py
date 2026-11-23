@@ -162,11 +162,16 @@ def prepare_publication(
             raise KODFCError("INVALID_CARD_FIELD: 언어·태스크 값은 영문·숫자·-·_만 씁니다.")
 
     resolved = workspace.resolve(location)
-    files = _collect_files(resolved.path)
     source = workspace.source_of(resolved)
     blocking: list[dict[str, str]] = []
     warnings: list[str] = []
-    if source is not None:
+    if resolved.kind == "download":
+        # 내려받은 자료는 출처 기록이 있는 데이터셋 폴더 단위로만 공개 대상이 된다.
+        if source is None:
+            raise KODFCError(
+                "SOURCE_RECORD_MISSING: 출처 기록이 있는 'downloads/제공처/ID' 폴더나 그 안의 "
+                "파일만 공개를 준비할 수 있습니다."
+            )
         _, redistribution = classify_license(source.get("license_text"))
         if not rights_confirmed:
             blocking.append(
@@ -183,7 +188,14 @@ def prepare_publication(
                 "출처 기록의 라이선스 표기로는 재배포 허용 여부를 확인할 수 없습니다"
                 f"(표기: {source.get('license_text') or '없음'})."
             )
+    files = _collect_files(resolved.path)
     pii = _scan_pii(files)
+    if pii["not_scanned_file_count"] or pii["partially_scanned_file_count"]:
+        warnings.append(
+            "개인정보 형태 검사를 하지 못했거나 앞부분만 본 파일이 있습니다"
+            f"(검사 안 함 {pii['not_scanned_file_count']}개, 일부만 "
+            f"{pii['partially_scanned_file_count']}개). 사용자가 직접 확인해야 합니다."
+        )
     if pii["matches"] and not pii_acknowledged:
         blocking.append(
             {
@@ -229,9 +241,7 @@ def prepare_publication(
         "warnings": warnings,
         "card": card,
     }
-    plan_id = hashlib.sha256(
-        json.dumps(plan, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    ).hexdigest()[:16]
+    plan_id = _plan_digest(plan)
     _write_plan(workspace, plan_id, plan)
     return {
         "plan_id": plan_id,
@@ -283,7 +293,7 @@ def publish(
     uploads: list[tuple[Path, str]] = []
     for item in plan["files"]:
         path = base / item["path"]
-        if path.is_symlink() or not path.is_file() or _sha256(path) != item["sha256"]:
+        if path.is_symlink() or not path.is_file() or _sha256_or_none(path) != item["sha256"]:
             raise KODFCError(
                 "PUBLICATION_STALE: 계획을 만든 뒤 파일이 바뀌었습니다. prepare_publication을 다시 "
                 "실행해 점검을 새로 받으세요."
@@ -314,32 +324,35 @@ def publish(
 
 
 def _collect_files(target: Path) -> list[tuple[Path, str, int, str]]:
-    if target.is_file():
-        candidates = [(target, target.name)]
-    else:
-        candidates = []
-        for current, dirs, names in os.walk(target, followlinks=False):
-            dirs[:] = sorted(name for name in dirs if not name.startswith("."))
-            for name in sorted(names):
-                path = Path(current) / name
-                if name.startswith(".") or path.is_symlink() or not path.is_file():
-                    continue
-                candidates.append((path, path.relative_to(target).as_posix()))
-        candidates.sort(key=lambda item: item[1])
-    if not candidates:
-        raise KODFCError("NOTHING_TO_PUBLISH: 올릴 파일이 없습니다.")
-    if len(candidates) > MAX_PUBLISH_FILES:
-        raise KODFCError(f"PUBLICATION_TOO_LARGE: 파일이 {MAX_PUBLISH_FILES:,}개를 넘습니다.")
-    files = []
-    total = 0
-    for path, name in candidates:
-        size = path.stat().st_size
-        total += size
-        if total > MAX_PUBLISH_BYTES:
-            raise KODFCError(
-                f"PUBLICATION_TOO_LARGE: 전체 크기가 {MAX_PUBLISH_BYTES:,}바이트를 넘습니다."
-            )
-        files.append((path, name, size, _sha256(path)))
+    try:
+        if target.is_file():
+            candidates = [(target, target.name)]
+        else:
+            candidates = []
+            for current, dirs, names in os.walk(target, followlinks=False):
+                dirs[:] = sorted(name for name in dirs if not name.startswith("."))
+                for name in sorted(names):
+                    path = Path(current) / name
+                    if name.startswith(".") or path.is_symlink() or not path.is_file():
+                        continue
+                    candidates.append((path, path.relative_to(target).as_posix()))
+            candidates.sort(key=lambda item: item[1])
+        if not candidates:
+            raise KODFCError("NOTHING_TO_PUBLISH: 올릴 파일이 없습니다.")
+        if len(candidates) > MAX_PUBLISH_FILES:
+            raise KODFCError(f"PUBLICATION_TOO_LARGE: 파일이 {MAX_PUBLISH_FILES:,}개를 넘습니다.")
+        files = []
+        total = 0
+        for path, name in candidates:
+            size = path.stat().st_size
+            total += size
+            if total > MAX_PUBLISH_BYTES:
+                raise KODFCError(
+                    f"PUBLICATION_TOO_LARGE: 전체 크기가 {MAX_PUBLISH_BYTES:,}바이트를 넘습니다."
+                )
+            files.append((path, name, size, _sha256(path)))
+    except OSError as error:
+        raise KODFCError("LOCATION_NOT_FOUND: 공개할 파일을 읽을 수 없습니다.") from error
     return files
 
 
@@ -350,14 +363,22 @@ def _scan_pii(files: list[tuple[Path, str, int, str]]) -> dict[str, Any]:
     flagged: list[str] = []
     scanned = 0
     skipped = 0
+    partial = 0
     for path, name, _, _ in files:
         extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
         if extension not in _SCAN_EXTENSIONS or scanned >= _SCAN_MAX_FILES:
             skipped += 1
             continue
+        try:
+            with path.open("rb") as handle:
+                data = handle.read(_SCAN_BYTES_PER_FILE + 1)
+        except OSError:
+            skipped += 1
+            continue
         scanned += 1
-        with path.open("rb") as handle:
-            text = handle.read(_SCAN_BYTES_PER_FILE).decode("utf-8", errors="replace")
+        if len(data) > _SCAN_BYTES_PER_FILE:
+            partial += 1
+        text = data[:_SCAN_BYTES_PER_FILE].decode("utf-8", errors="replace")
         found = False
         for kind, pattern in _PII_PATTERNS.items():
             matches = len(pattern.findall(text))
@@ -370,6 +391,7 @@ def _scan_pii(files: list[tuple[Path, str, int, str]]) -> dict[str, Any]:
         "files_with_matches": flagged,
         "scanned_file_count": scanned,
         "not_scanned_file_count": skipped,
+        "partially_scanned_file_count": partial,
         "method": (
             f"정규식 검사(파일당 앞 {_SCAN_BYTES_PER_FILE // 1024**2}MB, 텍스트 형식만). "
             "통과가 개인정보 없음을 보증하지 않습니다."
@@ -428,7 +450,9 @@ def _render_card(
         lines.append(f"- 제공처 이용조건 표기: {source.get('license_text') or '확인되지 않음'}")
         lines.append("- 재배포 가능 여부는 게시자가 제공처 이용조건을 확인했습니다.")
     else:
-        lines.append("- 게시자가 직접 만들거나 보유한 자료입니다.")
+        lines.append(
+            "- 게시자가 등록한 데이터 폴더의 자료입니다. 출처와 권리는 게시자가 확인합니다."
+        )
     lines.append(f"- 이 저장소의 라이선스: `{license_id}`")
     if profile:
         duplicate = profile.get("duplicate_signal") or {}
@@ -474,6 +498,14 @@ def _public_source(source: dict[str, Any] | None) -> dict[str, Any] | None:
     return {key: source.get(key) for key in keys}
 
 
+def _plan_digest(plan: dict[str, Any]) -> str:
+    """게시 기록을 뺀 계획 내용의 지문. 계획 파일이 손으로 고쳐졌는지 확인하는 데 쓴다."""
+
+    content = {key: value for key, value in plan.items() if not key.startswith("published_")}
+    payload = json.dumps(content, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:16]
+
+
 def _plan_path(workspace: Workspace, plan_id: str) -> Path:
     if not _PLAN_ID.match(plan_id):
         raise KODFCError("INVALID_PLAN_ID: plan_id는 prepare_publication이 돌려준 값이어야 합니다.")
@@ -500,9 +532,35 @@ def _read_plan(workspace: Workspace, plan_id: str) -> dict[str, Any]:
             "PLAN_NOT_FOUND: 해당 공개 계획이 없습니다. prepare_publication을 먼저 실행하세요."
         ) from error
     required = ("location", "repo_id", "private", "files", "blocking", "card")
-    if not isinstance(document, dict) or any(key not in document for key in required):
-        raise KODFCError("PLAN_NOT_FOUND: 공개 계획 형식이 올바르지 않습니다.")
-    return document
+    valid = (
+        isinstance(document, dict)
+        and all(key in document for key in required)
+        and isinstance(document["files"], list)
+        and isinstance(document["blocking"], list)
+        and isinstance(document["card"], str)
+        and all(
+            isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and isinstance(item.get("sha256"), str)
+            and not item["path"].startswith("/")
+            and not any(part in {"", ".", ".."} for part in item["path"].split("/"))
+            for item in document["files"]
+        )
+    )
+    if not valid or _plan_digest(document) != plan_id:
+        raise KODFCError(
+            "PLAN_NOT_FOUND: 공개 계획이 손상됐거나 바뀌었습니다. prepare_publication을 다시 "
+            "실행하세요."
+        )
+    result: dict[str, Any] = document
+    return result
+
+
+def _sha256_or_none(path: Path) -> str | None:
+    try:
+        return _sha256(path)
+    except OSError:
+        return None
 
 
 def _sha256(path: Path) -> str:
