@@ -6,12 +6,15 @@
 - Use Python 3.12 or newer and manage environments and dependencies with `uv`.
 - Write user-facing documentation and CLI messages primarily in Korean.
 - Keep code identifiers, schema fields, command names, and public Python APIs in English.
-- Keep the in-period MCP work to the local stdio, read-only preview documented in
-  `docs/mcp-preview.md`. Remote transports, recommendation, comparison, arbitrary-path
-  profiling, LLM calls, and GPU jobs remain post-support-program milestones.
-- `docs/mcp-workflow-roadmap.md` and `docs/problem-fitness-assessment.md` are unadopted
-  proposals; the rules in this file stay in force until the change bundle described in
-  section 13 of `docs/mcp-workflow-roadmap.md` lands.
+- The 2026-11-24 redesign (`docs/redesign-2026-11.md`) is adopted. The MCP server keeps the six
+  read-only catalog tools and adds opt-in workbench tools: live provider search with the user's
+  own keys, downloads into a workspace, local profiling, problem-fit assessment, and Hugging Face
+  publication. Network, download, and publish capabilities are enabled only by server start
+  flags.
+- Remote transports, in-server LLM calls, GPU jobs, automatic recommendation or ranking, and
+  arbitrary-path access stay out of scope.
+- Support-program gate code lives in `src/kodfc/program/`. Its acceptance rules are unchanged;
+  never generate evidence or acceptance records to make a gate pass.
 
 ## Development workflow
 
@@ -25,6 +28,10 @@
   - `uv run pytest`
 - Keep `uv.lock` synchronized with `pyproject.toml`.
 - Preserve the `src/kodfc` package layout and add tests for public behavior changes.
+- Commit in small steps with Conventional Commit prefixes (`feat`, `fix`, `docs`, `refactor`,
+  `test`, `chore`), and review each major feature before moving on.
+- Provider connectors are tested with synthetic responses only; never commit real keys or
+  recorded responses that contain them.
 
 ## Dataset and security rules
 
@@ -33,7 +40,12 @@
 - Do not infer unclear license, redistribution, commercial-use, or access conditions.
 - Run restricted-data profiling only in the user's authorized local environment.
 - Do not send restricted raw data to external LLM APIs by default.
-- Keep local profiling behind an explicit `allowed_root`; do not add it to the MCP preview.
+- Keep local profiling behind an explicit root: the workspace or a data root the user registered
+  at server start. MCP tools never accept absolute paths.
+- Never accept, echo, log, or store API keys through MCP tools or chat. Keys come from environment
+  variables or `kodfc auth set`, and must not appear in errors, manifests, or reports.
+- Publishing is two-step (`prepare_publication`, then `publish_dataset` with explicit
+  confirmation) and defaults to a private repository.
 - Keep label values redacted in public profile reports unless a user explicitly opts in locally.
 
 ## Catalog and Fitness Card rules
