@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "kodfc"
 version = "0.1.0"
-description = "한국 공공 AI 데이터셋의 활용 적합성을 문서화하고 검증하는 오픈소스 도구"
+description = "AI 에이전트로 한국 공개 데이터셋을 찾고, 적합성을 검토하고, 분석·공개하는 MCP 서버와 도구"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { file = "LICENSE" }
@@ -18,6 +18,9 @@ keywords = [
   "pytorch",
   "korean",
   "open-data",
+  "mcp",
+  "agent",
+  "huggingface",
 ]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
@@ -80,6 +83,7 @@ include = [
   "/reports",
   "/schemas",
   "/scripts",
+  "/skills",
   "/src",
   "/tests",
   "/CHANGELOG.md",
