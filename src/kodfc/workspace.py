@@ -1,0 +1,298 @@
+"""워크벤치 작업공간과 경로 경계.
+
+도구는 절대경로를 받지 않는다. 위치는 두 가지 형태만 쓴다.
+
+- ``downloads/<제공처>/<ID>[/하위경로]``: 제공처에서 내려받은 자료
+- ``@<루트이름>[/하위경로]``: 서버 시작 때 사용자가 등록한 본인 데이터 폴더
+
+위치를 풀 때 각 조각을 따라가며 심볼릭 링크를 거부하므로 루트 밖 파일에 닿을 수 없다.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final
+
+from kodfc.errors import KODFCError
+from kodfc.providers.base import ProviderDataset, SavedFile, safe_segment
+
+DOWNLOADS_DIR: Final[str] = "downloads"
+REPORTS_DIR: Final[str] = "reports"
+PUBLICATIONS_DIR: Final[str] = "publications"
+SOURCE_MANIFEST: Final[str] = ".kodfc-source.json"
+MAX_LOCATION_LENGTH: Final[int] = 500
+MAX_LISTED_FILES: Final[int] = 500
+_ROOT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_MAX_MANIFEST_BYTES: Final[int] = 4 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class DataRoot:
+    """사용자가 등록한 본인 데이터 폴더. ``preview``가 참이면 원문 미리보기를 허용한다."""
+
+    name: str
+    path: Path
+    preview: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedLocation:
+    location: str
+    root: Path
+    relative: Path
+    kind: str
+    preview_allowed: bool
+
+    @property
+    def path(self) -> Path:
+        return self.root / self.relative
+
+
+def parse_data_root(value: str) -> DataRoot:
+    """``이름=경로`` 또는 ``이름=경로:preview`` 형식의 시작 인자를 해석한다."""
+
+    name, separator, rest = value.partition("=")
+    preview = rest.endswith(":preview")
+    raw_path = rest[: -len(":preview")] if preview else rest
+    if not separator or not _ROOT_NAME.match(name) or not raw_path:
+        raise KODFCError(
+            "INVALID_DATA_ROOT: --data-root는 '이름=경로' 또는 '이름=경로:preview' 형식이며 "
+            "이름은 영문 소문자·숫자·-·_ 32자 이하입니다."
+        )
+    try:
+        path = Path(raw_path).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise KODFCError("INVALID_DATA_ROOT: 데이터 루트 폴더가 없습니다.") from error
+    if not path.is_dir():
+        raise KODFCError("INVALID_DATA_ROOT: 데이터 루트는 폴더여야 합니다.")
+    return DataRoot(name, path, preview)
+
+
+class Workspace:
+    """작업공간 폴더와 등록된 데이터 루트."""
+
+    def __init__(self, root: Path, data_roots: Mapping[str, DataRoot] | None = None) -> None:
+        try:
+            root = root.expanduser()
+            root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self._root = root.resolve(strict=True)
+            for name in (DOWNLOADS_DIR, REPORTS_DIR, PUBLICATIONS_DIR):
+                (self._root / name).mkdir(exist_ok=True, mode=0o700)
+        except (OSError, RuntimeError) as error:
+            raise KODFCError("WORKSPACE_UNAVAILABLE: 작업공간 폴더를 만들 수 없습니다.") from error
+        self._data_roots = dict(data_roots or {})
+        for data_root in self._data_roots.values():
+            if _overlaps(data_root.path, self._root):
+                raise KODFCError(
+                    "INVALID_DATA_ROOT: 데이터 루트와 작업공간은 서로를 포함할 수 없습니다."
+                )
+
+    @property
+    def root(self) -> Path:
+        return self._root
+
+    @property
+    def data_roots(self) -> Mapping[str, DataRoot]:
+        return self._data_roots
+
+    def subdir(self, name: str) -> Path:
+        return self._root / name
+
+    def resolve(self, location: str) -> ResolvedLocation:
+        """위치 문자열을 루트 안의 실제 경로로 푼다. 없는 경로·링크·루트 밖은 거부한다."""
+
+        parts = _location_parts(location)
+        if parts[0].startswith("@"):
+            data_root = self._data_roots.get(parts[0][1:])
+            if data_root is None:
+                raise KODFCError(
+                    "LOCATION_NOT_FOUND: 등록되지 않은 데이터 루트입니다. list_workspace로 "
+                    "쓸 수 있는 위치를 확인하세요."
+                )
+            root, relative, kind = data_root.path, Path(*parts[1:]), "data_root"
+            preview_allowed = data_root.preview
+        elif parts[0] == DOWNLOADS_DIR:
+            root, relative, kind = self._root / DOWNLOADS_DIR, Path(*parts[1:]), "download"
+            preview_allowed = True
+        else:
+            raise KODFCError(
+                "INVALID_LOCATION: 위치는 'downloads/…' 또는 '@루트이름/…' 형식이어야 합니다."
+            )
+        _walk_without_links(root, relative)
+        return ResolvedLocation(location, root, relative, kind, preview_allowed)
+
+    def download_dir(self, provider: str, dataset_id: str) -> tuple[Path, str]:
+        """내려받을 폴더를 만들고 (경로, 위치 문자열)을 돌려준다."""
+
+        relative = Path(safe_segment(provider)) / safe_segment(dataset_id)
+        target = self._root / DOWNLOADS_DIR / relative
+        try:
+            target.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError as error:
+            raise KODFCError("WORKSPACE_UNAVAILABLE: 내려받을 폴더를 만들 수 없습니다.") from error
+        _walk_without_links(self._root / DOWNLOADS_DIR, relative)
+        return target, f"{DOWNLOADS_DIR}/{relative.as_posix()}"
+
+    def record_source(
+        self, directory: Path, dataset: ProviderDataset, files: list[SavedFile]
+    ) -> None:
+        """내려받은 자료의 출처·이용조건 표기·파일 지문을 폴더에 남긴다(키는 쓰지 않는다)."""
+
+        manifest = self._read_manifest(directory) or {"files": []}
+        known = {item["path"]: item for item in manifest.get("files", []) if "path" in item}
+        for saved in files:
+            known[saved.path] = {
+                "path": saved.path,
+                "size_bytes": saved.size_bytes,
+                "sha256": saved.sha256,
+            }
+        manifest.update(
+            {
+                "format_version": "0.1.0",
+                "provider": dataset.provider,
+                "dataset_id": dataset.dataset_id,
+                "title": dataset.title,
+                "url": dataset.url,
+                "license_text": dataset.license_text,
+                "license_url": dataset.license_url,
+                "access_type": dataset.access_type,
+                "retrieved_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                "files": [known[path] for path in sorted(known)],
+            }
+        )
+        payload = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+        try:
+            (directory / SOURCE_MANIFEST).write_text(payload, encoding="utf-8")
+        except OSError as error:
+            raise KODFCError("WORKSPACE_UNAVAILABLE: 출처 기록을 쓸 수 없습니다.") from error
+
+    def source_of(self, resolved: ResolvedLocation) -> dict[str, Any] | None:
+        """내려받은 위치라면 그 자료의 출처 기록을 찾는다."""
+
+        if resolved.kind != "download" or len(resolved.relative.parts) < 2:
+            return None
+        return self._read_manifest(resolved.root / Path(*resolved.relative.parts[:2]))
+
+    def overview(self) -> dict[str, Any]:
+        downloads = []
+        base = self._root / DOWNLOADS_DIR
+        for provider_dir in sorted(_real_dirs(base)):
+            for dataset_dir in sorted(_real_dirs(provider_dir)):
+                manifest = self._read_manifest(dataset_dir) or {}
+                downloads.append(
+                    {
+                        "location": f"{DOWNLOADS_DIR}/{provider_dir.name}/{dataset_dir.name}",
+                        "ref": _ref(manifest),
+                        "title": manifest.get("title"),
+                        "file_count": len(manifest.get("files", [])),
+                        "retrieved_at": manifest.get("retrieved_at"),
+                    }
+                )
+        return {
+            "downloads": downloads[:MAX_LISTED_FILES],
+            "data_roots": [
+                {"location": f"@{root.name}", "preview_allowed": root.preview}
+                for root in self._data_roots.values()
+            ],
+        }
+
+    def list_files(self, location: str, *, limit: int = 100) -> dict[str, Any]:
+        if not 1 <= limit <= MAX_LISTED_FILES:
+            raise KODFCError(f"INVALID_LIMIT: limit은 1 이상 {MAX_LISTED_FILES} 이하여야 합니다.")
+        resolved = self.resolve(location)
+        target = resolved.path
+        entries: list[dict[str, Any]] = []
+        truncated = False
+        if target.is_file():
+            candidates = [target]
+            base = target.parent
+        else:
+            candidates = sorted(_walk_files(target))
+            base = target
+        for path in candidates:
+            if len(entries) >= limit:
+                truncated = True
+                break
+            entries.append(
+                {"path": path.relative_to(base).as_posix(), "size_bytes": path.lstat().st_size}
+            )
+        return {
+            "location": location,
+            "kind": resolved.kind,
+            "files": entries,
+            "truncated": truncated,
+        }
+
+    def _read_manifest(self, directory: Path) -> dict[str, Any] | None:
+        path = directory / SOURCE_MANIFEST
+        try:
+            status = path.lstat()
+            if not stat.S_ISREG(status.st_mode) or status.st_size > _MAX_MANIFEST_BYTES:
+                return None
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return document if isinstance(document, dict) else None
+
+
+def _location_parts(location: str) -> list[str]:
+    if (
+        not location
+        or len(location) > MAX_LOCATION_LENGTH
+        or location.startswith(("/", "~"))
+        or "\\" in location
+        or "\0" in location
+    ):
+        raise KODFCError(
+            "INVALID_LOCATION: 위치는 'downloads/…' 또는 '@루트이름/…' 형식의 상대 위치여야 합니다."
+        )
+    parts = location.rstrip("/").split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise KODFCError("INVALID_LOCATION: 위치에 빈 조각이나 '.', '..'을 쓸 수 없습니다.")
+    return parts
+
+
+def _walk_without_links(root: Path, relative: Path) -> None:
+    current = root
+    for part in relative.parts:
+        current = current / part
+        try:
+            status = current.lstat()
+        except OSError as error:
+            raise KODFCError("LOCATION_NOT_FOUND: 해당 위치에 파일이나 폴더가 없습니다.") from error
+        if stat.S_ISLNK(status.st_mode):
+            raise KODFCError("INVALID_LOCATION: 심볼릭 링크를 거치는 위치는 쓸 수 없습니다.")
+
+
+def _real_dirs(path: Path) -> list[Path]:
+    try:
+        return [item for item in path.iterdir() if item.is_dir() and not item.is_symlink()]
+    except OSError:
+        return []
+
+
+def _walk_files(directory: Path) -> list[Path]:
+    found: list[Path] = []
+    for current, dirs, files in os.walk(directory, followlinks=False):
+        dirs[:] = sorted(name for name in dirs if not name.startswith("."))
+        for name in files:
+            path = Path(current) / name
+            if not name.startswith(".") and not path.is_symlink():
+                found.append(path)
+    return found
+
+
+def _overlaps(first: Path, second: Path) -> bool:
+    return first == second or first in second.parents or second in first.parents
+
+
+def _ref(manifest: Mapping[str, Any]) -> str | None:
+    provider, dataset_id = manifest.get("provider"), manifest.get("dataset_id")
+    return f"{provider}:{dataset_id}" if provider and dataset_id else None
