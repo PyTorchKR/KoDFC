@@ -133,6 +133,8 @@ def test_profile_evidence_overrides_declared_and_checks_fields() -> None:
         ("공공누리 제1유형 아님, 별도 협의", ("unknown", "unknown")),
         ("연구 목적에 한함 (CC-BY 준용)", ("unknown", "unknown")),
         ("이용허락범위 제한 없음", ("allowed", "allowed")),
+        ("공공저작물 : 출처표시 (제 1유형)", ("allowed", "allowed")),
+        ("공공저작물 : 출처표시+상업적이용금지 (제 2유형)", ("unknown", "unknown")),
         ("other", ("unknown", "unknown")),
         ("https://data.go.kr/ugs/selectPortalPolicyView.do", ("unknown", "unknown")),
         (None, ("unknown", "unknown")),

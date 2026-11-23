@@ -73,6 +73,8 @@ _LICENSE_TABLE: Final[dict[str, tuple[str, str]]] = {
             "공공누리제1유형",
             "kogltype1",
             "이용허락범위제한없음",
+            # 공공데이터포털 상세가 쓰는 공공누리 제1유형 표기
+            "공공저작물:출처표시(제1유형)",
         ),
         _OPEN,
     ),

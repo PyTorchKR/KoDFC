@@ -1,7 +1,8 @@
 """KOSIS 국가통계포털 공유서비스(OpenAPI) 커넥터.
 
 요청 형식 근거: https://kosis.kr/openapi/devGuide/devGuide_0701List.do (통합검색),
-devGuide_0201List.do (통계자료, 통계표선택 방법). 한 번에 40,000셀까지 받을 수 있다.
+devGuide_0201List.do (통계자료, 통계표선택 방법),
+devGuide_060101List.do (통계표설명 getMeta). 한 번에 40,000셀까지 받을 수 있다.
 데이터셋 ID는 ``기관ID:통계표ID``(예: ``101:DT_1B040A3``)다.
 """
 
