@@ -22,3 +22,6 @@ __pycache__/
 data/
 datasets/
 artifacts/
+
+# 대량 수집 목록 보고서는 로컬 기록으로만 둡니다(docs/final-analysis-report.md).
+reports/inventory/
