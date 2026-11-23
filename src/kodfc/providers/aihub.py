@@ -1,25 +1,36 @@
 """AI Hub 커넥터.
 
-AI Hub가 공개한 ``aihubshell``이 쓰는 HTTP API를 호출한다(https://api.aihub.or.kr).
+AI Hub가 공개한 두 API를 쓴다.
 
-- 목록: ``GET /info/dataset.do`` → ``datasetkey, 이름`` 줄 목록(텍스트)
-- 파일 구조: ``GET /info/{datasetkey}.do`` → ``이름 | 크기 | filekey`` 줄(텍스트)
-- 내려받기: ``GET /down/0.6/{datasetkey}.do?fileSn=키,키`` + ``apikey`` 헤더 → tar.
-  tar 안의 ``*.part숫자`` 조각은 이름순으로 이어 붙여 원래 파일로 만든다.
+1. ``aihubshell``이 쓰는 API (https://api.aihub.or.kr)
+   - 목록: ``GET /info/dataset.do`` → ``datasetkey, 이름`` 줄 목록(텍스트). 키 불필요
+   - 파일 구조: ``GET /info/{datasetkey}.do`` → ``이름 | 크기 | filekey`` 줄(텍스트). 키 불필요
+   - 내려받기: ``GET /down/0.6/{datasetkey}.do?fileSn=키,키`` + ``apikey`` 헤더 → tar.
+     tar 안의 ``*.part<바이트 위치>`` 조각은 위치순으로 이어 붙여 원래 파일로 만든다.
+   - ``/info`` 요청은 앞단 프록시가 HTTP 502·503과 함께 정상 본문을 주는 일이 있어, 본문에서
+     항목을 읽을 수 있으면 받아들인다.
+2. 공식 MCP 서버가 쓰는 메타데이터 API (https://aihub.or.kr/mcp/)
+   - 검색 ``dataSetList.do``, 상세 ``dataSetDetail.do``. ``X-API-KEY``와 ``X-MCP-Tool`` 헤더 필요
+   - 응답은 ``{"result", "data", "totalCount"}``이고 값은 ``{value, label, description}``로
+     싸여 있다.
+   - 키가 있으면 이 API로 키워드 검색과 상세 조회를 하고, 없거나 실패하면 이름 목록으로 돌아간다.
 
-내려받기 전에 AI Hub 누리집에서 데이터별 이용 신청·승인이 끝나 있어야 한다. 데이터별 이용
-조건(내국인 제한, 안심존 등)은 목록 API가 알려 주지 않으므로 ``unknown``으로 둔다.
+API 형식의 근거: 공식 Shell 안내와 커뮤니티 명세 AIHub4All(aihubshell v0.6 소스, 공식 MCP 서버
+소스, 2026-11-08 실측 기록). 내려받기 전에 AI Hub 누리집에서 데이터별 이용 신청·승인이 끝나
+있어야 한다. 데이터별 이용조건(내국인 제한, 안심존 등)은 API가 판정해 주지 않으므로 ``unknown``으로
+둔다.
 """
 
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 import tarfile
 import time
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from kodfc.errors import KODFCError
 from kodfc.http import HttpClient, raise_for_status
@@ -29,11 +40,15 @@ from kodfc.providers.base import (
     SavedFile,
     SearchResult,
     safe_relative_path,
+    split_values,
     validate_query,
 )
 from kodfc.secrets import SecretStore
 
 API_URL: Final[str] = "https://api.aihub.or.kr"
+MCP_URL: Final[str] = "https://aihub.or.kr/mcp"
+_HTML_TAG = re.compile(r"<[^>]+>")
+_PROXY_STATUSES: Final[frozenset[int]] = frozenset({502, 503})
 DOWNLOAD_API_VERSION: Final[str] = "0.6"
 _VIEW_URL: Final[str] = "https://aihub.or.kr/aihubdata/data/view.do?dataSetSn="
 _POLICY_NOTE: Final[str] = (
@@ -58,11 +73,18 @@ class AihubProvider:
 
     def __init__(self, secrets: SecretStore, client: HttpClient | None = None) -> None:
         self._secrets = secrets
-        self._client = client or HttpClient(["api.aihub.or.kr"])
+        self._client = client or HttpClient(["aihub.or.kr"])
         self._listing: tuple[float, dict[str, str]] | None = None
 
     def search(self, query: str, *, limit: int, offset: int) -> SearchResult:
         cleaned = validate_query(query, limit=limit, offset=offset)
+        if self._secrets.get(self.provider_id):
+            try:
+                return self._search_metadata(cleaned, limit=limit, offset=offset)
+            except KODFCError as error:
+                if error.code == "PROVIDER_AUTH_FAILED":
+                    raise
+                # 메타데이터 API가 응답하지 않으면 이름 목록 검색으로 돌아간다.
         words = cleaned.casefold().split()
         matches = [
             (key, title)
@@ -76,11 +98,20 @@ class AihubProvider:
             offset,
             limit,
             has_more=offset + len(page) < len(matches),
-            note="AI Hub 목록 API는 이름만 제공하므로 데이터셋 이름에서만 찾습니다.",
+            note=(
+                "데이터셋 이름에서만 찾았습니다. AI Hub 키를 설정하면 설명·키워드까지 "
+                "검색합니다(kodfc auth set aihub)."
+            ),
         )
 
     def get(self, dataset_id: str) -> ProviderDataset:
         _check_key(dataset_id)
+        if self._secrets.get(self.provider_id):
+            try:
+                return self._detail(dataset_id)
+            except KODFCError as error:
+                if error.code in {"PROVIDER_AUTH_FAILED", "PROVIDER_NOT_FOUND"}:
+                    raise
         title = self._datasets().get(dataset_id)
         if title is None:
             raise KODFCError("PROVIDER_NOT_FOUND: AI Hub 공개 목록에 해당 datasetkey가 없습니다.")
@@ -88,10 +119,7 @@ class AihubProvider:
 
     def list_files(self, dataset_id: str) -> list[ProviderFile]:
         _check_key(dataset_id)
-        url = f"{API_URL}/info/{dataset_id}.do"
-        response = self._client.get(url)
-        raise_for_status(response.status, url)
-        files = parse_file_tree(response.text())
+        files = parse_file_tree(self._info_text(f"{API_URL}/info/{dataset_id}.do"))
         if not files:
             raise KODFCError(
                 "PROVIDER_RESPONSE_INVALID: AI Hub 파일 구조 응답에서 파일을 찾지 못했습니다."
@@ -144,10 +172,7 @@ class AihubProvider:
         now = time.monotonic()
         if self._listing is not None and now - self._listing[0] < _LIST_TTL_SECONDS:
             return self._listing[1]
-        url = f"{API_URL}/info/dataset.do"
-        response = self._client.get(url)
-        raise_for_status(response.status, url)
-        datasets = parse_dataset_list(response.text())
+        datasets = parse_dataset_list(self._info_text(f"{API_URL}/info/dataset.do"))
         if not datasets:
             raise KODFCError(
                 "PROVIDER_RESPONSE_INVALID: AI Hub 목록 응답에서 데이터셋을 찾지 못했습니다."
@@ -155,17 +180,127 @@ class AihubProvider:
         self._listing = (now, datasets)
         return datasets
 
-    def _dataset(self, key: str, title: str) -> ProviderDataset:
+    def _info_text(self, url: str) -> str:
+        response = self._client.get(url)
+        if response.status not in _PROXY_STATUSES:
+            raise_for_status(response.status, url)
+        return response.text()
+
+    def _metadata(self, path: str, params: Mapping[str, str], tool: str) -> dict[str, Any]:
+        url = f"{MCP_URL}/{path}"
+        response = self._client.get(
+            url,
+            params=params,
+            headers={
+                "Accept": "application/json",
+                "X-API-KEY": self._secrets.require(self.provider_id),
+                "X-MCP-Tool": tool,
+            },
+        )
+        raise_for_status(response.status, url)
+        envelope = response.json()
+        if not isinstance(envelope, dict):
+            raise KODFCError("PROVIDER_RESPONSE_INVALID: AI Hub 메타데이터 응답 형식이 다릅니다.")
+        if str(envelope.get("result", "")).strip().upper() == "FAIL":
+            message = str(envelope.get("message") or "")[:200]
+            if "키" in message or "인증" in message:
+                raise KODFCError(f"PROVIDER_AUTH_FAILED: AI Hub가 키를 거부했습니다. {message}")
+            raise KODFCError(
+                f"PROVIDER_UNAVAILABLE: AI Hub 메타데이터 요청이 실패했습니다. {message}"
+            )
+        return envelope
+
+    def _search_metadata(self, query: str, *, limit: int, offset: int) -> SearchResult:
+        envelope = self._metadata(
+            "dataSetList.do",
+            {
+                "searchKeyword": query,
+                "firstIndex": str(offset),
+                "recordCountPerPage": str(limit),
+            },
+            "searchDataSets",
+        )
+        data = envelope.get("data")
+        rows = _unwrap(data.get("list") if isinstance(data, dict) else None)
+        if not isinstance(rows, list):
+            raise KODFCError("PROVIDER_RESPONSE_INVALID: AI Hub 검색 응답에 목록이 없습니다.")
+        total = envelope.get("totalCount")
+        count = total.get("총 개수") if isinstance(total, dict) else None
+        count = count if isinstance(count, int) else None
+        items = tuple(
+            self._dataset(key, str(row.get("dataNm") or key), metadata=row)
+            for row in rows
+            if isinstance(row, dict) and (key := str(row.get("dataSetSn") or "")).isdigit()
+        )
+        has_more = offset + len(rows) < count if count is not None else len(rows) >= limit
+        return SearchResult(items, count, offset, limit, has_more)
+
+    def _detail(self, dataset_id: str) -> ProviderDataset:
+        envelope = self._metadata("dataSetDetail.do", {"dataSetSn": dataset_id}, "getDataSet")
+        detail = _unwrap(envelope.get("data"))
+        core = detail.get("주요 정보") if isinstance(detail, dict) else None
+        if not isinstance(core, dict) or not core.get("dataNm"):
+            raise KODFCError("PROVIDER_NOT_FOUND: AI Hub에서 해당 데이터셋 상세를 찾지 못했습니다.")
+        overview = detail.get("데이터 개요")
+        overview = overview if isinstance(overview, dict) else {}
+        return self._dataset(
+            dataset_id,
+            str(core["dataNm"]),
+            metadata=core,
+            description=_plain(overview.get("dataIntrcn")) or _plain(overview.get("cnstcPurps")),
+            sections=sorted(str(name) for name in detail),
+        )
+
+    def _dataset(
+        self,
+        key: str,
+        title: str,
+        *,
+        metadata: Mapping[str, Any] | None = None,
+        description: str | None = None,
+        sections: list[str] | None = None,
+    ) -> ProviderDataset:
+        row = metadata or {}
+        provider_metadata: dict[str, Any] = {
+            name: row[name]
+            for name in ("dataRealmNm", "dataTys", "dataCnstcYear", "rdcnt")
+            if row.get(name) not in (None, "")
+        }
+        if sections:
+            provider_metadata["detail_sections"] = sections
         return ProviderDataset(
             provider=self.provider_id,
             dataset_id=key,
             title=title,
             url=_VIEW_URL + key,
+            description=description,
             organization="한국지능정보사회진흥원(NIA) AI Hub",
             access_type="approval_required",
             access_note=_POLICY_NOTE,
             languages=("ko",),
+            keywords=split_values(row.get("aiLrnDataMainKwrds")),
+            provider_metadata=provider_metadata,
         )
+
+
+def _unwrap(node: Any) -> Any:
+    """메타데이터 API의 ``{value, label, description}`` 포장을 벗긴다."""
+
+    if isinstance(node, dict):
+        if "value" in node and set(node) <= {"value", "label", "description"}:
+            return _unwrap(node["value"])
+        return {key: _unwrap(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_unwrap(item) for item in node]
+    return node
+
+
+def _plain(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = html.unescape(_HTML_TAG.sub(" ", html.unescape(value)))
+    text = " ".join(_HTML_TAG.sub(" ", text).split())
+    return text or None
 
 
 def parse_dataset_list(text: str) -> dict[str, str]:

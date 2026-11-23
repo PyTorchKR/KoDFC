@@ -92,7 +92,7 @@ def register_workbench_tools(server: MCPServer[None], workbench: Workbench) -> N
         description=(
             "사용자의 인증키로 제공처를 실시간 검색합니다(공공데이터포털, AI Hub, KOSIS, "
             "Hugging Face). 제공처별 요약과 ref를 돌려주며, 키가 없거나 실패한 제공처는 errors에 "
-            "따로 담습니다. AI Hub는 데이터셋 이름에서만 찾습니다."
+            "따로 담습니다. AI Hub는 키가 없으면 데이터셋 이름에서만 찾습니다."
         ),
         annotations=_READ_NETWORK,
         structured_output=True,
@@ -146,8 +146,9 @@ def register_workbench_tools(server: MCPServer[None], workbench: Workbench) -> N
         description=(
             "사용자의 키로 파일을 작업공간 downloads/에 받습니다(download 권한 필요). 사용자가 "
             "받기를 요청했을 때만 호출하세요. AI Hub는 누리집에서 승인된 데이터만 받을 수 있고 "
-            "file_ids가 필수입니다. KOSIS는 options에 periods(최근 시점 수)·prd_se(수록주기)를 "
-            "줄 수 있습니다. 같은 파일이 이미 있으면 덮어쓰지 않습니다."
+            "file_ids가 필수입니다. KOSIS는 options에 periods(최근 시점 수)·prd_se(수록주기)를, "
+            "공공데이터포털은 max_rows(최대 행 수)를 줄 수 "
+            "있습니다. 같은 파일이 이미 있으면 덮어쓰지 않습니다."
         ),
         annotations=_WRITE_NETWORK,
         structured_output=True,

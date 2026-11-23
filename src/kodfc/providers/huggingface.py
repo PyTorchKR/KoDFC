@@ -32,6 +32,8 @@ _REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(/[A-Za-z0-9][A-Za-z0-9.
 _REVISION = re.compile(r"^[0-9a-f]{40}$")
 _MAX_FILES_PER_CALL: Final[int] = 200
 _MAX_SEARCH_WINDOW: Final[int] = 500
+_MAX_TREE_PAGES: Final[int] = 50
+_NEXT_LINK = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
 _DEFAULT_FILE_NAMES: Final[tuple[str, ...]] = ("README.md",)
 
 
@@ -80,14 +82,23 @@ class HuggingFaceProvider:
     def list_files(self, dataset_id: str) -> list[ProviderFile]:
         info = self._info(dataset_id)
         revision = _revision(info)
-        url = f"{HUB_URL}/api/datasets/{dataset_id}/tree/{revision}"
-        response = self._client.get(url, params={"recursive": "true"}, headers=self._headers())
-        raise_for_status(response.status, url)
-        entries = response.json()
-        if not isinstance(entries, list):
-            raise KODFCError(
-                "PROVIDER_RESPONSE_INVALID: Hugging Face 파일 목록 형식이 예상과 다릅니다."
-            )
+        url: str | None = f"{HUB_URL}/api/datasets/{dataset_id}/tree/{revision}"
+        params: dict[str, str] | None = {"recursive": "true"}
+        entries: list[Any] = []
+        # 파일이 많으면 Link 헤더(rel="next")로 다음 쪽을 준다.
+        for _ in range(_MAX_TREE_PAGES):
+            if url is None:
+                break
+            response = self._client.get(url, params=params, headers=self._headers())
+            raise_for_status(response.status, url)
+            page = response.json()
+            if not isinstance(page, list):
+                raise KODFCError(
+                    "PROVIDER_RESPONSE_INVALID: Hugging Face 파일 목록 형식이 예상과 다릅니다."
+                )
+            entries.extend(page)
+            match = _NEXT_LINK.search(response.headers.get("link", ""))
+            url, params = (match.group(1) if match else None), None
         files = []
         for entry in entries:
             if not isinstance(entry, dict) or entry.get("type") != "file":
