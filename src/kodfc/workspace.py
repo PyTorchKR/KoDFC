@@ -27,6 +27,7 @@ DOWNLOADS_DIR: Final[str] = "downloads"
 REPORTS_DIR: Final[str] = "reports"
 PUBLICATIONS_DIR: Final[str] = "publications"
 SOURCE_MANIFEST: Final[str] = ".kodfc-source.json"
+DEFAULT_MAX_DOWNLOAD_BYTES: Final[int] = 2 * 1024**3
 MAX_LOCATION_LENGTH: Final[int] = 500
 MAX_LISTED_FILES: Final[int] = 500
 _ROOT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -73,6 +74,34 @@ def parse_data_root(value: str) -> DataRoot:
     if not path.is_dir():
         raise KODFCError("INVALID_DATA_ROOT: 데이터 루트는 폴더여야 합니다.")
     return DataRoot(name, path, preview)
+
+
+def add_workbench_arguments(parser: Any) -> None:
+    """``kodfc-mcp``와 ``kodfc mcp serve``가 함께 쓰는 워크벤치 인자."""
+
+    parser.add_argument(
+        "--workspace",
+        help="워크벤치 작업공간 폴더. 주면 실시간 검색·분석·공개 도구가 켜집니다",
+    )
+    parser.add_argument(
+        "--data-root",
+        action="append",
+        default=[],
+        metavar="NAME=PATH[:preview]",
+        help="분석할 본인 데이터 폴더(여러 번 가능). :preview를 붙이면 원문 미리보기를 허용",
+    )
+    parser.add_argument(
+        "--enable",
+        default=None,
+        metavar="CAPS",
+        help="켤 권한을 쉼표로 나열: network,download,publish 또는 all·none (기본 network)",
+    )
+    parser.add_argument(
+        "--max-download-bytes",
+        type=int,
+        default=DEFAULT_MAX_DOWNLOAD_BYTES,
+        help="내려받기 한 번의 최대 바이트(기본 2GiB)",
+    )
 
 
 class Workspace:

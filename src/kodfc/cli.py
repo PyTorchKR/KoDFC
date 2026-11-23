@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Callable, Sequence
 from datetime import date
@@ -433,17 +434,57 @@ def _plan_catalog(args: argparse.Namespace) -> CatalogBackend:
 
 
 def _mcp_serve(args: argparse.Namespace) -> int:
+    from kodfc.catalog_backend import open_catalog_backend
     from kodfc.inventory_index import InventoryIndexConfig
-    from kodfc.mcp_server import run_mcp_server
+    from kodfc.mcp_server import build_workbench, run_mcp_server
+    from kodfc.repository import RepositoryConfig
 
-    if args.inventory_index:
-        try:
+    config: RepositoryConfig | InventoryIndexConfig | None = None
+    try:
+        if args.inventory_index:
             config = InventoryIndexConfig(Path(args.inventory_index), args.max_results)
-        except ValueError as error:
-            raise KODFCError(f"INVALID_MAX_RESULTS: {error}") from None
-        run_mcp_server(config)
+        elif args.repository_root:
+            config = RepositoryConfig(Path(args.repository_root), args.max_results)
+    except ValueError as error:
+        raise KODFCError(f"INVALID_MAX_RESULTS: {error}") from None
+    has_workspace = bool(args.workspace or os.environ.get("KODFC_WORKSPACE"))
+    if config is None and not has_workspace:
+        raise KODFCError(
+            "SERVER_NOT_CONFIGURED: --workspace, --repository-root, --inventory-index 중 하나는 "
+            "지정해야 합니다."
+        )
+    catalog = open_catalog_backend(config) if config is not None and has_workspace else None
+    run_mcp_server(config, build_workbench(args, catalog))
+    return 0
+
+
+def _auth(args: argparse.Namespace) -> int:
+    """제공처 인증키를 설정·확인·삭제한다. 키는 인자로 받지 않고 화면에 다시 쓰지 않는다."""
+
+    import getpass
+
+    from kodfc.secrets import SecretStore
+
+    store = SecretStore()
+    if args.auth_command == "status":
+        statuses = [item.to_dict() for item in store.status()]
+        if args.json:
+            print(json.dumps(statuses, ensure_ascii=False, indent=2))
+            return 0
+        for item in statuses:
+            state = f"설정됨({item['source']})" if item["configured"] else "없음"
+            print(f"{item['provider']:<12} {state:<12} 발급 안내: {item['issue_url']}")
+        return 0
+    if args.auth_command == "remove":
+        removed = store.remove(args.provider)
+        print("저장된 키를 지웠습니다." if removed else "설정 파일에 저장된 키가 없습니다.")
+        return 0
+    if sys.stdin.isatty():
+        value = getpass.getpass(f"{args.provider} 인증키(입력 내용은 보이지 않습니다): ")
     else:
-        run_mcp_server(_repository_config(args))
+        value = sys.stdin.readline()
+    store.set(args.provider, value)
+    print(f"{args.provider} 인증키를 저장했습니다(소유자만 읽을 수 있는 설정 파일).")
     return 0
 
 
@@ -873,7 +914,7 @@ def _build_parser() -> argparse.ArgumentParser:
     mcp = commands.add_parser("mcp", help="읽기 전용 MCP 실험판")
     mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)
     mcp_serve = mcp_commands.add_parser("serve", help="로컬 stdio MCP 서버 실행")
-    mcp_location = mcp_serve.add_mutually_exclusive_group(required=True)
+    mcp_location = mcp_serve.add_mutually_exclusive_group()
     mcp_location.add_argument(
         "--repository-root", help="catalog/와 cards/가 있는 KODFC 저장소 루트"
     )
@@ -881,7 +922,27 @@ def _build_parser() -> argparse.ArgumentParser:
         "--inventory-index", help="완료 manifest가 있는 로컬 수집 색인 디렉터리"
     )
     mcp_serve.add_argument("--max-results", type=int, default=50)
+    from kodfc.workspace import add_workbench_arguments
+
+    add_workbench_arguments(mcp_serve)
     mcp_serve.set_defaults(handler=_mcp_serve)
+
+    from kodfc.secrets import SECRET_ENV_NAMES
+
+    auth = commands.add_parser("auth", help="제공처 인증키 설정·확인·삭제")
+    auth_commands = auth.add_subparsers(dest="auth_command", required=True)
+    auth_status = auth_commands.add_parser(
+        "status", help="제공처별 키 설정 여부(값은 출력하지 않음)"
+    )
+    auth_status.add_argument("--json", action="store_true", help="JSON으로 출력")
+    auth_status.set_defaults(handler=_auth)
+    for name, help_text in (
+        ("set", "키를 입력받아 사용자 설정 파일에 저장(인자로 받지 않음)"),
+        ("remove", "설정 파일에 저장된 키 삭제"),
+    ):
+        action = auth_commands.add_parser(name, help=help_text)
+        action.add_argument("provider", choices=sorted(SECRET_ENV_NAMES))
+        action.set_defaults(handler=_auth)
 
     return parser
 

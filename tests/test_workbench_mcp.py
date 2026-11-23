@@ -1,0 +1,269 @@
+"""워크벤치 서비스와 MCP 도구의 끝에서 끝까지 흐름(합성 제공처 응답)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import pytest
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters, stdio_client
+from provider_fakes import FakeOpener, FakeResponse, json_response
+
+from kodfc.errors import KODFCError
+from kodfc.http import HttpClient, HttpRequest
+from kodfc.mcp_contract import parse_tool_error
+from kodfc.mcp_server import create_mcp_server
+from kodfc.providers import create_providers
+from kodfc.providers.huggingface import HuggingFaceProvider
+from kodfc.repository import RepositoryConfig
+from kodfc.secrets import SecretStore
+from kodfc.workbench import Workbench, WorkbenchConfig, parse_capabilities
+from kodfc.workspace import DataRoot
+
+SHA = "b" * 40
+INFO = {
+    "id": "synthetic/korean-qa",
+    "sha": SHA,
+    "author": "synthetic",
+    "private": False,
+    "gated": False,
+    "lastModified": "2026-03-01T00:00:00.000Z",
+    "tags": ["license:cc-by-4.0", "language:ko"],
+    "cardData": {"license": "cc-by-4.0", "language": ["ko"]},
+}
+ROWS = b'{"question": "q1", "answer": "a1"}\n{"question": "q2", "answer": "a2"}\n'
+
+
+def _hf_handler(request: HttpRequest) -> FakeResponse:
+    path = urlsplit(request.url).path
+    if path == "/api/datasets":
+        return json_response([INFO])
+    if path == "/api/datasets/synthetic/korean-qa":
+        return json_response(INFO)
+    if path.endswith(f"/tree/{SHA}"):
+        return json_response([{"type": "file", "path": "train.jsonl", "size": len(ROWS)}])
+    if path.endswith("/train.jsonl"):
+        return FakeResponse(200, ROWS)
+    return FakeResponse(404)
+
+
+class RecordingUploader:
+    def __init__(self) -> None:
+        self.repos: list[str] = []
+
+    def upload(
+        self,
+        *,
+        repo_id: str,
+        private: bool,
+        files: Sequence[tuple[Path, str]],
+        card: str,
+        token: str,
+    ) -> str:
+        self.repos.append(repo_id)
+        return f"https://huggingface.co/datasets/{repo_id}"
+
+
+def _workbench(
+    tmp_path: Path, enable: str | None = "all", uploader: RecordingUploader | None = None
+) -> Workbench:
+    mine = tmp_path / "mine"
+    mine.mkdir(exist_ok=True)
+    (mine / "notes.csv").write_text("text,label\n가,a\n나,b\n", "utf-8")
+    secrets = SecretStore(env={"HF_TOKEN": "hf_SECRET"}, config_dir=tmp_path / "cfg")
+    providers = create_providers(secrets)
+    providers["huggingface"] = HuggingFaceProvider(
+        secrets, HttpClient(["huggingface.co"], opener=FakeOpener(_hf_handler))
+    )
+    config = WorkbenchConfig(
+        workspace_root=tmp_path / "ws",
+        data_roots=(DataRoot("mine", mine.resolve()),),
+        capabilities=parse_capabilities(enable),
+    )
+    return Workbench(config, secrets=secrets, providers=providers, uploader=uploader)
+
+
+def test_capabilities_parse_and_validate(tmp_path: Path) -> None:
+    assert parse_capabilities(None) == {"network"}
+    assert parse_capabilities("all") == {"network", "download", "publish"}
+    assert parse_capabilities("none") == frozenset()
+    with pytest.raises(KODFCError, match="INVALID_CAPABILITY"):
+        WorkbenchConfig(tmp_path, capabilities=frozenset({"root"}))
+    with pytest.raises(KODFCError, match="INVALID_CAPABILITY"):
+        WorkbenchConfig(tmp_path, capabilities=frozenset({"download"}))
+
+
+def test_capability_gates_are_enforced_in_the_service(tmp_path: Path) -> None:
+    offline = _workbench(tmp_path, "none")
+    for action in (
+        lambda: offline.search_live("korean"),
+        lambda: offline.get_live_dataset("huggingface:synthetic/korean-qa"),
+        lambda: offline.download_dataset("huggingface:synthetic/korean-qa"),
+        lambda: offline.publish_dataset("0" * 16, confirm=True),
+    ):
+        with pytest.raises(KODFCError, match="CAPABILITY_DISABLED"):
+            action()
+    assert offline.profile_data("@mine/notes.csv")["record_count"] == 2
+
+    default = _workbench(tmp_path, None)
+    assert default.search_live("korean", providers=["huggingface"])["results"]
+    with pytest.raises(KODFCError, match="CAPABILITY_DISABLED"):
+        default.download_dataset("huggingface:synthetic/korean-qa")
+
+
+def test_search_reports_per_provider_errors_without_failing(tmp_path: Path) -> None:
+    result = _workbench(tmp_path).search_live("korean", providers=["huggingface", "kosis"])
+    assert [item["provider"] for item in result["results"]] == ["huggingface"]
+    assert result["errors"] == [
+        {
+            "provider": "kosis",
+            "code": "PROVIDER_AUTH_REQUIRED",
+            "message": result["errors"][0]["message"],
+        }
+    ]
+    assert "hf_SECRET" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_full_flow_through_mcp_tools(tmp_path: Path) -> None:
+    uploader = RecordingUploader()
+    workbench = _workbench(tmp_path, uploader=uploader)
+
+    async def call(client: Client, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        result = await client.call_tool(name, arguments)
+        assert not result.is_error, result.content
+        assert result.structured_content is not None
+        return result.structured_content
+
+    async def scenario() -> None:
+        async with Client(create_mcp_server(workbench=workbench)) as client:
+            listed = await client.list_tools()
+            assert {tool.name for tool in listed.tools} == {
+                "get_setup_status",
+                "search_live",
+                "get_live_dataset",
+                "list_dataset_files",
+                "download_dataset",
+                "list_workspace",
+                "profile_data",
+                "preview_data",
+                "assess_fit",
+                "prepare_publication",
+                "publish_dataset",
+            }
+            status = await call(client, "get_setup_status", {})
+            hub = next(p for p in status["providers"] if p["provider"] == "huggingface")
+            assert hub["key_configured"] is True and "hf_SECRET" not in json.dumps(status)
+            assert status["capabilities"] == {"network": True, "download": True, "publish": True}
+
+            found = await call(client, "search_live", {"query": "korean qa"})
+            ref = found["results"][0]["items"][0]["ref"]
+            assert ref == "huggingface:synthetic/korean-qa"
+
+            spec = {
+                "goal": "한국어 QA 미세조정",
+                "requirements": [
+                    {"id": "biz", "kind": "commercial_use"},
+                    {"id": "cols", "kind": "required_fields", "value": ["question", "answer"]},
+                    {"id": "n", "kind": "min_records", "value": 2},
+                ],
+            }
+            before = await call(client, "assess_fit", {"problem_spec": spec, "dataset_ref": ref})
+            assert before["conclusion"] == "needs_verification"
+
+            files = await call(client, "list_dataset_files", {"ref": ref})
+            assert files["files"][0]["file_id"] == "train.jsonl"
+            saved = await call(
+                client, "download_dataset", {"ref": ref, "file_ids": ["train.jsonl"]}
+            )
+            location = saved["location"]
+            assert location == "downloads/huggingface/synthetic_korean-qa"
+            listing = await call(client, "list_workspace", {})
+            assert listing["downloads"][0]["ref"] == ref
+
+            profile = await call(client, "profile_data", {"location": location})
+            assert profile["record_count"] == 2
+            preview = await call(
+                client, "preview_data", {"location": location + "/train.jsonl", "rows": 1}
+            )
+            assert preview["rows"] == [{"question": "q1", "answer": "a1"}]
+            after = await call(
+                client,
+                "assess_fit",
+                {"problem_spec": spec, "dataset_ref": ref, "report_id": profile["report_id"]},
+            )
+            assert after["conclusion"] == "candidate"
+
+            arguments = {
+                "location": location,
+                "repo_id": "tester/korean-qa-copy",
+                "license": "cc-by-4.0",
+                "pretty_name": "합성 QA 사본",
+                "description": "합성 자료",
+            }
+            blocked = await call(client, "prepare_publication", arguments)
+            assert blocked["ready"] is False
+            refused = await client.call_tool(
+                "publish_dataset", {"plan_id": blocked["plan_id"], "confirm": True}
+            )
+            assert refused.is_error
+            error = parse_tool_error(refused.content[0].text)  # type: ignore[union-attr]
+            assert error is not None and error["code"] == "PUBLICATION_BLOCKED"
+
+            ready = await call(
+                client, "prepare_publication", {**arguments, "rights_confirmed": True}
+            )
+            unconfirmed = await client.call_tool("publish_dataset", {"plan_id": ready["plan_id"]})
+            assert unconfirmed.is_error and uploader.repos == []
+            published = await call(
+                client, "publish_dataset", {"plan_id": ready["plan_id"], "confirm": True}
+            )
+            assert published["url"].endswith("tester/korean-qa-copy")
+            assert uploader.repos == ["tester/korean-qa-copy"]
+
+            hidden = await client.call_tool("preview_data", {"location": "@mine/notes.csv"})
+            assert hidden.is_error
+            escaped = await client.call_tool("profile_data", {"location": "/etc/passwd"})
+            assert escaped.is_error
+
+    asyncio.run(scenario())
+
+
+def test_catalog_and_workbench_tools_can_be_served_together(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    async def scenario() -> None:
+        server = create_mcp_server(
+            RepositoryConfig(repository_root=repository_root), _workbench(tmp_path)
+        )
+        async with Client(server) as client:
+            names = {tool.name for tool in (await client.list_tools()).tools}
+            assert {"search_datasets", "search_live", "assess_fit"} <= names
+            assert len(names) == 17
+
+    asyncio.run(scenario())
+    with pytest.raises(KODFCError, match="SERVER_NOT_CONFIGURED"):
+        create_mcp_server()
+
+
+def test_stdio_server_starts_with_workspace_only(tmp_path: Path) -> None:
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "kodfc.mcp_server", "--workspace", str(tmp_path / "ws"), "--enable", "none"],
+        env={"KODFC_CONFIG_DIR": str(tmp_path / "cfg"), "PATH": ""},
+    )
+
+    async def scenario() -> None:
+        async with Client(stdio_client(parameters)) as client:
+            status = await client.call_tool("get_setup_status", {})
+            assert status.structured_content is not None
+            assert status.structured_content["capabilities"]["network"] is False
+            denied = await client.call_tool("search_live", {"query": "korean"})
+            assert denied.is_error
+
+    asyncio.run(scenario())

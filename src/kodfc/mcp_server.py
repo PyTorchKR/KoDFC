@@ -45,6 +45,7 @@ from kodfc.mcp_contract import (
     tool_error_text,
     usage_guide,
 )
+from kodfc.mcp_workbench import WORKBENCH_INSTRUCTIONS, register_workbench_tools
 from kodfc.repository import DATASET_ID_PATTERN, RepositoryConfig
 from kodfc.schema_store import (
     available_schemas,
@@ -52,6 +53,12 @@ from kodfc.schema_store import (
     load_schema,
     schema_versions,
 )
+from kodfc.workbench import (
+    Workbench,
+    WorkbenchConfig,
+    parse_capabilities,
+)
+from kodfc.workspace import add_workbench_arguments, parse_data_root
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
@@ -83,17 +90,43 @@ INSTRUCTIONS = (
 )
 
 
-def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPServer[None]:
-    """명시적으로 주입된 저장소를 사용하는 MCP 서버를 생성한다."""
+def create_mcp_server(
+    config: RepositoryConfig | InventoryIndexConfig | None = None,
+    workbench: Workbench | None = None,
+) -> MCPServer[None]:
+    """카탈로그 조회 도구와 워크벤치 도구 중 설정된 것을 등록한 MCP 서버를 만든다."""
 
-    service: CatalogBackend = open_catalog_backend(config)
+    if config is None and workbench is None:
+        raise KODFCError("SERVER_NOT_CONFIGURED: 카탈로그 또는 작업공간 중 하나는 지정해야 합니다.")
+    parts = []
+    if config is not None:
+        parts.append(INSTRUCTIONS)
+    if workbench is not None:
+        parts.append(WORKBENCH_INSTRUCTIONS)
     server: MCPServer[None] = MCPServer(
         "kodfc",
-        title="KODFC Dataset Discovery",
-        description="한국 공공 AI 데이터셋 카탈로그와 Fitness Card 읽기 전용 조회",
-        instructions=INSTRUCTIONS,
+        title="KODFC Dataset Workbench" if workbench is not None else "KODFC Dataset Discovery",
+        description=(
+            "한국 공개 데이터셋 검색·적합성 검토·로컬 분석·공개 도구"
+            if workbench is not None
+            else "한국 공공 AI 데이터셋 카탈로그와 Fitness Card 읽기 전용 조회"
+        ),
+        instructions=" ".join(parts),
         version=__version__,
     )
+    if config is not None:
+        _register_catalog(server, config)
+    if workbench is not None:
+        register_workbench_tools(server, workbench)
+    return server
+
+
+def _register_catalog(
+    server: MCPServer[None], config: RepositoryConfig | InventoryIndexConfig
+) -> None:
+    """읽기 전용 카탈로그 도구 6개와 리소스·prompt를 등록한다."""
+
+    service: CatalogBackend = open_catalog_backend(config)
 
     # 입력 스키마가 실제로 받는 값을 알리도록 기동 시 분류체계와 스키마 목록을 고정한다.
     taxonomy = service.get_taxonomy()
@@ -474,13 +507,14 @@ def create_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> MCPSer
             "채우고, 사용자가 권한을 확인한 경우에만 kodfc workflow CLI로 실행하도록 안내합니다."
         )
 
-    return server
 
-
-def run_mcp_server(config: RepositoryConfig | InventoryIndexConfig) -> None:
+def run_mcp_server(
+    config: RepositoryConfig | InventoryIndexConfig | None = None,
+    workbench: Workbench | None = None,
+) -> None:
     """MCP 서버를 로컬 stdio 전송으로 실행한다."""
 
-    create_mcp_server(config).run()
+    create_mcp_server(config, workbench).run()
 
 
 def _tool_call[T](operation: Callable[[], T]) -> T:
@@ -542,12 +576,34 @@ def _resource_error(error: KODFCError) -> ResourceError:
     return ResourceError("KODFC 리소스의 구조·무결성 검증에 실패했습니다.")
 
 
+def build_workbench(args: Any, catalog: CatalogBackend | None = None) -> Workbench | None:
+    """시작 인자로 워크벤치를 만든다. ``--workspace``가 없으면 ``None``."""
+
+    workspace = args.workspace or os.environ.get("KODFC_WORKSPACE")
+    if not workspace:
+        if args.data_root or args.enable:
+            raise KODFCError(
+                "WORKSPACE_REQUIRED: --data-root와 --enable은 --workspace와 함께 씁니다."
+            )
+        return None
+    config = WorkbenchConfig(
+        workspace_root=Path(workspace),
+        data_roots=tuple(parse_data_root(value) for value in args.data_root),
+        capabilities=parse_capabilities(args.enable),
+        max_download_bytes=args.max_download_bytes,
+    )
+    return Workbench(config, catalog=catalog)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """``kodfc-mcp`` 진입점."""
 
     parser = KoreanArgumentParser(
         prog="kodfc-mcp",
-        description="KODFC 읽기 전용 MCP 실험판을 stdio로 실행합니다.",
+        description=(
+            "KODFC MCP 서버를 stdio로 실행합니다. --workspace를 주면 워크벤치 도구가, "
+            "--repository-root나 --inventory-index를 주면 카탈로그 조회 도구가 켜집니다."
+        ),
     )
     location = parser.add_mutually_exclusive_group()
     location.add_argument(
@@ -561,20 +617,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=50,
         help="검색 1회 최대 결과 수(기본 50, 최대 100)",
     )
+    add_workbench_arguments(parser)
     args = parser.parse_args(argv)
     repository_root = args.repository_root or os.environ.get("KODFC_REPOSITORY_ROOT")
-    if not repository_root and not args.inventory_index:
-        parser.error(
-            "--repository-root, --inventory-index 또는 KODFC_REPOSITORY_ROOT를 지정해야 합니다."
-        )
+    has_workspace = bool(args.workspace or os.environ.get("KODFC_WORKSPACE"))
+    if not repository_root and not args.inventory_index and not has_workspace:
+        parser.error("--workspace, --repository-root, --inventory-index 중 하나는 지정해야 합니다.")
 
     try:
-        config = (
-            InventoryIndexConfig(Path(args.inventory_index), args.max_results)
-            if args.inventory_index
-            else RepositoryConfig(Path(str(repository_root)), args.max_results)
-        )
-        run_mcp_server(config)
+        config: RepositoryConfig | InventoryIndexConfig | None = None
+        if args.inventory_index:
+            config = InventoryIndexConfig(Path(args.inventory_index), args.max_results)
+        elif repository_root:
+            config = RepositoryConfig(Path(str(repository_root)), args.max_results)
+        catalog = open_catalog_backend(config) if config is not None and has_workspace else None
+        run_mcp_server(config, build_workbench(args, catalog))
     except (KODFCError, ValueError) as error:
         parser.exit(2, f"오류: {error}\n")
     return 0

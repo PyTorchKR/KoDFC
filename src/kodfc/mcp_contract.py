@@ -47,6 +47,7 @@ SUMMARY_FIELDS: tuple[str, ...] = (
     "has_card",
 )
 
+_RETRYABLE_CODES: frozenset[str] = frozenset({"PROVIDER_RATE_LIMITED", "PROVIDER_UNAVAILABLE"})
 _NEXT_ACTIONS: dict[str, str] = {
     "INVALID_LIMIT": "limit을 입력 스키마의 minimum~maximum 범위로 지정하세요.",
     "INVALID_OFFSET": "offset을 0 이상, 이전 응답의 next_offset 이하로 지정하세요.",
@@ -64,6 +65,28 @@ _NEXT_ACTIONS: dict[str, str] = {
     ),
     "SCHEMA_NOT_FOUND": "입력 스키마의 enum에 있는 스키마 이름을 사용하세요.",
     "SCHEMA_VERSION_UNSUPPORTED": "get_schema 설명에 있는 지원 버전을 지정하거나 생략하세요.",
+    "PROVIDER_AUTH_REQUIRED": (
+        "사용자에게 터미널에서 `kodfc auth set <제공처>`를 실행하도록 안내하세요. 키를 대화로 "
+        "받지 마세요."
+    ),
+    "PROVIDER_AUTH_FAILED": "사용자가 제공처에서 인증키와 활용신청·승인 상태를 확인해야 합니다.",
+    "PROVIDER_ACCESS_NOT_APPROVED": (
+        "사용자가 제공처 누리집에서 이용 신청·승인 또는 접근 동의를 마쳐야 합니다."
+    ),
+    "PROVIDER_RATE_LIMITED": "잠시 기다린 뒤 같은 요청을 다시 보내세요.",
+    "PROVIDER_UNAVAILABLE": "잠시 뒤 다시 시도하고, 계속 실패하면 제공처 상태를 확인하세요.",
+    "CAPABILITY_DISABLED": "사용자에게 서버 시작 인자 --enable 변경이 필요하다고 알리세요.",
+    "DOWNLOAD_TOO_LARGE": "list_dataset_files로 크기를 보고 file_ids를 골라 받으세요.",
+    "FILE_SELECTION_REQUIRED": "list_dataset_files가 돌려준 file_id를 file_ids에 넣으세요.",
+    "INVALID_LOCATION": "list_workspace가 돌려준 location을 그대로 사용하세요.",
+    "LOCATION_NOT_FOUND": "list_workspace로 쓸 수 있는 위치를 확인하세요.",
+    "PREVIEW_NOT_ALLOWED": (
+        "profile_data의 통계만 쓰세요. 원문 공개는 사용자가 시작 설정으로 정합니다."
+    ),
+    "INVALID_PROBLEM_SPEC": "오류 문구가 가리키는 필드를 고쳐 다시 호출하세요.",
+    "CONFIRMATION_REQUIRED": "계획 내용을 사용자에게 보여 주고 명시적 동의를 받으세요.",
+    "PUBLICATION_BLOCKED": "prepare_publication의 blocking 항목을 사용자와 해결하세요.",
+    "PUBLICATION_STALE": "prepare_publication을 다시 실행하세요.",
     "CARD_STALE": (
         "카드가 현재 카탈로그 항목보다 오래되었습니다. 카드 내용을 근거로 쓰지 말고 "
         "get_dataset 결과만 사용하세요."
@@ -232,7 +255,7 @@ def error_payload(error: KODFCError) -> ToolErrorPayload:
     return {
         "code": code,
         "message": error.detail,
-        "retryable": False,
+        "retryable": code in _RETRYABLE_CODES,
         "next_action": _NEXT_ACTIONS.get(code),
     }
 
