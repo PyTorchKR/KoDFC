@@ -73,6 +73,84 @@ def _database_fingerprint(root: Path) -> tuple[dict[str, Any], tuple[int, ...]]:
         os.close(descriptor)
 
 
+INDEX_VERIFICATION_MODES: tuple[str, ...] = ("always", "cached")
+_VERIFICATION_CACHE = "index-verification.json"
+_MAX_CACHE_BYTES = 1024 * 1024
+
+
+def _verification_cache_path(config: InventoryIndexConfig) -> Path:
+    if config.cache_dir is not None:
+        return config.cache_dir / _VERIFICATION_CACHE
+    explicit = os.environ.get("KODFC_CACHE_DIR")
+    if explicit:
+        return Path(explicit).expanduser() / _VERIFICATION_CACHE
+    base = os.environ.get("XDG_CACHE_HOME")
+    root = Path(base).expanduser() if base else Path.home() / ".cache"
+    return root / "kodfc" / _VERIFICATION_CACHE
+
+
+def _read_verification_cache(path: Path) -> dict[str, Any]:
+    try:
+        status = path.lstat()
+        if not stat.S_ISREG(status.st_mode) or status.st_size > _MAX_CACHE_BYTES:
+            return {}
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def _write_verification_cache(path: Path, document: dict[str, Any]) -> None:
+    """기록을 못 남겨도 조회에는 영향이 없다. 다음 시작 때 전체를 다시 대조할 뿐이다."""
+
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(document, ensure_ascii=False, indent=2) + "\n")
+        os.replace(temporary, path)
+    except OSError:
+        return
+
+
+def _verified_fingerprint(
+    config: InventoryIndexConfig, manifest_raw: bytes, manifest: Any
+) -> tuple[dict[str, Any], tuple[int, ...], bool, dict[str, Any] | None]:
+    """(DB 지문, identity, 이전 검증을 그대로 믿는지, 검증 뒤 남길 기록)을 돌려준다.
+
+    ``cached``이고 파일 identity·manifest·선언된 지문이 지난번 전체 검증 때와 같으면 전체 대조를
+    건너뛴다. 그렇지 않으면 전체를 대조하고, 호출자가 나머지 검사까지 통과한 뒤 기록을 남긴다.
+    """
+
+    root = config.index_root
+    if config.verification != "cached":
+        fingerprint, identity = _database_fingerprint(root)
+        return fingerprint, identity, False, None
+    declared = manifest.get("database") if isinstance(manifest, dict) else None
+    status = (root / DATABASE).lstat()
+    if not stat.S_ISREG(status.st_mode) or status.st_nlink != 1:
+        raise _invalid()
+    identity = stat_identity(status)
+    record = {
+        "identity": list(identity),
+        "manifest_sha256": hashlib.sha256(manifest_raw).hexdigest(),
+        "database": declared,
+    }
+    cache = _read_verification_cache(_verification_cache_path(config))
+    if isinstance(declared, dict) and cache.get(str(root)) == record:
+        return declared, identity, True, None
+    fingerprint, identity = _database_fingerprint(root)
+    return fingerprint, identity, False, {**record, "identity": list(identity)}
+
+
+def _remember_verification(config: InventoryIndexConfig, record: dict[str, Any]) -> None:
+    path = _verification_cache_path(config)
+    cache = _read_verification_cache(path)
+    cache[str(config.index_root)] = record
+    _write_verification_cache(path, cache)
+
+
 _BUILD_TABLE = "build_snapshots"
 _BUILD_PLAN_KEY = "build_plan"
 _BUILD_PHASE_KEY = "build_phase"
@@ -497,13 +575,25 @@ def _has_search_index(db: sqlite3.Connection) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class InventoryIndexConfig:
+    """색인 위치와 조회 설정.
+
+    ``verification``이 ``"always"``이면 열 때마다 DB 전체의 SHA-256을 manifest와 대조한다.
+    ``"cached"``이면 전체 대조에 한 번 성공한 뒤로는 파일의 장치·inode·크기·수정·변경 시각과
+    manifest가 그때와 같을 때 전체 대조를 건너뛴다. 수 GB 색인에서 서버 시작 시간을 줄이기
+    위한 선택이며, 파일이 바뀌면(변경 시각 포함) 다시 전체를 대조한다.
+    """
+
     index_root: Path
     max_results: int = 50
+    verification: str = "always"
+    cache_dir: Path | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "index_root", self.index_root.expanduser().resolve())
         if not 1 <= self.max_results <= 100:
             raise ValueError("max_results는 1 이상 100 이하여야 합니다.")
+        if self.verification not in INDEX_VERIFICATION_MODES:
+            raise ValueError("verification은 always 또는 cached여야 합니다.")
 
 
 class IndexedCatalogService:
@@ -521,7 +611,9 @@ class IndexedCatalogService:
                 raise _invalid()
             manifest = loads_finite_json(raw, object_pairs_hook=unique_json_object)
             ensure_document_depth(manifest, max_depth=40)
-            fingerprint, self._identity = _database_fingerprint(self.root)
+            fingerprint, self._identity, trusted, record = _verified_fingerprint(
+                config, raw, manifest
+            )
             if (
                 not isinstance(manifest, dict)
                 or manifest.get("format_version") != INDEX_VERSION
@@ -538,14 +630,19 @@ class IndexedCatalogService:
                 self._status = self._metadata(db, "status")
                 self._taxonomy = self._metadata(db, "taxonomy")
                 self._fts = _has_search_index(db)
-                count = db.execute("SELECT count(*),count(card) FROM datasets").fetchone()
-                if not _search_index_consistent(db, count[0]):
-                    raise _invalid()
-                if count != (manifest["records"], manifest["linked_cards"]) or count != (
+                declared_counts = (manifest["records"], manifest["linked_cards"])
+                if declared_counts != (
                     self._status["dataset_count"],
                     self._status["valid_card_count"],
                 ):
                     raise _invalid()
+                # 전체 표를 읽는 대조는 파일이 이전에 검증한 그대로일 때 건너뛴다.
+                if not trusted:
+                    count = db.execute("SELECT count(*),count(card) FROM datasets").fetchone()
+                    if count != declared_counts or not _search_index_consistent(db, count[0]):
+                        raise _invalid()
+            if record is not None:
+                _remember_verification(config, record)
         except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as error:
             raise _invalid() from error
 

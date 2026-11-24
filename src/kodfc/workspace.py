@@ -77,6 +77,20 @@ def parse_data_root(value: str) -> DataRoot:
     return DataRoot(name, path, preview)
 
 
+def add_index_arguments(parser: Any) -> None:
+    """``kodfc-mcp``와 ``kodfc mcp serve``가 함께 쓰는 수집 색인 인자."""
+
+    parser.add_argument(
+        "--index-verification",
+        choices=("cached", "always"),
+        default="cached",
+        help=(
+            "수집 색인의 전체 지문 대조 방식. cached(기본)는 한 번 대조한 뒤 파일이 바뀌지 "
+            "않았으면 건너뛰고, always는 시작할 때마다 전체를 대조"
+        ),
+    )
+
+
 def add_workbench_arguments(parser: Any) -> None:
     """``kodfc-mcp``와 ``kodfc mcp serve``가 함께 쓰는 워크벤치 인자."""
 

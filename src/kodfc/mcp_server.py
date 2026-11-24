@@ -58,7 +58,7 @@ from kodfc.workbench import (
     WorkbenchConfig,
     parse_capabilities,
 )
-from kodfc.workspace import add_workbench_arguments, parse_data_root
+from kodfc.workspace import add_index_arguments, add_workbench_arguments, parse_data_root
 
 READ_ONLY_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
@@ -617,6 +617,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=50,
         help="검색 1회 최대 결과 수(기본 50, 최대 100)",
     )
+    add_index_arguments(parser)
     add_workbench_arguments(parser)
     args = parser.parse_args(argv)
     repository_root = args.repository_root or os.environ.get("KODFC_REPOSITORY_ROOT")
@@ -627,7 +628,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config: RepositoryConfig | InventoryIndexConfig | None = None
         if args.inventory_index:
-            config = InventoryIndexConfig(Path(args.inventory_index), args.max_results)
+            config = InventoryIndexConfig(
+                Path(args.inventory_index),
+                args.max_results,
+                verification=args.index_verification,
+            )
         elif repository_root:
             config = RepositoryConfig(Path(str(repository_root)), args.max_results)
         catalog = open_catalog_backend(config) if config is not None and has_workspace else None

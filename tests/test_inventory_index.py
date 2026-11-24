@@ -544,3 +544,64 @@ def test_resume_rebuilds_search_table_left_by_an_interrupted_run(repository_root
     assert service.search_datasets(query="한국어")["items"] == search_catalog(
         entries, query="한국어"
     )
+
+
+def test_cached_verification_skips_unchanged_files_and_rechecks_changed_ones(
+    repository_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import kodfc.inventory_index as module
+
+    report, _ = make_report(repository_root)
+    output = repository_root / "index"
+    build_index(repository_root, [report], output)
+    cache_dir = repository_root / "cache"
+    calls: list[Path] = []
+    original = module._database_fingerprint
+
+    def counting(root: Path) -> tuple[dict[str, object], tuple[int, ...]]:
+        calls.append(root)
+        return original(root)
+
+    monkeypatch.setattr(module, "_database_fingerprint", counting)
+    config = InventoryIndexConfig(output, verification="cached", cache_dir=cache_dir)
+
+    first = IndexedCatalogService(config)
+    assert len(calls) == 1 and (cache_dir / "index-verification.json").is_file()
+    second = IndexedCatalogService(config)
+    assert len(calls) == 1
+    assert second.get_catalog_status() == first.get_catalog_status()
+
+    # 기본값(always)은 캐시가 있어도 매번 전체를 대조한다.
+    IndexedCatalogService(InventoryIndexConfig(output, cache_dir=cache_dir))
+    assert len(calls) == 2
+
+    # 내용이 바뀌면(크기·시각 변화) 캐시를 믿지 않고 전체를 대조해 거부한다.
+    database = output / "catalog.sqlite"
+    payload = bytearray(database.read_bytes())
+    payload[-1] ^= 0xFF
+    database.write_bytes(bytes(payload))
+    with pytest.raises(KODFCError, match="INDEX_INVALID"):
+        IndexedCatalogService(config)
+    assert len(calls) == 3
+
+    with pytest.raises(ValueError, match="verification"):
+        InventoryIndexConfig(output, verification="never")
+
+
+def test_cached_verification_ignores_a_cache_for_another_manifest(
+    repository_root: Path,
+) -> None:
+    report, _ = make_report(repository_root)
+    output = repository_root / "index"
+    build_index(repository_root, [report], output)
+    cache_dir = repository_root / "cache"
+    config = InventoryIndexConfig(output, verification="cached", cache_dir=cache_dir)
+    IndexedCatalogService(config)
+    cache_path = cache_dir / "index-verification.json"
+    document = json.loads(cache_path.read_text("utf-8"))
+    document[str(output.resolve())]["manifest_sha256"] = "0" * 64
+    cache_path.write_text(json.dumps(document), "utf-8")
+    # 캐시가 맞지 않으면 전체 대조로 돌아가고, 색인이 멀쩡하면 그대로 열린다.
+    assert IndexedCatalogService(config).get_catalog_status()["is_valid"] is True
+    cache_path.write_text("not json", "utf-8")
+    assert IndexedCatalogService(config).get_catalog_status()["is_valid"] is True

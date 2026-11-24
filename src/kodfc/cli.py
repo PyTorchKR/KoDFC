@@ -442,7 +442,11 @@ def _mcp_serve(args: argparse.Namespace) -> int:
     config: RepositoryConfig | InventoryIndexConfig | None = None
     try:
         if args.inventory_index:
-            config = InventoryIndexConfig(Path(args.inventory_index), args.max_results)
+            config = InventoryIndexConfig(
+                Path(args.inventory_index),
+                args.max_results,
+                verification=args.index_verification,
+            )
         elif args.repository_root:
             config = RepositoryConfig(Path(args.repository_root), args.max_results)
     except ValueError as error:
@@ -922,8 +926,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--inventory-index", help="완료 manifest가 있는 로컬 수집 색인 디렉터리"
     )
     mcp_serve.add_argument("--max-results", type=int, default=50)
-    from kodfc.workspace import add_workbench_arguments
+    from kodfc.workspace import add_index_arguments, add_workbench_arguments
 
+    add_index_arguments(mcp_serve)
     add_workbench_arguments(mcp_serve)
     mcp_serve.set_defaults(handler=_mcp_serve)
 
