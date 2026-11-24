@@ -34,7 +34,7 @@ _MAX_FILES_PER_CALL: Final[int] = 200
 _MAX_SEARCH_WINDOW: Final[int] = 500
 _MAX_TREE_PAGES: Final[int] = 50
 _NEXT_LINK = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
-_DEFAULT_FILE_NAMES: Final[tuple[str, ...]] = ("README.md",)
+_FILE_PATH = re.compile(r"[^\\\x00-\x1f?#]{1,500}")
 
 
 class HuggingFaceProvider:
@@ -129,17 +129,24 @@ class HuggingFaceProvider:
         options: Mapping[str, str],
     ) -> list[SavedFile]:
         revision = _revision(self._info(dataset_id))
-        available = {item.file_id for item in self._tree(dataset_id, revision)}
-        wanted = list(dict.fromkeys(file_ids)) or sorted(available)
-        if len(wanted) > _MAX_FILES_PER_CALL:
-            raise KODFCError(
-                f"FILE_SELECTION_REQUIRED: 한 번에 {_MAX_FILES_PER_CALL}개까지만 받습니다. "
-                "file_id를 골라 주세요."
-            )
-        if not set(wanted) <= available:
-            raise KODFCError(
-                "INVALID_FILE_ID: list_dataset_files가 돌려준 file_id만 쓸 수 있습니다."
-            )
+        wanted = list(dict.fromkeys(file_ids))
+        if wanted:
+            # 파일을 지정하면 전체 목록을 읽지 않는다(파일이 매우 많은 저장소도 받을 수 있게).
+            if len(wanted) > _MAX_FILES_PER_CALL:
+                raise KODFCError(
+                    f"FILE_SELECTION_REQUIRED: 한 번에 {_MAX_FILES_PER_CALL}개까지만 받습니다."
+                )
+            if not all(
+                _FILE_PATH.fullmatch(path) and ".." not in path.split("/") for path in wanted
+            ):
+                raise KODFCError("INVALID_FILE_ID: 파일 경로 형식이 올바르지 않습니다.")
+        else:
+            wanted = sorted(item.file_id for item in self._tree(dataset_id, revision))
+            if len(wanted) > _MAX_FILES_PER_CALL:
+                raise KODFCError(
+                    f"FILE_SELECTION_REQUIRED: 파일이 {len(wanted):,}개입니다. 한 번에 "
+                    f"{_MAX_FILES_PER_CALL}개까지만 받으니 file_id를 골라 주세요."
+                )
         saved: list[SavedFile] = []
         remaining = max_bytes
         for path in wanted:
@@ -147,9 +154,17 @@ class HuggingFaceProvider:
             target = destination / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             url = f"{HUB_URL}/datasets/{dataset_id}/resolve/{revision}/{quote(path)}"
-            result = self._client.download(
-                url, target, headers=self._headers(), max_bytes=remaining
-            )
+            try:
+                result = self._client.download(
+                    url, target, headers=self._headers(), max_bytes=remaining
+                )
+            except KODFCError as error:
+                if error.code == "PROVIDER_NOT_FOUND":
+                    raise KODFCError(
+                        "INVALID_FILE_ID: 저장소에 없는 파일입니다. list_dataset_files가 돌려준 "
+                        "file_id를 쓰세요."
+                    ) from error
+                raise
             remaining -= result.size_bytes
             saved.append(SavedFile(relative, result.size_bytes, result.sha256))
         return saved

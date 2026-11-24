@@ -594,3 +594,82 @@ def test_huggingface_refuses_a_file_list_that_never_ends(tmp_path: Path) -> None
     with pytest.raises(KODFCError, match="PROVIDER_RESPONSE_TOO_LARGE"):
         provider.list_files("synthetic/endless")
     assert len(opener.requests) == 51
+
+
+@pytest.mark.parametrize(
+    ("page_size", "reported_total", "expected_rows", "has_note"),
+    [
+        (100, 250, 250, False),  # 서버가 한 쪽을 100행으로 줄여도 끝까지 받는다
+        (1000, 0, 250, False),  # 전체 건수가 0으로 와도 빈 쪽이 올 때까지 받는다
+        (1000, 100, 250, False),  # 전체 건수가 실제보다 작아도 받은 행은 모두 저장한다
+        (100, None, 250, False),
+    ],
+)
+def test_data_go_kr_paging_follows_rows_not_page_numbers(
+    tmp_path: Path, page_size: int, reported_total: int | None, expected_rows: int, has_note: bool
+) -> None:
+    path = "/15000001/v1/uddi:abc"
+
+    def handler(request: HttpRequest) -> FakeResponse:
+        parts = urlsplit(request.url)
+        if parts.hostname == "infuser.odcloud.kr":
+            return json_response({"paths": {path: {"get": {"summary": "s"}}}})
+        page = int(_query(request)["page"])
+        rows = [{"n": index} for index in range(250)][(page - 1) * page_size : page * page_size]
+        document: dict[str, object] = {"data": rows}
+        if reported_total is not None:
+            document["totalCount"] = reported_total
+        return json_response(document)
+
+    provider = DataGoKrProvider(
+        _store(tmp_path, DATA_GO_KR_KEY="K"), HttpClient(["odcloud.kr"], opener=FakeOpener(handler))
+    )
+    saved = provider.download("15000001", [], tmp_path, max_bytes=10**6, options={})
+    lines = (tmp_path / saved[0].path).read_text("utf-8").splitlines()
+    assert len(lines) - 1 == expected_rows and (saved[0].note is not None) is has_note
+    assert len(saved[0].path.encode("utf-8")) <= 255
+
+    capped = tmp_path / "capped"
+    capped.mkdir()
+    limited = provider.download(
+        "15000001", [], capped, max_bytes=10**6, options={"max_rows": "150"}
+    )
+    assert len((capped / limited[0].path).read_text("utf-8").splitlines()) - 1 == 150
+    assert limited[0].note is not None and "max_rows" in limited[0].note
+
+
+def test_huggingface_named_files_skip_the_full_listing(tmp_path: Path) -> None:
+    def handler(request: HttpRequest) -> FakeResponse:
+        path = urlsplit(request.url).path
+        if path == "/api/datasets/synthetic/huge":
+            return json_response({"id": "synthetic/huge", "sha": SHA})
+        if "/tree/" in path:
+            raise AssertionError("파일을 지정했는데 전체 목록을 읽었습니다")
+        if path.endswith("/data/part-0001.jsonl"):
+            return FakeResponse(200, b"{}\n")
+        return FakeResponse(404)
+
+    provider = HuggingFaceProvider(
+        _store(tmp_path), HttpClient(["huggingface.co"], opener=FakeOpener(handler))
+    )
+    saved = provider.download(
+        "synthetic/huge", ["data/part-0001.jsonl"], tmp_path, max_bytes=100, options={}
+    )
+    assert saved[0].path == "data/part-0001.jsonl"
+    for bad in (["../x"], ["a?b=1"], ["missing.csv"]):
+        with pytest.raises(KODFCError, match="INVALID_FILE_ID"):
+            provider.download("synthetic/huge", bad, tmp_path, max_bytes=100, options={})
+
+
+def test_aihub_proxy_page_is_judged_by_the_expected_parser(tmp_path: Path) -> None:
+    # 파일 구조를 요청했는데 목록처럼 보이는 줄만 있는 502 본문은 받아들이지 않는다.
+    provider = AihubProvider(
+        _store(tmp_path),
+        HttpClient(
+            ["aihub.or.kr"],
+            opener=FakeOpener(lambda r: FakeResponse(502, b"502, Bad Gateway\n")),
+        ),
+    )
+    with pytest.raises(KODFCError) as raised:
+        provider.list_files("569")
+    assert raised.value.code == "PROVIDER_UNAVAILABLE"

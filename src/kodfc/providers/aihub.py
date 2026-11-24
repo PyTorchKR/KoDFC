@@ -28,7 +28,7 @@ import html
 import re
 import tarfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
@@ -116,14 +116,18 @@ class AihubProvider:
             except KODFCError as error:
                 if error.code in {"PROVIDER_AUTH_FAILED", "PROVIDER_NOT_FOUND"}:
                     raise
+                unavailable = error.code
+        else:
+            unavailable = None
         title = self._datasets().get(dataset_id)
         if title is None:
             raise KODFCError("PROVIDER_NOT_FOUND: AI Hub 공개 목록에 해당 datasetkey가 없습니다.")
-        return self._dataset(dataset_id, title)
+        # 상세 API가 실패해 이름만 아는 경우 그 사실을 함께 알린다.
+        return self._dataset(dataset_id, title, detail_error=unavailable)
 
     def list_files(self, dataset_id: str) -> list[ProviderFile]:
         _check_key(dataset_id)
-        files = parse_file_tree(self._info_text(f"{API_URL}/info/{dataset_id}.do"))
+        files = parse_file_tree(self._info_text(f"{API_URL}/info/{dataset_id}.do", parse_file_tree))
         if not files:
             raise KODFCError(
                 "PROVIDER_RESPONSE_INVALID: AI Hub 파일 구조 응답에서 파일을 찾지 못했습니다."
@@ -176,7 +180,9 @@ class AihubProvider:
         now = time.monotonic()
         if self._listing is not None and now - self._listing[0] < _LIST_TTL_SECONDS:
             return self._listing[1]
-        datasets = parse_dataset_list(self._info_text(f"{API_URL}/info/dataset.do"))
+        datasets = parse_dataset_list(
+            self._info_text(f"{API_URL}/info/dataset.do", parse_dataset_list)
+        )
         if not datasets:
             raise KODFCError(
                 "PROVIDER_RESPONSE_INVALID: AI Hub 목록 응답에서 데이터셋을 찾지 못했습니다."
@@ -184,14 +190,14 @@ class AihubProvider:
         self._listing = (now, datasets)
         return datasets
 
-    def _info_text(self, url: str) -> str:
+    def _info_text(self, url: str, accepts: Callable[[str], object]) -> str:
+        """``/info`` 응답 본문. ``accepts``는 본문에서 기대한 항목을 읽을 수 있는지 판단한다."""
+
         response = self._client.get(url)
         text = response.text()
-        # 프록시 상태(502·503)라도 본문에서 항목을 읽을 수 있으면 받아들인다. 읽을 것이 없으면
-        # 오류 페이지이므로 다시 시도할 수 있는 오류로 알린다.
-        if response.status in _PROXY_STATUSES and (
-            parse_dataset_list(text) or parse_file_tree(text)
-        ):
+        # 프록시 상태(502·503)라도 본문에서 기대한 항목을 읽을 수 있으면 받아들인다. 읽을 것이
+        # 없으면 오류 페이지이므로 다시 시도할 수 있는 오류로 알린다.
+        if response.status in _PROXY_STATUSES and accepts(text):
             return text
         raise_for_status(response.status, url)
         return text
@@ -269,6 +275,7 @@ class AihubProvider:
         metadata: Mapping[str, Any] | None = None,
         description: str | None = None,
         sections: list[str] | None = None,
+        detail_error: str | None = None,
     ) -> ProviderDataset:
         row = metadata or {}
         provider_metadata: dict[str, Any] = {
@@ -278,6 +285,8 @@ class AihubProvider:
         }
         if sections:
             provider_metadata["detail_sections"] = sections
+        if detail_error:
+            provider_metadata["detail_unavailable"] = detail_error
         return ProviderDataset(
             provider=self.provider_id,
             dataset_id=key,

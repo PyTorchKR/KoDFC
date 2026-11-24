@@ -175,7 +175,7 @@ class DataGoKrProvider:
         remaining = max_bytes
         for path in wanted:
             # 이름에 경로의 고유 부분을 넣어, 고른 순서나 같은 요약 때문에 겹치지 않게 한다.
-            label = safe_segment(paths[path] or dataset_id)[:80]
+            label = safe_segment(paths[path] or dataset_id)[:40]
             name = f"{label}-{safe_segment(path.rsplit('/', 1)[-1])[-60:]}.csv"
             target = destination / name
             try:
@@ -210,8 +210,10 @@ class DataGoKrProvider:
         columns: list[str] = []
         dropped: set[str] = set()
         written = 0
+        received = 0
         total: int | None = None
         page = 1
+        exhausted = False
 
         def emit(values: list[str]) -> None:
             nonlocal size
@@ -247,10 +249,14 @@ class DataGoKrProvider:
                     "PROVIDER_RESPONSE_INVALID: 공공데이터포털 자료 응답에 data가 없습니다."
                 )
             rows = [row for row in rows if isinstance(row, dict)]
-            if isinstance(document.get("totalCount"), int):
-                total = document["totalCount"]
+            # 0이나 음수는 "모름"으로 본다. 받은 행보다 작은 값도 믿지 않는다.
+            reported = document.get("totalCount")
+            if isinstance(reported, int) and not isinstance(reported, bool) and reported > 0:
+                total = reported
             if not rows:
+                exhausted = True
                 break
+            received += len(rows)
             if not columns:
                 columns = list(dict.fromkeys(key for row in rows for key in row))
                 emit(columns)
@@ -258,17 +264,25 @@ class DataGoKrProvider:
                 dropped.update(key for key in row if key not in columns)
                 emit(["" if row.get(key) is None else str(row[key]) for key in columns])
                 written += 1
-            # 전체 건수를 알면 그 수로 끝을 판단한다. 모르면 빈 쪽이 올 때까지 받는다.
-            if total is not None and page * _PER_PAGE >= total:
+            # 서버가 한 쪽 크기를 줄여 줄 수 있으므로 쪽 번호가 아니라 받은 행 수로 끝을 판단한다.
+            if total is not None and received >= total:
+                exhausted = True
                 break
             page += 1
         if not columns:
             raise KODFCError("PROVIDER_NOT_FOUND: 공공데이터포털이 자료 행을 돌려주지 않았습니다.")
         notes = []
-        if total is not None and written < total:
-            notes.append(f"전체 {total:,}행 중 {written:,}행만 받았습니다(max_rows={max_rows:,}).")
-        elif total is None and written >= max_rows:
-            notes.append(f"max_rows={max_rows:,}에서 멈췄습니다. 전체 행 수는 확인되지 않았습니다.")
+        if not exhausted:
+            # 끝을 확인하지 못하고 max_rows에서 멈춘 경우다.
+            known = f"전체 {total:,}행 중 " if total is not None and total > written else ""
+            notes.append(
+                f"{known}{written:,}행만 받았습니다(max_rows={max_rows:,}). 더 받으려면 "
+                "options.max_rows를 늘리세요."
+            )
+        elif written < received:
+            notes.append(
+                f"받은 {received:,}행 중 {written:,}행만 저장했습니다(max_rows={max_rows:,})."
+            )
         if dropped:
             notes.append(f"첫 쪽에 없던 열 {len(dropped)}개는 저장하지 않았습니다.")
         return size, digest.hexdigest(), " ".join(notes) or None
