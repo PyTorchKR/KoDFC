@@ -56,5 +56,9 @@ args = ["--workspace", "~/kodfc-workspace", "--enable", "network,download"]
 | `--repository-root DIR` / `--inventory-index DIR` | 카탈로그 조회 도구도 함께 켬(선택) |
 | `--index-verification cached\|always` | 수집 색인 전체 지문 대조. 기본 `cached`는 파일이 그대로면 건너뜀 |
 
+수집 색인을 함께 쓰는 경우 처음 한 번 `kodfc mcp verify-index --inventory-index DIR`을 터미널에서
+실행해 두면(수 GB 색인은 1분 안팎), 이후 서버 시작이 1초 안팎으로 줄어든다. 이 단계를 건너뛰면 첫
+서버 시작이 호스트의 대기 시간을 넘겨 실패할 수 있다.
+
 민감한 데이터는 `:preview` 없이 등록한다. 그러면 에이전트(와 그 뒤의 LLM)에는 건수·결측률 같은
 통계만 전달되고 원문 값과 열 이름은 해시로 가려진다.

@@ -56,6 +56,8 @@ kodfc auth status
 kodfc-mcp --workspace ~/kodfc-workspace --enable network,download   # 호스트에 연결한 뒤
 ```
 
+수집 색인도 함께 쓴다면 먼저 `kodfc mcp verify-index --inventory-index DIR`을 한 번 실행합니다.
+
 에이전트에게 제공처별로 "검색 → 상세 → 파일 목록 → 작은 파일 하나 받기 → 프로파일"을 시키고,
 `PROVIDER_RESPONSE_INVALID`나 빈 결과가 나오면 다음을 이슈에 적어 주세요.
 

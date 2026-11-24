@@ -139,6 +139,13 @@ The workbench is exposed through MCP only. Do not add CLI equivalents of the wor
 a shell-capable agent could then grant itself the capabilities and skip the publish
 confirmation. `kodfc auth` is the only workbench-related CLI command.
 
+`mcp_server.main` opens the catalog backend once and passes it to both `create_mcp_server(...,
+backend=...)` and the workbench. `kodfc mcp verify-index --inventory-index DIR` performs the
+first full verification from a terminal so a host startup timeout cannot prevent the cache from
+being primed. Workspace records (source manifests, reports, plans) go through
+`workspace.write_private_json` (temp file, then replace). `tests/test_error_contract.py` fails
+when a workbench module raises an error code without a `_NEXT_ACTIONS` entry.
+
 `InventoryIndexConfig.verification` is `"always"` for library callers; the MCP entry points
 default to `"cached"` (`--index-verification`), which remembers a successful full verification
 in the user cache dir and skips the full hash and table scans while the file identity and
