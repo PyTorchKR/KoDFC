@@ -605,3 +605,84 @@ def test_cached_verification_ignores_a_cache_for_another_manifest(
     assert IndexedCatalogService(config).get_catalog_status()["is_valid"] is True
     cache_path.write_text("not json", "utf-8")
     assert IndexedCatalogService(config).get_catalog_status()["is_valid"] is True
+
+
+def test_untrusted_or_unreadable_cache_falls_back_to_full_verification(
+    repository_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import kodfc.inventory_index as module
+
+    report, _ = make_report(repository_root)
+    output = repository_root / "index"
+    build_index(repository_root, [report], output)
+    cache_dir = repository_root / "cache"
+    config = InventoryIndexConfig(output, verification="cached", cache_dir=cache_dir)
+    IndexedCatalogService(config)
+    cache_path = cache_dir / "index-verification.json"
+    calls: list[Path] = []
+    original = module._database_fingerprint
+
+    def counting(root: Path) -> tuple[dict[str, object], tuple[int, ...]]:
+        calls.append(root)
+        return original(root)
+
+    monkeypatch.setattr(module, "_database_fingerprint", counting)
+    IndexedCatalogService(config)
+    assert calls == []
+    # 다른 사용자가 고칠 수 있는 기록은 믿지 않는다.
+    cache_path.chmod(0o666)
+    IndexedCatalogService(config)
+    assert len(calls) == 1
+    # 깊게 중첩된 기록이나 홈 폴더를 알 수 없는 계정에서도 서버는 뜬다.
+    cache_path.chmod(0o600)
+    cache_path.write_text("[" * 100_000, "utf-8")
+    IndexedCatalogService(config)
+    assert len(calls) == 2
+
+    def no_home() -> Path:
+        raise RuntimeError("no home")
+
+    monkeypatch.setattr(module.Path, "home", staticmethod(no_home))
+    monkeypatch.delenv("KODFC_CACHE_DIR", raising=False)
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    homeless = InventoryIndexConfig(output, verification="cached")
+    assert IndexedCatalogService(homeless).get_catalog_status()["is_valid"] is True
+
+
+def test_verify_index_command_primes_the_cache_and_server_opens_the_index_once(
+    repository_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import kodfc.inventory_index as module
+    from kodfc.cli import main as cli_main
+
+    report, _ = make_report(repository_root)
+    output = repository_root / "index"
+    build_index(repository_root, [report], output)
+    monkeypatch.setenv("KODFC_CACHE_DIR", str(repository_root / "cache"))
+    assert cli_main(["mcp", "verify-index", "--inventory-index", str(output)]) == 0
+    assert "검증을 마쳤습니다" in capsys.readouterr().out
+    assert (repository_root / "cache" / "index-verification.json").is_file()
+
+    opened: list[object] = []
+    original = module.IndexedCatalogService.__init__
+
+    def counting(self: object, config: InventoryIndexConfig) -> None:
+        opened.append(config)
+        original(self, config)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(module.IndexedCatalogService, "__init__", counting)
+    import kodfc.mcp_server as server_module
+
+    captured: dict[str, object] = {}
+
+    def fake_run(config: object, workbench: object, *, backend: object) -> None:
+        captured["server"] = server_module.create_mcp_server(
+            config,
+            workbench,
+            backend=backend,  # type: ignore[arg-type]
+        )
+
+    monkeypatch.setattr(server_module, "run_mcp_server", fake_run)
+    arguments = ["--inventory-index", str(output), "--workspace", str(repository_root / "ws")]
+    assert server_module.main(arguments) == 0
+    assert len(opened) == 1 and captured["server"] is not None

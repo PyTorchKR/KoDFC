@@ -78,6 +78,10 @@ _VERIFICATION_CACHE = "index-verification.json"
 _MAX_CACHE_BYTES = 1024 * 1024
 
 
+# 검사 내용을 바꾸면 올린다. 이전 버전이 남긴 기록은 믿지 않고 전체를 다시 검증한다.
+_VERIFICATION_CHECKS_VERSION = 1
+
+
 def _verification_cache_path(config: InventoryIndexConfig) -> Path:
     if config.cache_dir is not None:
         return config.cache_dir / _VERIFICATION_CACHE
@@ -90,12 +94,20 @@ def _verification_cache_path(config: InventoryIndexConfig) -> Path:
 
 
 def _read_verification_cache(path: Path) -> dict[str, Any]:
+    """검증 기록을 읽는다. 읽을 수 없거나 믿을 수 없으면 빈 기록으로 본다(전체 검증으로 돌아감).
+
+    다른 사용자가 만들었거나 고칠 수 있는 파일은 믿지 않는다.
+    """
+
     try:
         status = path.lstat()
         if not stat.S_ISREG(status.st_mode) or status.st_size > _MAX_CACHE_BYTES:
             return {}
+        if os.name == "posix" and (status.st_uid != os.getuid() or status.st_mode & 0o022):
+            return {}
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except Exception:
+        # 기록은 시작 시간을 줄이는 수단일 뿐이다. 어떤 문제든 전체 검증으로 돌아가면 된다.
         return {}
     return document if isinstance(document, dict) else {}
 
@@ -103,15 +115,19 @@ def _read_verification_cache(path: Path) -> dict[str, Any]:
 def _write_verification_cache(path: Path, document: dict[str, Any]) -> None:
     """기록을 못 남겨도 조회에는 영향이 없다. 다음 시작 때 전체를 다시 대조할 뿐이다."""
 
-    temporary = path.with_name(path.name + ".tmp")
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(document, ensure_ascii=False, indent=2) + "\n")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(temporary, flags, 0o600)
+        with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+            handle.write(json.dumps(document, ensure_ascii=True, indent=2) + "\n")
         os.replace(temporary, path)
-    except OSError:
-        return
+    except Exception:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _verified_fingerprint(
@@ -133,11 +149,16 @@ def _verified_fingerprint(
         raise _invalid()
     identity = stat_identity(status)
     record = {
+        "checks_version": _VERIFICATION_CHECKS_VERSION,
         "identity": list(identity),
         "manifest_sha256": hashlib.sha256(manifest_raw).hexdigest(),
         "database": declared,
     }
-    cache = _read_verification_cache(_verification_cache_path(config))
+    try:
+        cache = _read_verification_cache(_verification_cache_path(config))
+    except Exception:
+        # 예: 홈 폴더를 알 수 없는 계정. 기록 없이 전체 검증으로 진행한다.
+        cache = {}
     if isinstance(declared, dict) and cache.get(str(root)) == record:
         return declared, identity, True, None
     fingerprint, identity = _database_fingerprint(root)
@@ -145,10 +166,13 @@ def _verified_fingerprint(
 
 
 def _remember_verification(config: InventoryIndexConfig, record: dict[str, Any]) -> None:
-    path = _verification_cache_path(config)
-    cache = _read_verification_cache(path)
-    cache[str(config.index_root)] = record
-    _write_verification_cache(path, cache)
+    try:
+        path = _verification_cache_path(config)
+        cache = _read_verification_cache(path)
+        cache[str(config.index_root)] = record
+        _write_verification_cache(path, cache)
+    except Exception:
+        return
 
 
 _BUILD_TABLE = "build_snapshots"

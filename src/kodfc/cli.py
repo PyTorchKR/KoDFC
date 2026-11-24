@@ -447,18 +447,24 @@ def _mcp_serve(args: argparse.Namespace) -> int:
                 args.max_results,
                 verification=args.index_verification,
             )
-        elif args.repository_root:
-            config = RepositoryConfig(Path(args.repository_root), args.max_results)
+        elif args.repository_root or os.environ.get("KODFC_REPOSITORY_ROOT"):
+            root = args.repository_root or os.environ["KODFC_REPOSITORY_ROOT"]
+            config = RepositoryConfig(Path(root), args.max_results)
     except ValueError as error:
         raise KODFCError(f"INVALID_MAX_RESULTS: {error}") from None
-    has_workspace = bool(args.workspace or os.environ.get("KODFC_WORKSPACE"))
+    has_workspace = bool(getattr(args, "workspace", None) or os.environ.get("KODFC_WORKSPACE"))
     if config is None and not has_workspace:
         raise KODFCError(
             "SERVER_NOT_CONFIGURED: --workspace, --repository-root, --inventory-index 중 하나는 "
             "지정해야 합니다."
         )
-    catalog = open_catalog_backend(config) if config is not None and has_workspace else None
-    run_mcp_server(config, build_workbench(args, catalog))
+    backend = open_catalog_backend(config) if config is not None else None
+    if args.mcp_command == "verify-index":
+        # 전체 검증을 한 번 끝내 기록을 남긴다. 이후 서버 시작은 이 기록으로 빨라진다.
+        status = backend.get_catalog_status() if backend is not None else {}
+        print(f"색인 검증을 마쳤습니다. 항목 {status.get('dataset_count', 0):,}개.")
+        return 0
+    run_mcp_server(config, build_workbench(args, backend), backend=backend)
     return 0
 
 
@@ -483,10 +489,13 @@ def _auth(args: argparse.Namespace) -> int:
         removed = store.remove(args.provider)
         print("저장된 키를 지웠습니다." if removed else "설정 파일에 저장된 키가 없습니다.")
         return 0
-    if sys.stdin.isatty():
-        value = getpass.getpass(f"{args.provider} 인증키(입력 내용은 보이지 않습니다): ")
-    else:
-        value = sys.stdin.readline()
+    try:
+        if sys.stdin.isatty():
+            value = getpass.getpass(f"{args.provider} 인증키(입력 내용은 보이지 않습니다): ")
+        else:
+            value = sys.stdin.readline()
+    except (EOFError, KeyboardInterrupt):
+        raise KODFCError("INVALID_SECRET: 입력이 취소됐습니다. 저장하지 않았습니다.") from None
     store.set(args.provider, value)
     print(f"{args.provider} 인증키를 저장했습니다(소유자만 읽을 수 있는 설정 파일).")
     return 0
@@ -933,6 +942,23 @@ def _build_parser() -> argparse.ArgumentParser:
     mcp_serve.set_defaults(handler=_mcp_serve)
 
     from kodfc.secrets import SECRET_ENV_NAMES
+
+    mcp_verify = mcp_commands.add_parser(
+        "verify-index",
+        help="수집 색인을 한 번 전체 검증해 기록을 남김(이후 서버 시작이 빨라짐)",
+    )
+    mcp_verify.add_argument(
+        "--inventory-index", required=True, help="완료 manifest가 있는 로컬 수집 색인 디렉터리"
+    )
+    mcp_verify.set_defaults(
+        handler=_mcp_serve,
+        repository_root=None,
+        max_results=50,
+        index_verification="cached",
+        workspace=None,
+        data_root=[],
+        enable=None,
+    )
 
     auth = commands.add_parser("auth", help="제공처 인증키 설정·확인·삭제")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)

@@ -93,6 +93,8 @@ INSTRUCTIONS = (
 def create_mcp_server(
     config: RepositoryConfig | InventoryIndexConfig | None = None,
     workbench: Workbench | None = None,
+    *,
+    backend: CatalogBackend | None = None,
 ) -> MCPServer[None]:
     """카탈로그 조회 도구와 워크벤치 도구 중 설정된 것을 등록한 MCP 서버를 만든다."""
 
@@ -115,18 +117,19 @@ def create_mcp_server(
         version=__version__,
     )
     if config is not None:
-        _register_catalog(server, config)
+        # 이미 연 백엔드가 있으면 다시 열지 않는다(수집 색인은 여는 데 전체 검증이 들 수 있다).
+        _register_catalog(server, config, backend or open_catalog_backend(config))
     if workbench is not None:
         register_workbench_tools(server, workbench)
     return server
 
 
 def _register_catalog(
-    server: MCPServer[None], config: RepositoryConfig | InventoryIndexConfig
+    server: MCPServer[None],
+    config: RepositoryConfig | InventoryIndexConfig,
+    service: CatalogBackend,
 ) -> None:
     """읽기 전용 카탈로그 도구 6개와 리소스·prompt를 등록한다."""
-
-    service: CatalogBackend = open_catalog_backend(config)
 
     # 입력 스키마가 실제로 받는 값을 알리도록 기동 시 분류체계와 스키마 목록을 고정한다.
     taxonomy = service.get_taxonomy()
@@ -511,10 +514,12 @@ def _register_catalog(
 def run_mcp_server(
     config: RepositoryConfig | InventoryIndexConfig | None = None,
     workbench: Workbench | None = None,
+    *,
+    backend: CatalogBackend | None = None,
 ) -> None:
     """MCP 서버를 로컬 stdio 전송으로 실행한다."""
 
-    create_mcp_server(config, workbench).run()
+    create_mcp_server(config, workbench, backend=backend).run()
 
 
 def _tool_call[T](operation: Callable[[], T]) -> T:
@@ -635,8 +640,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         elif repository_root:
             config = RepositoryConfig(Path(str(repository_root)), args.max_results)
-        catalog = open_catalog_backend(config) if config is not None and has_workspace else None
-        run_mcp_server(config, build_workbench(args, catalog))
+        backend = open_catalog_backend(config) if config is not None else None
+        run_mcp_server(config, build_workbench(args, backend), backend=backend)
     except (KODFCError, ValueError) as error:
         parser.exit(2, f"오류: {error}\n")
     return 0
