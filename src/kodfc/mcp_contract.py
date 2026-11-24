@@ -47,7 +47,9 @@ SUMMARY_FIELDS: tuple[str, ...] = (
     "has_card",
 )
 
-_RETRYABLE_CODES: frozenset[str] = frozenset({"PROVIDER_RATE_LIMITED", "PROVIDER_UNAVAILABLE"})
+_RETRYABLE_CODES: frozenset[str] = frozenset(
+    {"PROVIDER_RATE_LIMITED", "PROVIDER_UNAVAILABLE", "JOB_LIMIT_REACHED", "JOB_INTERRUPTED"}
+)
 _NEXT_ACTIONS: dict[str, str] = {
     "INVALID_LIMIT": "limit을 입력 스키마의 minimum~maximum 범위로 지정하세요.",
     "INVALID_OFFSET": "offset을 0 이상, 이전 응답의 next_offset 이하로 지정하세요.",
@@ -57,7 +59,9 @@ _NEXT_ACTIONS: dict[str, str] = {
     ),
     "INVALID_QUERY": "query를 200자 이하로 줄이세요.",
     "INVALID_FILTER": "입력 스키마의 enum 또는 get_taxonomy가 돌려준 값을 사용하세요.",
-    "INVALID_DATASET_ID": "search_datasets가 돌려준 dataset_id를 그대로 사용하세요.",
+    "INVALID_DATASET_ID": (
+        "검색 도구(search_datasets 또는 search_live)가 돌려준 ID를 그대로 사용하세요."
+    ),
     "DATASET_NOT_FOUND": "search_datasets로 dataset_id를 다시 확인하세요.",
     "CARD_NOT_AVAILABLE": (
         "연결된 Fitness Card가 없습니다. get_dataset 결과만 근거로 쓰고 "
@@ -87,6 +91,30 @@ _NEXT_ACTIONS: dict[str, str] = {
     "CONFIRMATION_REQUIRED": "계획 내용을 사용자에게 보여 주고 명시적 동의를 받으세요.",
     "PUBLICATION_BLOCKED": "prepare_publication의 blocking 항목을 사용자와 해결하세요.",
     "PUBLICATION_STALE": "prepare_publication을 다시 실행하세요.",
+    "DOWNLOAD_TARGET_EXISTS": "list_workspace로 이미 받은 자료를 확인하고 그 자료를 쓰세요.",
+    "NO_DOWNLOADABLE_FILES": (
+        "사용자가 제공처에서 직접 받아 데이터 루트(--data-root)에 두면 profile_data로 분석할 수 "
+        "있습니다."
+    ),
+    "REPORT_MISMATCH": "오류 문구의 위치를 profile_data로 프로파일한 report_id를 쓰세요.",
+    "REPORT_NOT_FOUND": "profile_data를 먼저 실행하고 그 결과의 report_id를 쓰세요.",
+    "PLAN_NOT_FOUND": "prepare_publication을 다시 실행하고 그 결과의 plan_id를 쓰세요.",
+    "SOURCE_RECORD_MISSING": "list_workspace가 돌려준 'downloads/제공처/ID' 위치를 쓰세요.",
+    "INVALID_FILE_ID": "list_dataset_files가 돌려준 file_id를 그대로 쓰세요.",
+    "INVALID_OPTION": "오류 문구가 알려 준 형식으로 options 값을 고치세요.",
+    "INVALID_DATASET_REF": "search_live가 돌려준 ref('제공처:ID')를 그대로 쓰세요.",
+    "UNKNOWN_PROVIDER": "get_setup_status가 돌려준 제공처 ID를 쓰세요.",
+    "PROVIDER_URL_NOT_ALLOWED": (
+        "제공처가 허용 목록 밖 주소를 돌려줬습니다. 다시 시도하지 말고 사용자에게 알리세요."
+    ),
+    "PROVIDER_NOT_FOUND": "search_live로 ID를 다시 확인하세요.",
+    "PROVIDER_RESPONSE_TOO_LARGE": "검색 조건을 좁히거나 받을 파일을 지정하세요.",
+    "PROVIDER_RESPONSE_INVALID": (
+        "제공처 응답 형식이 달라졌을 수 있습니다. 다른 제공처로 진행하고 사용자에게 알리세요."
+    ),
+    "WORKSPACE_UNAVAILABLE": "사용자에게 작업공간의 디스크 공간과 폴더 권한 확인을 요청하세요.",
+    "PUBLISH_FAILED": "사용자가 토큰의 쓰기 권한과 저장소 이름을 확인해야 합니다.",
+    "INTERNAL_ERROR": "같은 입력으로 반복되면 사용자에게 이슈 등록을 안내하세요.",
     "JOB_NOT_FOUND": "작업을 시작한 도구가 돌려준 job_id를 그대로 쓰세요.",
     "JOB_LIMIT_REACHED": "get_job으로 실행 중인 작업이 끝나기를 기다린 뒤 다시 시도하세요.",
     "JOB_CANCELLED": "취소된 작업입니다. 필요하면 사용자에게 확인한 뒤 다시 시작하세요.",
