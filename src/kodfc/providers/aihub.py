@@ -49,6 +49,8 @@ API_URL: Final[str] = "https://api.aihub.or.kr"
 MCP_URL: Final[str] = "https://aihub.or.kr/mcp"
 _HTML_TAG = re.compile(r"<[^>]+>")
 _PROXY_STATUSES: Final[frozenset[int]] = frozenset({502, 503})
+# "키워드"처럼 키와 무관한 낱말에 걸리지 않게 인증키를 가리키는 표현만 본다.
+_KEY_REJECTED = re.compile(r"인증\s*키|api\s*[-_ ]?key|apikey|unauthori[sz]ed|인증에 실패", re.I)
 DOWNLOAD_API_VERSION: Final[str] = "0.6"
 _VIEW_URL: Final[str] = "https://aihub.or.kr/aihubdata/data/view.do?dataSetSn="
 _POLICY_NOTE: Final[str] = (
@@ -78,13 +80,15 @@ class AihubProvider:
 
     def search(self, query: str, *, limit: int, offset: int) -> SearchResult:
         cleaned = validate_query(query, limit=limit, offset=offset)
+        fallback_reason = "AI Hub 키가 없어"
         if self._secrets.get(self.provider_id):
             try:
                 return self._search_metadata(cleaned, limit=limit, offset=offset)
             except KODFCError as error:
                 if error.code == "PROVIDER_AUTH_FAILED":
                     raise
-                # 메타데이터 API가 응답하지 않으면 이름 목록 검색으로 돌아간다.
+                # 메타데이터 API가 응답하지 않으면 이름 목록 검색으로 돌아가고 이유를 알린다.
+                fallback_reason = f"메타데이터 API 오류({error.code})로"
         words = cleaned.casefold().split()
         matches = [
             (key, title)
@@ -99,8 +103,8 @@ class AihubProvider:
             limit,
             has_more=offset + len(page) < len(matches),
             note=(
-                "데이터셋 이름에서만 찾았습니다. AI Hub 키를 설정하면 설명·키워드까지 "
-                "검색합니다(kodfc auth set aihub)."
+                f"{fallback_reason} 데이터셋 이름에서만 찾았습니다. 키가 있고 메타데이터 API가 "
+                "응답하면 설명·키워드까지 검색합니다."
             ),
         )
 
@@ -182,9 +186,15 @@ class AihubProvider:
 
     def _info_text(self, url: str) -> str:
         response = self._client.get(url)
-        if response.status not in _PROXY_STATUSES:
-            raise_for_status(response.status, url)
-        return response.text()
+        text = response.text()
+        # 프록시 상태(502·503)라도 본문에서 항목을 읽을 수 있으면 받아들인다. 읽을 것이 없으면
+        # 오류 페이지이므로 다시 시도할 수 있는 오류로 알린다.
+        if response.status in _PROXY_STATUSES and (
+            parse_dataset_list(text) or parse_file_tree(text)
+        ):
+            return text
+        raise_for_status(response.status, url)
+        return text
 
     def _metadata(self, path: str, params: Mapping[str, str], tool: str) -> dict[str, Any]:
         url = f"{MCP_URL}/{path}"
@@ -203,7 +213,7 @@ class AihubProvider:
             raise KODFCError("PROVIDER_RESPONSE_INVALID: AI Hub 메타데이터 응답 형식이 다릅니다.")
         if str(envelope.get("result", "")).strip().upper() == "FAIL":
             message = str(envelope.get("message") or "")[:200]
-            if "키" in message or "인증" in message:
+            if _KEY_REJECTED.search(message):
                 raise KODFCError(f"PROVIDER_AUTH_FAILED: AI Hub가 키를 거부했습니다. {message}")
             raise KODFCError(
                 f"PROVIDER_UNAVAILABLE: AI Hub 메타데이터 요청이 실패했습니다. {message}"

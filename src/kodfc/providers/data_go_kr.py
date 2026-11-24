@@ -54,6 +54,8 @@ OAS_URL: Final[str] = "https://infuser.odcloud.kr/oas/docs"
 PORTAL_URL: Final[str] = "https://www.data.go.kr"
 _KINDS: Final[tuple[str, ...]] = ("fileData", "openapi")
 _PAGE_URL = re.compile(r"/data/(\d{1,12})/(fileData|openapi|standard)\.do")
+# Swagger가 준 경로는 요청 주소와 파일 이름에 쓰이므로 글자 종류를 제한한다(쿼리·상위 경로 금지).
+_AUTO_API_PATH = re.compile(r"/\d{1,12}/v\d{1,3}/[A-Za-z0-9:_\-]{1,120}")
 _PER_PAGE: Final[int] = 1000
 _DEFAULT_MAX_ROWS: Final[int] = 100_000
 _MAX_ROWS_LIMIT: Final[int] = 5_000_000
@@ -171,13 +173,13 @@ class DataGoKrProvider:
         max_rows = _max_rows(options.get("max_rows"))
         saved: list[SavedFile] = []
         remaining = max_bytes
-        for index, path in enumerate(wanted, start=1):
-            payload = self._download_rows(path, max_rows=max_rows, max_bytes=remaining)
-            remaining -= len(payload)
-            name = safe_segment(f"{paths[path] or dataset_id}-{index}") + ".csv"
+        for path in wanted:
+            # 이름에 경로의 고유 부분을 넣어, 고른 순서나 같은 요약 때문에 겹치지 않게 한다.
+            label = safe_segment(paths[path] or dataset_id)[:80]
+            name = f"{label}-{safe_segment(path.rsplit('/', 1)[-1])[-60:]}.csv"
+            target = destination / name
             try:
-                with (destination / name).open("xb") as handle:
-                    handle.write(payload)
+                handle = target.open("xb")
             except FileExistsError as error:
                 raise KODFCError(
                     "DOWNLOAD_TARGET_EXISTS: 같은 이름의 파일이 이미 있습니다."
@@ -186,15 +188,45 @@ class DataGoKrProvider:
                 raise KODFCError(
                     "WORKSPACE_UNAVAILABLE: 받은 자료를 저장할 수 없습니다."
                 ) from error
-            saved.append(SavedFile(name, len(payload), hashlib.sha256(payload).hexdigest()))
+            try:
+                with handle:
+                    size, digest, note = self._write_rows(
+                        path, handle, max_rows=max_rows, max_bytes=remaining
+                    )
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
+            remaining -= size
+            saved.append(SavedFile(name, size, digest, note))
         return saved
 
-    def _download_rows(self, path: str, *, max_rows: int, max_bytes: int) -> bytes:
-        buffer = io.StringIO(newline="")
-        writer: csv.DictWriter[str] | None = None
+    def _write_rows(
+        self, path: str, handle: Any, *, max_rows: int, max_bytes: int
+    ) -> tuple[int, str, str | None]:
+        """자동 변환 API를 쪽 단위로 받아 CSV로 쓴다. (바이트, 지문, 잘림 안내)를 돌려준다."""
+
+        digest = hashlib.sha256()
+        size = 0
         columns: list[str] = []
+        dropped: set[str] = set()
         written = 0
+        total: int | None = None
         page = 1
+
+        def emit(values: list[str]) -> None:
+            nonlocal size
+            buffer = io.StringIO(newline="")
+            csv.writer(buffer).writerow(values)
+            data = buffer.getvalue().encode("utf-8")
+            size += len(data)
+            if size > max_bytes:
+                raise KODFCError(
+                    "DOWNLOAD_TOO_LARGE: 받은 자료가 내려받기 상한을 넘습니다. options.max_rows를 "
+                    "줄이세요."
+                )
+            digest.update(data)
+            handle.write(data)
+
         while written < max_rows:
             try:
                 document = self._api(
@@ -215,32 +247,31 @@ class DataGoKrProvider:
                     "PROVIDER_RESPONSE_INVALID: 공공데이터포털 자료 응답에 data가 없습니다."
                 )
             rows = [row for row in rows if isinstance(row, dict)]
+            if isinstance(document.get("totalCount"), int):
+                total = document["totalCount"]
             if not rows:
                 break
-            if writer is None:
-                columns = list(rows[0])
-                writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore")
-                writer.writeheader()
+            if not columns:
+                columns = list(dict.fromkeys(key for row in rows for key in row))
+                emit(columns)
             for row in rows[: max_rows - written]:
-                writer.writerow(
-                    {key: "" if row.get(key) is None else str(row[key]) for key in columns}
-                )
-            written += len(rows)
-            if buffer.tell() > max_bytes:
-                raise KODFCError(
-                    "DOWNLOAD_TOO_LARGE: 받은 자료가 내려받기 상한을 넘습니다. options.max_rows를 "
-                    "줄이세요."
-                )
-            total = document.get("totalCount")
-            if len(rows) < _PER_PAGE or (isinstance(total, int) and written >= total):
+                dropped.update(key for key in row if key not in columns)
+                emit(["" if row.get(key) is None else str(row[key]) for key in columns])
+                written += 1
+            # 전체 건수를 알면 그 수로 끝을 판단한다. 모르면 빈 쪽이 올 때까지 받는다.
+            if total is not None and page * _PER_PAGE >= total:
                 break
             page += 1
-        if writer is None:
+        if not columns:
             raise KODFCError("PROVIDER_NOT_FOUND: 공공데이터포털이 자료 행을 돌려주지 않았습니다.")
-        payload = buffer.getvalue().encode("utf-8")
-        if len(payload) > max_bytes:
-            raise KODFCError("DOWNLOAD_TOO_LARGE: 받은 자료가 내려받기 상한을 넘습니다.")
-        return payload
+        notes = []
+        if total is not None and written < total:
+            notes.append(f"전체 {total:,}행 중 {written:,}행만 받았습니다(max_rows={max_rows:,}).")
+        elif total is None and written >= max_rows:
+            notes.append(f"max_rows={max_rows:,}에서 멈췄습니다. 전체 행 수는 확인되지 않았습니다.")
+        if dropped:
+            notes.append(f"첫 쪽에 없던 열 {len(dropped)}개는 저장하지 않았습니다.")
+        return size, digest.hexdigest(), " ".join(notes) or None
 
     def _api(self, url: str, params: Mapping[str, str]) -> dict[str, Any]:
         response = self._client.get(
@@ -273,7 +304,9 @@ class DataGoKrProvider:
         prefix = f"/{dataset_id}/"
         result: dict[str, str] = {}
         for path, operations in paths.items():
-            if not isinstance(path, str) or not path.startswith(prefix) or ".." in path:
+            if not isinstance(path, str) or not _AUTO_API_PATH.fullmatch(path):
+                continue
+            if not path.startswith(prefix):
                 continue
             operation = operations.get("get") if isinstance(operations, dict) else None
             summary = first_text(operation, "summary") if isinstance(operation, dict) else None

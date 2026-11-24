@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 from kodfc.errors import KODFCError
 from kodfc.http import HttpClient, raise_for_status
@@ -80,8 +80,9 @@ class HuggingFaceProvider:
         return self._dataset(self._info(dataset_id))
 
     def list_files(self, dataset_id: str) -> list[ProviderFile]:
-        info = self._info(dataset_id)
-        revision = _revision(info)
+        return self._tree(dataset_id, _revision(self._info(dataset_id)))
+
+    def _tree(self, dataset_id: str, revision: str) -> list[ProviderFile]:
         url: str | None = f"{HUB_URL}/api/datasets/{dataset_id}/tree/{revision}"
         params: dict[str, str] | None = {"recursive": "true"}
         entries: list[Any] = []
@@ -98,7 +99,12 @@ class HuggingFaceProvider:
                 )
             entries.extend(page)
             match = _NEXT_LINK.search(response.headers.get("link", ""))
-            url, params = (match.group(1) if match else None), None
+            url, params = (urljoin(url, match.group(1)) if match else None), None
+        if url is not None:
+            raise KODFCError(
+                "PROVIDER_RESPONSE_TOO_LARGE: 파일이 너무 많아 목록을 끝까지 읽지 못했습니다. "
+                "Hub 페이지에서 받을 파일 경로를 확인해 file_ids로 지정하세요."
+            )
         files = []
         for entry in entries:
             if not isinstance(entry, dict) or entry.get("type") != "file":
@@ -122,9 +128,8 @@ class HuggingFaceProvider:
         max_bytes: int,
         options: Mapping[str, str],
     ) -> list[SavedFile]:
-        info = self._info(dataset_id)
-        revision = _revision(info)
-        available = {item.file_id for item in self.list_files(dataset_id)}
+        revision = _revision(self._info(dataset_id))
+        available = {item.file_id for item in self._tree(dataset_id, revision)}
         wanted = list(dict.fromkeys(file_ids)) or sorted(available)
         if len(wanted) > _MAX_FILES_PER_CALL:
             raise KODFCError(

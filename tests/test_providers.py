@@ -231,10 +231,13 @@ def test_data_go_kr_search_detail_files_download(tmp_path: Path) -> None:
     assert detail.keywords == ("교통", "합성") and detail.formats == ("csv",)
     files = provider.list_files("15000001")
     assert [(f.file_id, f.name) for f in files] == [(PORTAL_PATH, "합성 교통량_20260102")]
+    assert "/99999999/v1/other" not in {f.file_id for f in files}
 
     saved = provider.download("15000001", [], tmp_path, max_bytes=1_000_000, options={})
     lines = (tmp_path / saved[0].path).read_text(encoding="utf-8").splitlines()
     assert lines[0] == "지점,교통량" and len(lines) == 1501 and lines[-1] == "P1499,1499"
+    assert saved[0].note is None
+    assert saved[0].path.endswith("-uddi_11111111-2222-3333-4444-555555555555.csv")
 
     capped = tmp_path / "capped"
     capped.mkdir()
@@ -242,6 +245,7 @@ def test_data_go_kr_search_detail_files_download(tmp_path: Path) -> None:
         "15000001", [PORTAL_PATH], capped, max_bytes=1_000_000, options={"max_rows": "10"}
     )
     assert len((capped / limited[0].path).read_text(encoding="utf-8").splitlines()) == 11
+    assert limited[0].note is not None and "1,500행 중 10행" in limited[0].note
     with pytest.raises(KODFCError, match="INVALID_FILE_ID"):
         provider.download("15000001", ["/99999999/v1/other"], tmp_path, max_bytes=1000, options={})
     with pytest.raises(KODFCError, match="PROVIDER_NOT_FOUND"):
@@ -423,11 +427,24 @@ def test_aihub_falls_back_to_name_list_and_accepts_proxy_status_with_body(
     result = provider.search("행정", limit=5, offset=0)
     assert [item.dataset_id for item in result.items] == ["569"] and result.note
     assert provider.get("569").title == "합성 행정 문서 데이터"
-    with pytest.raises(KODFCError, match="PROVIDER_RESPONSE_INVALID"):
+    assert "PROVIDER_UNAVAILABLE" in (result.note or "")
+    with pytest.raises(KODFCError) as unavailable:
         provider.list_files("569")
+    assert unavailable.value.code == "PROVIDER_UNAVAILABLE"
+
+    def keyword(request: HttpRequest) -> FakeResponse:
+        if urlsplit(request.url).path.startswith("/mcp/"):
+            return json_response({"result": "FAIL", "message": "검색 키워드를 입력하세요."})
+        return FakeResponse(200, AIHUB_LIST.encode())
+
+    not_auth = AihubProvider(
+        _store(tmp_path, AIHUB_APIKEY="AIHUB-KEY"),
+        HttpClient(["aihub.or.kr"], opener=FakeOpener(keyword)),
+    )
+    assert [item.dataset_id for item in not_auth.search("행정", limit=5, offset=0).items] == ["569"]
 
     def rejected(request: HttpRequest) -> FakeResponse:
-        return json_response({"result": "FAIL", "message": "API 키가 올바르지 않습니다."})
+        return json_response({"result": "FAIL", "message": "API KEY가 올바르지 않습니다."})
 
     bad_key = AihubProvider(
         _store(tmp_path, AIHUB_APIKEY="AIHUB-KEY"),
@@ -545,3 +562,35 @@ def test_huggingface_gated_dataset_tells_user_to_accept_terms(tmp_path: Path) ->
     with pytest.raises(KODFCError) as raised:
         provider.get("synthetic/gated")
     assert raised.value.code == "PROVIDER_ACCESS_NOT_APPROVED"
+
+
+def test_data_go_kr_ignores_swagger_paths_with_queries_or_traversal(tmp_path: Path) -> None:
+    def handler(request: HttpRequest) -> FakeResponse:
+        return json_response(
+            {
+                "paths": {
+                    "/15000001/v1/uddi:ok": {"get": {"summary": "정상"}},
+                    "/15000001/v1/x?serviceKey=leak": {"get": {}},
+                    "/15000001/v1/../../15077093/v1/dataset": {"get": {}},
+                    "/15000001/v1/%2e%2e": {"get": {}},
+                }
+            }
+        )
+
+    provider = DataGoKrProvider(
+        _store(tmp_path), HttpClient(["odcloud.kr"], opener=FakeOpener(handler))
+    )
+    assert [f.file_id for f in provider.list_files("15000001")] == ["/15000001/v1/uddi:ok"]
+
+
+def test_huggingface_refuses_a_file_list_that_never_ends(tmp_path: Path) -> None:
+    def handler(request: HttpRequest) -> FakeResponse:
+        if urlsplit(request.url).path == "/api/datasets/synthetic/endless":
+            return json_response({"id": "synthetic/endless", "sha": SHA})
+        return FakeResponse(200, b"[]", headers={"link": '</api/datasets/x?c=1>; rel="next"'})
+
+    opener = FakeOpener(handler)
+    provider = HuggingFaceProvider(_store(tmp_path), HttpClient(["huggingface.co"], opener=opener))
+    with pytest.raises(KODFCError, match="PROVIDER_RESPONSE_TOO_LARGE"):
+        provider.list_files("synthetic/endless")
+    assert len(opener.requests) == 51
