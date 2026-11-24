@@ -163,7 +163,11 @@ def test_full_flow_through_mcp_tools(tmp_path: Path) -> None:
             assert hub["key_configured"] is True and "hf_SECRET" not in json.dumps(status)
             assert status["capabilities"] == {"network": True, "download": True, "publish": True}
 
-            found = await call(client, "search_live", {"query": "korean qa"})
+            # 가짜 opener를 붙인 제공처만 검색한다. 생략하면 나머지 제공처가 실제 주소를 부른다.
+            found = await call(
+                client, "search_live", {"query": "korean qa", "providers": ["huggingface"]}
+            )
+            assert [item["provider"] for item in found["results"]] == ["huggingface"]
             ref = found["results"][0]["items"][0]["ref"]
             assert ref == "huggingface:synthetic/korean-qa"
 
