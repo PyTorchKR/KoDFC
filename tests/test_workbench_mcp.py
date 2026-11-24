@@ -304,21 +304,38 @@ def test_failed_download_leaves_nothing_and_can_be_retried(tmp_path: Path) -> No
     again = workbench.download_dataset(ref, file_ids=["train.jsonl"])
     assert again["file_count"] == 1
     assert sorted(p.name for p in folder.iterdir()) == [".kodfc-source.json", "train.jsonl"]
+    # 같은 이름에 내용이 다른 파일이 있으면 기존 파일은 그대로 두고 새 이름으로 저장한다.
     (folder / "train.jsonl").write_text("손으로 바꾼 내용\n", "utf-8")
-    with pytest.raises(KODFCError, match="DOWNLOAD_TARGET_EXISTS"):
-        workbench.download_dataset(ref, file_ids=["train.jsonl"])
+    versioned = workbench.download_dataset(ref, file_ids=["train.jsonl"])
+    new_name = versioned["files"][0]["path"]
+    assert (
+        new_name != "train.jsonl" and new_name.startswith("train.") and new_name.endswith(".jsonl")
+    )
+    assert "받은 시각" in versioned["files"][0]["note"] and versioned["incomplete"] is False
     assert (folder / "train.jsonl").read_text("utf-8") == "손으로 바꾼 내용\n"
-    assert sorted(p.name for p in folder.iterdir()) == [".kodfc-source.json", "train.jsonl"]
+    assert (folder / new_name).read_bytes() == ROWS
+    manifest = json.loads((folder / ".kodfc-source.json").read_text("utf-8"))
+    assert {item["path"] for item in manifest["files"]} == {"train.jsonl", new_name}
 
 
 def test_profile_of_other_data_cannot_back_a_live_dataset(tmp_path: Path) -> None:
     workbench = _workbench(tmp_path)
     report = workbench.profile_data("@mine/notes.csv")
     spec = {"goal": "g", "requirements": [{"kind": "min_records", "value": 1}]}
+    # 사용자가 따로 확보해 데이터 루트에 둔 자료의 프로파일은 받아들인다.
+    own = workbench.assess_fit(
+        spec, dataset_ref="huggingface:synthetic/korean-qa", report_id=report["report_id"]
+    )
+    assert own["evidence_used"]["profile_location"] == "@mine/notes.csv"
+    # 다른 데이터셋을 받은 위치의 프로파일은 거부하고, 확인하느라 빈 폴더를 만들지 않는다.
+    other_dir, other = workbench.workspace.download_dir("kosis", "101:DT_X")
+    (other_dir / "x.csv").write_text("a\n1\n", "utf-8")
+    foreign = workbench.profile_data(other)
     with pytest.raises(KODFCError, match="REPORT_MISMATCH"):
         workbench.assess_fit(
-            spec, dataset_ref="huggingface:synthetic/korean-qa", report_id=report["report_id"]
+            spec, dataset_ref="huggingface:synthetic/korean-qa", report_id=foreign["report_id"]
         )
+    assert not (tmp_path / "ws" / "downloads" / "huggingface").exists()
 
 
 def test_publication_cannot_skip_rights_or_reach_hidden_files(tmp_path: Path) -> None:

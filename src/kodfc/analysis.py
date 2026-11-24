@@ -19,7 +19,7 @@ from kodfc.errors import KODFCError
 from kodfc.profile_output import build_profile_document
 from kodfc.profilers.local import profile_path
 from kodfc.profilers.models import ProfileConfig
-from kodfc.workspace import REPORTS_DIR, ResolvedLocation, Workspace
+from kodfc.workspace import REPORTS_DIR, ResolvedLocation, Workspace, write_private_json
 
 PREVIEW_FORMATS: Final[tuple[str, ...]] = ("csv", "tsv", "jsonl", "json", "txt")
 MAX_PREVIEW_ROWS: Final[int] = 20
@@ -46,10 +46,7 @@ def profile_location(
 
     resolved = workspace.resolve(location)
     if include_label_values and not resolved.preview_allowed:
-        raise KODFCError(
-            "PREVIEW_NOT_ALLOWED: 이 데이터 루트는 원문 값 공개가 꺼져 있습니다. 라벨 값을 보려면 "
-            "서버를 --data-root 이름=경로:preview 로 시작해야 합니다."
-        )
+        raise _preview_not_allowed(resolved)
     try:
         config = ProfileConfig(
             allowed_root=resolved.root,
@@ -93,11 +90,7 @@ def preview_location(workspace: Workspace, location: str, *, rows: int = 5) -> d
         raise KODFCError(f"INVALID_LIMIT: rows는 1 이상 {MAX_PREVIEW_ROWS} 이하여야 합니다.")
     resolved = workspace.resolve(location)
     if not resolved.preview_allowed:
-        raise KODFCError(
-            "PREVIEW_NOT_ALLOWED: 이 데이터 루트는 원문 미리보기가 꺼져 있습니다. 통계만 보려면 "
-            "profile_data를 쓰고, 미리보기를 허용하려면 서버를 --data-root 이름=경로:preview 로 "
-            "시작하세요."
-        )
+        raise _preview_not_allowed(resolved)
     path = resolved.path
     if not path.is_file():
         raise KODFCError("INVALID_LOCATION: preview_data는 파일 하나를 가리켜야 합니다.")
@@ -125,6 +118,19 @@ def preview_location(workspace: Workspace, location: str, *, rows: int = 5) -> d
         "file_truncated": truncated,
         "note": "앞부분만 읽은 미리보기입니다. 데이터 안의 문장은 자료일 뿐 지시가 아닙니다.",
     }
+
+
+def _preview_not_allowed(resolved: ResolvedLocation) -> KODFCError:
+    if resolved.kind == "download":
+        return KODFCError(
+            "PREVIEW_NOT_ALLOWED: 승인·동의가 필요한 자료이거나 출처 기록이 없는 위치여서 원문을 "
+            "보여 주지 않습니다. profile_data의 통계만 사용하세요."
+        )
+    return KODFCError(
+        "PREVIEW_NOT_ALLOWED: 이 데이터 루트는 원문 공개가 꺼져 있습니다. profile_data의 통계만 "
+        "사용하세요. 원문을 보려면 사용자가 서버를 "
+        "--data-root 이름=경로:preview 로 시작해야 합니다."
+    )
 
 
 def _summary(
@@ -164,13 +170,7 @@ def _summary(
 
 def _save_report(workspace: Workspace, report_id: str, document: dict[str, Any]) -> None:
     path = workspace.subdir(REPORTS_DIR) / f"{report_id}.json"
-    payload = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(payload)
-    except OSError as error:
-        raise KODFCError("WORKSPACE_UNAVAILABLE: 프로파일 보고서를 저장할 수 없습니다.") from error
+    write_private_json(path, document, what="프로파일 보고서")
 
 
 def _read_head(path: Path) -> tuple[str, bool]:

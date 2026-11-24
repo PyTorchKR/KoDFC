@@ -21,7 +21,7 @@ from kodfc import __version__
 from kodfc.analysis import profile_location
 from kodfc.errors import KODFCError
 from kodfc.fit import classify_license
-from kodfc.workspace import PUBLICATIONS_DIR, Workspace
+from kodfc.workspace import PUBLICATIONS_DIR, Workspace, write_private_json
 
 HF_LICENSES: Final[tuple[str, ...]] = (
     "apache-2.0",
@@ -523,15 +523,7 @@ def _plan_path(workspace: Workspace, plan_id: str) -> Path:
 
 
 def _write_plan(workspace: Workspace, plan_id: str, plan: dict[str, Any]) -> None:
-    payload = json.dumps(plan, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    try:
-        descriptor = os.open(
-            _plan_path(workspace, plan_id), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
-        )
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(payload)
-    except OSError as error:
-        raise KODFCError("WORKSPACE_UNAVAILABLE: 공개 계획을 저장할 수 없습니다.") from error
+    write_private_json(_plan_path(workspace, plan_id), plan, what="공개 계획")
 
 
 def _read_plan(workspace: Workspace, plan_id: str) -> dict[str, Any]:

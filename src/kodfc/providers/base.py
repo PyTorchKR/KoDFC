@@ -122,7 +122,10 @@ class SavedFile:
     path: str
     size_bytes: int
     sha256: str
+    # note: 자료가 일부만 저장됐을 때의 안내(있으면 결과가 incomplete가 된다)
+    # info: 그 밖의 참고 사항(예: 다른 이름으로 저장)
     note: str | None = None
+    info: str | None = None
 
 
 class Provider(Protocol):

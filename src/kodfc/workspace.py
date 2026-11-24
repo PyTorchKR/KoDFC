@@ -14,6 +14,7 @@ import json
 import os
 import re
 import stat
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -191,11 +192,18 @@ class Workspace:
         _walk_without_links(root, relative)
         return ResolvedLocation(location, root, relative, kind, preview_allowed)
 
-    def download_dir(self, provider: str, dataset_id: str) -> tuple[Path, str]:
-        """내려받을 폴더를 만들고 (경로, 위치 문자열)을 돌려준다."""
+    @staticmethod
+    def download_location(provider: str, dataset_id: str) -> str:
+        """데이터셋을 받는 위치 문자열. 폴더를 만들지 않는다."""
 
         # 'a/b'와 'a_b'가 같은 폴더가 되지 않도록 구분자를 따로 적는다.
         relative = Path(safe_segment(provider)) / safe_segment(dataset_id.replace("/", "__"))
+        return f"{DOWNLOADS_DIR}/{relative.as_posix()}"
+
+    def download_dir(self, provider: str, dataset_id: str) -> tuple[Path, str]:
+        """내려받을 폴더를 만들고 (경로, 위치 문자열)을 돌려준다."""
+
+        relative = Path(self.download_location(provider, dataset_id)).relative_to(DOWNLOADS_DIR)
         target = self._root / DOWNLOADS_DIR / relative
         try:
             target.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -224,6 +232,8 @@ class Workspace:
             }
             if saved.note:
                 known[saved.path]["note"] = saved.note
+            if saved.info:
+                known[saved.path]["info"] = saved.info
         manifest.update(
             {
                 "format_version": "0.1.0",
@@ -238,11 +248,7 @@ class Workspace:
                 "files": [known[path] for path in sorted(known)],
             }
         )
-        payload = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
-        try:
-            (directory / SOURCE_MANIFEST).write_text(payload, encoding="utf-8")
-        except OSError as error:
-            raise KODFCError("WORKSPACE_UNAVAILABLE: 출처 기록을 쓸 수 없습니다.") from error
+        write_private_json(directory / SOURCE_MANIFEST, manifest, what="출처 기록")
 
     def source_of(self, resolved: ResolvedLocation) -> dict[str, Any] | None:
         """내려받은 위치라면 그 자료의 출처 기록을 찾는다."""
@@ -313,6 +319,25 @@ class Workspace:
         except (OSError, ValueError):
             return None
         return document if isinstance(document, dict) else None
+
+
+def write_private_json(path: Path, document: Mapping[str, Any], *, what: str) -> None:
+    """소유자만 읽는 JSON 파일을 임시 파일에 쓴 뒤 바꿔 넣는다.
+
+    쓰다 실패해도 기존 파일은 그대로 남는다. 제공처가 준 문자열에 깨진 문자가 있어도 쓸 수
+    있도록 ASCII로 적는다.
+    """
+
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        payload = json.dumps(document, ensure_ascii=True, indent=2, sort_keys=True) + "\n"
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+            handle.write(payload)
+        os.replace(temporary, path)
+    except (OSError, ValueError, TypeError) as error:
+        temporary.unlink(missing_ok=True)
+        raise KODFCError(f"WORKSPACE_UNAVAILABLE: {what}을(를) 저장할 수 없습니다.") from error
 
 
 def _location_parts(location: str) -> list[str]:

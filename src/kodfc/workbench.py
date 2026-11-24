@@ -1,8 +1,8 @@
 """워크벤치 서비스: 실시간 검색 → 받기 → 분석 → 적합성 검토 → 공개.
 
-CLI와 MCP가 같은 서비스를 호출한다. 네트워크 호출·내려받기·공개는 시작 설정의 권한
-(``capabilities``)이 켜져 있을 때만 실행한다. 권한 검사는 여기서 하며, 도구 설명이나
-스킬 문구에 맡기지 않는다.
+MCP 도구가 이 서비스를 호출한다(워크벤치용 CLI는 두지 않는다). 네트워크 호출·내려받기·공개는
+시작 설정의 권한(``capabilities``)이 켜져 있을 때만 실행한다. 권한 검사는 여기서 하며, 도구
+설명이나 스킬 문구에 맡기지 않는다.
 """
 
 from __future__ import annotations
@@ -10,10 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import threading
 import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -22,7 +24,14 @@ from kodfc.catalog_backend import CatalogBackend
 from kodfc.errors import KODFCError
 from kodfc.fit import assess_fit
 from kodfc.jobs import JobManager, check_wait
-from kodfc.providers import PROVIDER_IDS, Provider, create_providers, split_ref
+from kodfc.providers import (
+    PROVIDER_IDS,
+    Provider,
+    ProviderDataset,
+    SavedFile,
+    create_providers,
+    split_ref,
+)
 from kodfc.secrets import SecretStore
 from kodfc.workspace import DEFAULT_MAX_DOWNLOAD_BYTES, DataRoot, Workspace
 
@@ -96,6 +105,8 @@ class Workbench:
             protected_dirs=(self._secrets.path.parent,),
         )
         self._jobs = JobManager(self._workspace.subdir(JOBS_DIR))
+        self._locks_guard = threading.Lock()
+        self._directory_locks: dict[Path, threading.Lock] = {}
 
     @property
     def workspace(self) -> Workspace:
@@ -221,8 +232,10 @@ class Workbench:
         """작업공간 ``downloads/``로 받는다. 받기 전에 접근 조건과 이용조건을 다시 붙여 돌려준다."""
 
         self._require("download")
-        if len(file_ids) > _MAX_FILE_IDS or not all(
-            isinstance(item, str) and 0 < len(item) <= 500 for item in file_ids
+        if (
+            isinstance(file_ids, str)
+            or len(file_ids) > _MAX_FILE_IDS
+            or not all(isinstance(item, str) and 0 < len(item) <= 500 for item in file_ids)
         ):
             raise KODFCError("INVALID_FILE_ID: file_ids 형식이 올바르지 않습니다.")
         cleaned_options = {str(key): str(value) for key, value in (options or {}).items()}
@@ -243,30 +256,9 @@ class Workbench:
                 max_bytes=self._config.max_download_bytes,
                 options=cleaned_options,
             )
-            # 같은 내용이 이미 있으면 받은 것으로 보고, 내용이 다르면 아무것도 옮기지 않는다.
-            pending = []
-            for item in saved:
-                target = directory / item.path
-                if not target.exists():
-                    pending.append(item)
-                elif target.is_symlink() or _file_sha256(target) != item.sha256:
-                    raise KODFCError(
-                        "DOWNLOAD_TARGET_EXISTS: 같은 이름의 다른 파일이 이미 있습니다. "
-                        "list_workspace로 받은 자료를 확인하세요."
-                    )
-            moved: list[Path] = []
-            try:
-                for item in pending:
-                    target = directory / item.path
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    (staging / item.path).replace(target)
-                    moved.append(target)
-                self._workspace.record_source(directory, dataset, saved)
-            except BaseException:
-                # 옮기다 실패하면 이번에 옮긴 파일을 되돌려, 출처 기록 없는 파일을 남기지 않는다.
-                for target in moved:
-                    target.unlink(missing_ok=True)
-                raise
+            # 같은 데이터셋을 동시에 받는 작업끼리 비교·이동이 섞이지 않게 폴더별로 잠근다.
+            with self._directory_lock(directory):
+                saved = self._place_files(directory, staging, dataset, saved)
         except OSError as error:
             raise KODFCError("WORKSPACE_UNAVAILABLE: 받은 자료를 저장할 수 없습니다.") from error
         finally:
@@ -279,7 +271,7 @@ class Workbench:
                     "path": item.path,
                     "size_bytes": item.size_bytes,
                     "sha256": item.sha256,
-                    "note": item.note,
+                    "note": " ".join(part for part in (item.note, item.info) if part) or None,
                 }
                 for item in saved[:100]
             ],
@@ -344,16 +336,17 @@ class Workbench:
         if report_id is not None:
             saved = analysis.load_report(self._workspace, report_id)
             profile, profile_location = saved["report"], str(saved.get("location"))
-            if is_live:
+            if is_live and not profile_location.startswith("@"):
+                # 내려받은 자료의 프로파일은 그 데이터셋의 것이어야 한다. 사용자가 따로 확보해
+                # 데이터 루트에 둔 자료(@…)는 사용자가 대응을 정한 것으로 보고 받아들인다.
                 provider, dataset_id = self._split(dataset_ref)
-                _, expected = self._workspace.download_dir(provider.provider_id, dataset_id)
+                expected = self._workspace.download_location(provider.provider_id, dataset_id)
                 if not (
                     profile_location == expected or profile_location.startswith(expected + "/")
                 ):
                     raise KODFCError(
-                        "REPORT_MISMATCH: 이 프로파일은 "
-                        "다른 위치의 자료입니다. 해당 데이터셋을 받은 "
-                        f"위치({expected})를 프로파일한 report_id를 넘기세요."
+                        "REPORT_MISMATCH: 이 프로파일은 다른 데이터셋을 받은 위치의 것입니다. "
+                        f"{expected} 를 프로파일한 report_id를 넘기세요."
                     )
         result = assess_fit(problem_spec, dataset, profile=profile)
         result["evidence_used"]["profile_location"] = profile_location
@@ -377,6 +370,69 @@ class Workbench:
             uploader=self._uploader,
         )
 
+    def _directory_lock(self, directory: Path) -> threading.Lock:
+        with self._locks_guard:
+            return self._directory_locks.setdefault(directory, threading.Lock())
+
+    def _place_files(
+        self,
+        directory: Path,
+        staging: Path,
+        dataset: ProviderDataset,
+        saved: list[SavedFile],
+    ) -> list[SavedFile]:
+        """받은 파일을 제자리로 옮기고 출처를 기록한다.
+
+        같은 내용이 이미 있으면 받은 것으로 본다. 같은 이름에 다른 내용이 있으면 기존 파일을
+        그대로 두고 새 파일을 받은 시각이 붙은 이름으로 저장한다(자료가 갱신됐거나 다른 조건으로
+        다시 받은 경우). 옮기다 실패하면 이번에 옮긴 파일을 되돌린다.
+        """
+
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        placed: list[SavedFile] = []
+        moves: list[tuple[Path, Path]] = []
+        for item in saved:
+            target = directory / item.path
+            if target.is_symlink():
+                raise KODFCError(
+                    "DOWNLOAD_TARGET_EXISTS: 같은 이름의 링크가 있어 저장하지 않았습니다."
+                )
+            if not target.exists():
+                moves.append((staging / item.path, target))
+                placed.append(item)
+            elif _file_sha256(target) == item.sha256:
+                placed.append(item)
+            else:
+                renamed = _versioned_path(item.path, stamp)
+                if (directory / renamed).exists():
+                    raise KODFCError(
+                        "DOWNLOAD_TARGET_EXISTS: 같은 이름의 다른 파일이 이미 있습니다. 잠시 뒤 "
+                        "다시 시도하세요."
+                    )
+                moves.append((staging / item.path, directory / renamed))
+                note = "같은 이름의 기존 파일과 내용이 달라 받은 시각을 붙인 이름으로 저장했습니다."
+                placed.append(
+                    SavedFile(
+                        renamed,
+                        item.size_bytes,
+                        item.sha256,
+                        item.note,
+                        f"{item.info} {note}" if item.info else note,
+                    )
+                )
+        moved: list[Path] = []
+        try:
+            for source, target in moves:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source.replace(target)
+                moved.append(target)
+            self._workspace.record_source(directory, dataset, placed)
+        except BaseException:
+            for target in moved:
+                target.unlink(missing_ok=True)
+            raise
+        return placed
+
     # --- 오래 걸릴 수 있는 일은 작업으로 실행한다 -------------------------------------------
 
     def start_download(
@@ -390,6 +446,8 @@ class Workbench:
         check_wait(wait_seconds)
         self._require("download")
         self._split(ref)
+        if isinstance(file_ids, str) or not all(isinstance(item, str) for item in file_ids):
+            raise KODFCError("INVALID_FILE_ID: file_ids는 문자열 목록이어야 합니다.")
         ids = list(file_ids)
         selection = json.dumps([sorted(ids), sorted((options or {}).items())], ensure_ascii=True)
         selection_key = hashlib.sha256(selection.encode("ascii")).hexdigest()[:16]
@@ -479,7 +537,11 @@ class Workbench:
 
 
 def _remove_stale_staging(directory: Path) -> None:
-    """끝나지 못한 이전 내려받기의 임시 폴더를 지운다(서버가 중간에 종료된 경우)."""
+    """끝나지 못한 이전 내려받기의 임시 폴더를 지운다(서버가 중간에 종료된 경우).
+
+    큰 파일 하나를 오래 받는 동안에는 폴더의 수정 시각이 바뀌지 않으므로, 안에 있는 파일의
+    수정 시각까지 보고 최근에 쓰인 폴더는 건드리지 않는다.
+    """
 
     try:
         candidates = [item for item in directory.iterdir() if item.name.startswith(".incoming-")]
@@ -488,10 +550,22 @@ def _remove_stale_staging(directory: Path) -> None:
     cutoff = time.time() - _STALE_STAGING_SECONDS
     for item in candidates:
         try:
-            if item.is_dir() and not item.is_symlink() and item.stat().st_mtime < cutoff:
+            if not item.is_dir() or item.is_symlink():
+                continue
+            newest = max([item.stat().st_mtime, *(p.stat().st_mtime for p in item.rglob("*"))])
+            if newest < cutoff:
                 shutil.rmtree(item, ignore_errors=True)
         except OSError:
             continue
+
+
+def _versioned_path(path: str, stamp: str) -> str:
+    """``a/b.csv`` → ``a/b.20261124T010203Z.csv``"""
+
+    head, _, name = path.rpartition("/")
+    stem, dot, suffix = name.rpartition(".")
+    renamed = f"{stem}.{stamp}.{suffix}" if dot and stem else f"{name}.{stamp}"
+    return f"{head}/{renamed}" if head else renamed
 
 
 def _file_sha256(path: Path) -> str:

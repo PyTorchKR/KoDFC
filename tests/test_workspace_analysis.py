@@ -156,3 +156,19 @@ def test_slash_and_underscore_ids_get_different_folders(workspace: Workspace) ->
     _, first = workspace.download_dir("huggingface", "a_b/c")
     _, second = workspace.download_dir("huggingface", "a/b_c")
     assert first != second
+
+
+def test_manifest_write_is_atomic_and_tolerates_broken_text(workspace: Workspace) -> None:
+    import json
+
+    location = _download(workspace)
+    directory = workspace.resolve(location).path
+    before = json.loads((directory / ".kodfc-source.json").read_text("utf-8"))
+    broken = ProviderDataset(
+        "kosis", "101:DT_SYN", "깨진 제목 \ud83d", "https://kosis.kr/x", access_type="api_key"
+    )
+    workspace.record_source(directory, broken, [SavedFile("more.csv", 1, "1" * 64)])
+    after = json.loads((directory / ".kodfc-source.json").read_text("utf-8"))
+    assert {item["path"] for item in after["files"]} == {"data.csv", "more.csv"}
+    assert after["access_type"] == before["access_type"] == "api_key"
+    assert [p.name for p in directory.iterdir() if p.name.endswith(".tmp")] == []
