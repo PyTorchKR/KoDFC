@@ -128,9 +128,13 @@ uv run kodfc repository audit --repository-root .
 - **중복 구현 금지:** JSONL은 `json_safety.iter_jsonl_lines`(`str.splitlines()` 금지), 사람·자동화
   식별자는 `identities.py`, URL은 `urls.py`, 시각은 `timestamps.py`, 로드맵 수치는
   `roadmap_plan.py`, 버전은 `kodfc.__version__`을 씁니다.
-- **네트워크·쓰기 금지:** `src/kodfc`는 네트워크에 접속하지 않고, 검증 대상 저장소 트리에 쓰지
-  않습니다.
-- **MCP 범위:** MCP 서버에 프로파일링, evidence, 쓰기 기능을 추가하지 않습니다.
+- **네트워크·쓰기 금지:** 검증기·카탈로그 서비스·읽기 전용 카탈로그 MCP 도구는 네트워크에
+  접속하지 않고, 검증 대상 저장소 트리에 쓰지 않습니다. 네트워크 호출은 워크벤치만
+  `http.HttpClient`로 하며, 쓰기는 작업공간 안에서만 합니다.
+- **MCP 범위:** 카탈로그 도구 6개에 프로파일링, evidence, 쓰기 기능을 추가하지 않습니다. 부수
+  효과가 있는 기능은 워크벤치 도구에 둡니다.
+- **테스트의 실제 호출 금지:** 테스트는 가짜 `opener`를 씁니다. `tests/conftest.py`가 기본
+  opener를 막아, 실제 호출이 일어나면 그 테스트가 실패합니다.
 - **선택 의존성:** `torch`는 core 의존성에 넣지 않습니다.
 - **릴리스 도구:** `src/kodfc/release_artifacts.py`는 표준 라이브러리만 쓰고 `kodfc`를 import하지
   않습니다.

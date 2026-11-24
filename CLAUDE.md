@@ -61,9 +61,12 @@ Validation-path performance changes are measured before and after with
 
 ## Architecture
 
-KODFC is a validator and read-only query layer over data files that live in this same repository.
-The Python package in `src/kodfc` never fetches from the network and never writes into the
-repository trees it validates.
+KODFC is a validator and read-only query layer over data files that live in this same repository,
+plus an opt-in agent workbench. The validators, the catalog service, and the read-only catalog MCP
+tools never fetch from the network and never write into the repository trees they validate. Only
+the workbench reaches the network, through `http.HttpClient` and behind the `network` capability,
+and it writes only inside its workspace. The test suite makes no live calls:
+`tests/conftest.py` replaces the default opener with one that fails the test.
 
 ### Data files vs. code
 
