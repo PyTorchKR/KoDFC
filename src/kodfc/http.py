@@ -203,13 +203,27 @@ class HttpClient:
         written = 0
         try:
             raise_for_status(response.status, url)
-            declared = response.headers.get("content-length", "")
-            if declared.isdigit() and int(declared) > max_bytes:
+            declared_text = response.headers.get("content-length", "").strip()
+            declared = int(declared_text) if declared_text.isdecimal() else None
+            if declared is not None and declared > max_bytes:
                 raise _too_large(max_bytes)
-            descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError as error:
+                raise KODFCError(
+                    "DOWNLOAD_TARGET_EXISTS: 같은 이름의 파일이 이미 있습니다. 덮어쓰지 않습니다."
+                ) from error
+            except OSError as error:
+                raise _local_write_failed() from error
             try:
                 with os.fdopen(descriptor, "wb") as handle:
-                    while chunk := response.read(_CHUNK_BYTES):
+                    while True:
+                        try:
+                            chunk = response.read(_CHUNK_BYTES)
+                        except (OSError, http.client.HTTPException) as error:
+                            raise _unavailable(url) from error
+                        if not chunk:
+                            break
                         if activity is not None:
                             activity.check()
                             activity.add_bytes(len(chunk))
@@ -217,16 +231,19 @@ class HttpClient:
                         if written > max_bytes:
                             raise _too_large(max_bytes)
                         digest.update(chunk)
-                        handle.write(chunk)
+                        try:
+                            handle.write(chunk)
+                        except OSError as error:
+                            raise _local_write_failed() from error
+                # 서버가 알린 크기보다 적게 오면 연결이 끊긴 것이다. 잘린 파일을 완료로 두지 않는다.
+                if declared is not None and written != declared:
+                    raise KODFCError(
+                        f"PROVIDER_UNAVAILABLE: {_public_url(url)} 내려받기가 중간에 끊겼습니다"
+                        f"({written:,}/{declared:,}바이트). 다시 시도하세요."
+                    )
             except BaseException:
                 destination.unlink(missing_ok=True)
                 raise
-        except FileExistsError as error:
-            raise KODFCError(
-                "DOWNLOAD_TARGET_EXISTS: 같은 이름의 파일이 이미 있습니다. 덮어쓰지 않습니다."
-            ) from error
-        except (OSError, http.client.HTTPException) as error:
-            raise _unavailable(url) from error
         finally:
             response.close()
         return DownloadResult(destination, written, digest.hexdigest())
@@ -247,8 +264,13 @@ class HttpClient:
             if response.status not in {301, 302, 303, 307, 308} or not location:
                 return response
             response.close()
-            target = urljoin(current, location)
-            if urlsplit(target).hostname != urlsplit(current).hostname:
+            try:
+                target = urljoin(current, location)
+                same_origin = urlsplit(target).netloc.lower() == urlsplit(current).netloc.lower()
+            except ValueError as error:
+                raise _unavailable(current) from error
+            # 호스트나 포트가 바뀌면 인증 헤더를 넘기지 않는다.
+            if not same_origin:
                 current_headers = {
                     key: value
                     for key, value in current_headers.items()
@@ -306,6 +328,13 @@ def _unavailable(url: str) -> KODFCError:
     return KODFCError(
         f"PROVIDER_UNAVAILABLE: {_public_url(url)}에 연결하지 못했습니다. 네트워크와 제공처 상태를 "
         "확인한 뒤 다시 시도하세요."
+    )
+
+
+def _local_write_failed() -> KODFCError:
+    return KODFCError(
+        "WORKSPACE_UNAVAILABLE: 받은 자료를 저장하지 못했습니다. 디스크 공간과 폴더 권한을 "
+        "확인하세요."
     )
 
 

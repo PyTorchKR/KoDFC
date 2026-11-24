@@ -145,3 +145,52 @@ def test_download_maps_http_status(tmp_path: Path, status: int, code: str) -> No
         client.download("https://example.kr/x", tmp_path / "f", max_bytes=10)
     assert raised.value.code == code
     assert not (tmp_path / "f").exists()
+
+
+def test_download_cut_short_is_not_recorded_as_complete(tmp_path: Path) -> None:
+    short = FakeOpener(
+        lambda request: FakeResponse(200, b"x" * 1000, headers={"content-length": "1000000"})
+    )
+    target = tmp_path / "cut.bin"
+    with pytest.raises(KODFCError) as raised:
+        HttpClient(["example.kr"], opener=short).download(
+            "https://example.kr/x", target, max_bytes=10_000_000
+        )
+    assert raised.value.code == "PROVIDER_UNAVAILABLE" and not target.exists()
+
+    exact = FakeOpener(lambda r: FakeResponse(200, b"abc", headers={"content-length": "3"}))
+    result = HttpClient(["example.kr"], opener=exact).download(
+        "https://example.kr/x", target, max_bytes=100
+    )
+    assert result.size_bytes == 3
+    odd = FakeOpener(lambda r: FakeResponse(200, b"abc", headers={"content-length": "²"}))
+    assert HttpClient(["example.kr"], opener=odd).get("https://example.kr/x").body == b"abc"
+
+
+def test_malformed_redirect_and_port_change(tmp_path: Path) -> None:
+    bad = FakeOpener(lambda r: FakeResponse(302, headers={"location": "//[bad"}))
+    with pytest.raises(KODFCError) as raised:
+        HttpClient(["example.kr"], opener=bad).get("https://example.kr/x")
+    assert raised.value.code in {"PROVIDER_UNAVAILABLE", "PROVIDER_URL_NOT_ALLOWED"}
+
+    def handler(request: HttpRequest) -> FakeResponse:
+        if ":8443" in request.url:
+            return FakeResponse(200, b"ok")
+        return FakeResponse(302, headers={"location": "https://example.kr:8443/y"})
+
+    opener = FakeOpener(handler)
+    HttpClient(["example.kr"], opener=opener).get(
+        "https://example.kr/x", headers={"Authorization": "Bearer t"}
+    )
+    assert "Authorization" not in opener.requests[1].headers
+
+
+def test_keys_with_non_ascii_characters_survive_a_round_trip(tmp_path: Path) -> None:
+    store = SecretStore(env={}, config_dir=tmp_path)
+    value = '키-😀-\\-"quoted"'
+    store.set("kosis", value)
+    store.set("aihub", "plain")
+    assert SecretStore(env={}, config_dir=tmp_path).get("kosis") == value
+    assert store.remove("kosis") is True and store.get("aihub") == "plain"
+    with pytest.raises(KODFCError, match="INVALID_SECRET"):
+        store.set("kosis", "bad\x07bell")

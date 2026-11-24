@@ -14,6 +14,7 @@ import json
 import os
 import re
 import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -36,6 +37,8 @@ MAX_RUNNING_JOBS: Final[int] = 2
 MAX_WAIT_SECONDS: Final[float] = 50.0
 MAX_KEPT_RECORDS: Final[int] = 200
 MAX_KEPT_IN_MEMORY: Final[int] = 50
+CANCELLABLE_KINDS: Final[frozenset[str]] = frozenset({"download"})
+_STALE_TEMP_SECONDS: Final[float] = 3600.0
 _JOB_ID = re.compile(r"^[0-9a-f]{16}$")
 
 
@@ -100,8 +103,13 @@ class JobManager:
                 for job in running:
                     if job.dedupe_key == dedupe_key:
                         return job
-            # 취소를 요청한 작업은 곧 끝나므로 새 작업을 막지 않는다.
-            active = [job for job in running if not job.cancel_requested]
+            # 취소를 요청한 내려받기는 다음 조각에서 멈추므로 새 작업을 막지 않는다. 프로파일과
+            # 업로드는 취소해도 끝까지 실행되므로 계속 센다.
+            active = [
+                job
+                for job in running
+                if not (job.cancel_requested and job.kind in CANCELLABLE_KINDS)
+            ]
             if len(active) >= self._max_running:
                 raise KODFCError(
                     f"JOB_LIMIT_REACHED: 동시에 실행할 수 있는 작업은 {self._max_running}개입니다. "
@@ -178,8 +186,9 @@ class JobManager:
             # 취소 신호로 멈춘 경우만 취소로 적는다. 취소 요청 뒤에 난 다른 실패는 실패다.
             state = "cancelled" if raised.code == "JOB_CANCELLED" else "failed"
             error = {"code": raised.code or "KODFC_ERROR", "message": raised.detail}
-        except Exception as raised:
-            # 예상하지 못한 예외의 문구에는 경로 등이 섞일 수 있어 종류만 남긴다.
+        except BaseException as raised:
+            # 예상하지 못한 예외의 문구에는 경로 등이 섞일 수 있어 종류만 남긴다. SystemExit 같은
+            # 것도 여기서 받아, 작업이 실행 중으로 남지 않게 한다.
             state = "failed"
             error = {
                 "code": "INTERNAL_ERROR",
@@ -249,8 +258,14 @@ class JobManager:
     def _mark_interrupted(self) -> None:
         """이전 서버가 실행 중으로 남긴 기록을 정리하고 오래된 기록을 지운다."""
 
+        # 오래된 임시 파일만 지운다. 같은 작업공간을 쓰는 다른 서버가 방금 쓴 것은 건드리지 않는다.
+        cutoff = time.time() - _STALE_TEMP_SECONDS
         for leftover in self._directory.glob("*.tmp"):
-            leftover.unlink(missing_ok=True)
+            try:
+                if leftover.is_file() and leftover.stat().st_mtime < cutoff:
+                    leftover.unlink(missing_ok=True)
+            except OSError:
+                continue
         paths = sorted(self._directory.glob("*.json"), key=_mtime)
         for path in paths[:-MAX_KEPT_RECORDS] if len(paths) > MAX_KEPT_RECORDS else []:
             path.unlink(missing_ok=True)

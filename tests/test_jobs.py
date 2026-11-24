@@ -177,3 +177,36 @@ def test_running_record_of_a_server_that_died_later_reads_as_interrupted(tmp_pat
     record = {"job_id": "c" * 16, "kind": "download", "state": "running", "pid": 2**22 + 54321}
     (tmp_path / "jobs" / f"{'c' * 16}.json").write_text(json.dumps(record), "utf-8")
     assert manager.get("c" * 16)["state"] == "interrupted"
+
+
+def test_cancelling_work_that_cannot_stop_does_not_free_a_slot(tmp_path: Path) -> None:
+    manager = JobManager(tmp_path / "jobs", max_running=2)
+    release = threading.Event()
+
+    def profile() -> dict[str, Any]:
+        release.wait(10)
+        return {}
+
+    for _ in range(2):
+        manager.cancel(manager.submit("profile", {}, profile).job_id)
+    with pytest.raises(KODFCError, match="JOB_LIMIT_REACHED"):
+        manager.submit("profile", {}, profile)
+    release.set()
+
+
+def test_system_exit_inside_a_job_is_recorded_as_failed(tmp_path: Path) -> None:
+    manager = JobManager(tmp_path / "jobs")
+
+    def exits() -> dict[str, Any]:
+        raise SystemExit(3)
+
+    done = manager.get(manager.submit("profile", {}, exits).job_id, wait_seconds=5)
+    assert done["state"] == "failed" and done["error"]["code"] == "INTERNAL_ERROR"
+
+
+def test_startup_tolerates_odd_entries_in_the_jobs_folder(tmp_path: Path) -> None:
+    directory = tmp_path / "jobs"
+    (directory / "weird.tmp").mkdir(parents=True)
+    (directory / "fresh.tmp").write_text("{}", "utf-8")
+    JobManager(directory)
+    assert (directory / "fresh.tmp").exists()

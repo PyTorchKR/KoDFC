@@ -129,7 +129,8 @@ class SecretStore:
 
         _check_provider(provider)
         cleaned = value.strip()
-        if not cleaned or len(cleaned) > MAX_SECRET_LENGTH or any(c in cleaned for c in "\r\n\0"):
+        printable = cleaned.isprintable() and cleaned.encode("utf-8", "ignore").decode() == cleaned
+        if not cleaned or len(cleaned) > MAX_SECRET_LENGTH or not printable:
             raise KODFCError("INVALID_SECRET: 인증키가 비어 있거나 형식이 올바르지 않습니다.")
         stored = self._read_file()
         stored[provider] = cleaned
@@ -174,8 +175,12 @@ class SecretStore:
 
     def _write_file(self, values: Mapping[str, str]) -> None:
         lines = ["# KODFC 제공처 인증키. 이 파일을 공유하거나 저장소에 넣지 마세요."]
-        # JSON 문자열은 TOML 기본 문자열과 같은 이스케이프를 쓴다.
-        lines.extend(f"{json.dumps(key)} = {json.dumps(values[key])}" for key in sorted(values))
+        # JSON 문자열은 TOML 기본 문자열과 같은 이스케이프를 쓴다. 다만 JSON의 대리 문자 쌍
+        # 표기(\ud83d\ude00)는 TOML에서 쓸 수 없으므로 ASCII 밖 글자는 그대로 적는다.
+        lines.extend(
+            f"{json.dumps(key)} = {json.dumps(values[key], ensure_ascii=False)}"
+            for key in sorted(values)
+        )
         payload = ("\n".join(lines) + "\n").encode("utf-8")
         temporary = self._path.with_name(self._path.name + ".tmp")
         try:
