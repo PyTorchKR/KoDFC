@@ -92,6 +92,13 @@ def test_redirect_to_other_host_drops_auth_and_checks_allowlist() -> None:
     assert "Authorization" in opener.requests[0].headers
     assert "Authorization" not in opener.requests[1].headers
 
+    # 이름이 다른 인증 헤더도 다른 호스트로는 넘기지 않는다.
+    custom = FakeOpener(handler)
+    HttpClient(["example.kr"], opener=custom).get(
+        "https://a.example.kr/x", headers={"X-API-KEY": "k", "apikey": "k", "Accept": "a/b"}
+    )
+    assert set(custom.requests[1].headers) == {"User-Agent", "Accept"}
+
     outside = FakeOpener(lambda r: FakeResponse(302, headers={"location": "https://evil.test/"}))
     with pytest.raises(KODFCError, match="PROVIDER_URL_NOT_ALLOWED"):
         HttpClient(["example.kr"], opener=outside).get("https://a.example.kr/x")

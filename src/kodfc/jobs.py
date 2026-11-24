@@ -35,6 +35,7 @@ FINISHED_STATES: Final[frozenset[str]] = frozenset(JOB_STATES) - {"running"}
 MAX_RUNNING_JOBS: Final[int] = 2
 MAX_WAIT_SECONDS: Final[float] = 50.0
 MAX_KEPT_RECORDS: Final[int] = 200
+MAX_KEPT_IN_MEMORY: Final[int] = 50
 _JOB_ID = re.compile(r"^[0-9a-f]{16}$")
 
 
@@ -99,7 +100,9 @@ class JobManager:
                 for job in running:
                     if job.dedupe_key == dedupe_key:
                         return job
-            if len(running) >= self._max_running:
+            # 취소를 요청한 작업은 곧 끝나므로 새 작업을 막지 않는다.
+            active = [job for job in running if not job.cancel_requested]
+            if len(active) >= self._max_running:
                 raise KODFCError(
                     f"JOB_LIMIT_REACHED: 동시에 실행할 수 있는 작업은 {self._max_running}개입니다. "
                     "get_job으로 진행 중인 작업이 끝나기를 기다린 뒤 다시 시도하세요."
@@ -111,21 +114,27 @@ class JobManager:
                 created_at=_now(),
                 dedupe_key=dedupe_key,
             )
+            self._evict_finished()
             self._jobs[job.job_id] = job
             self._save(job)
         thread = threading.Thread(
             target=self._run, args=(job, run), name=f"kodfc-job-{job.job_id}", daemon=True
         )
-        thread.start()
+        try:
+            thread.start()
+        except RuntimeError:
+            self._finish(
+                job,
+                "failed",
+                None,
+                {"code": "INTERNAL_ERROR", "message": "작업을 시작하지 못했습니다."},
+            )
         return job
 
     def get(self, job_id: str, *, wait_seconds: float = 0.0) -> dict[str, Any]:
         """작업 상태를 돌려준다. ``wait_seconds`` 동안 끝나기를 기다릴 수 있다."""
 
-        if not 0 <= wait_seconds <= MAX_WAIT_SECONDS:
-            raise KODFCError(
-                f"INVALID_WAIT: wait_seconds는 0 이상 {MAX_WAIT_SECONDS:g} 이하여야 합니다."
-            )
+        check_wait(wait_seconds)
         job = self._jobs.get(_checked(job_id))
         if job is None:
             return self._load(job_id)
@@ -159,13 +168,15 @@ class JobManager:
             ]
 
     def _run(self, job: Job, run: Callable[[], dict[str, Any]]) -> None:
-        state, result, error = "succeeded", None, None
+        state: str = "succeeded"
+        result: dict[str, Any] | None = None
+        error: dict[str, str] | None = None
         try:
             with use_activity(job.activity):
                 result = run()
         except KODFCError as raised:
-            cancelled = raised.code == "JOB_CANCELLED" or job.activity.cancelled
-            state = "cancelled" if cancelled else "failed"
+            # 취소 신호로 멈춘 경우만 취소로 적는다. 취소 요청 뒤에 난 다른 실패는 실패다.
+            state = "cancelled" if raised.code == "JOB_CANCELLED" else "failed"
             error = {"code": raised.code or "KODFC_ERROR", "message": raised.detail}
         except Exception as raised:
             # 예상하지 못한 예외의 문구에는 경로 등이 섞일 수 있어 종류만 남긴다.
@@ -174,25 +185,48 @@ class JobManager:
                 "code": "INTERNAL_ERROR",
                 "message": f"예상하지 못한 오류가 났습니다({type(raised).__name__}).",
             }
-        with self._lock:
-            job.state, job.result, job.error = state, result, error
-            job.finished_at = _now()
-            self._save(job)
-        job.done.set()
+        self._finish(job, state, result, error)
+
+    def _finish(
+        self,
+        job: Job,
+        state: str,
+        result: dict[str, Any] | None,
+        error: dict[str, str] | None,
+    ) -> None:
+        try:
+            with self._lock:
+                job.state, job.result, job.error = state, result, error
+                job.finished_at = _now()
+                self._save(job)
+        finally:
+            # 기록 저장이 어떤 이유로 실패해도 기다리는 호출은 반드시 깨운다.
+            job.done.set()
+
+    def _evict_finished(self) -> None:
+        """끝난 작업을 메모리에 무한히 쌓지 않는다. 기록 파일은 남아 있어 계속 조회된다."""
+
+        finished = sorted(
+            (job for job in self._jobs.values() if job.state != "running"),
+            key=lambda job: job.created_at,
+        )
+        for job in finished[:-MAX_KEPT_IN_MEMORY] if len(finished) > MAX_KEPT_IN_MEMORY else []:
+            del self._jobs[job.job_id]
 
     def _path(self, job_id: str) -> Path:
         return self._directory / f"{job_id}.json"
 
     def _save(self, job: Job) -> None:
         document = {**job.to_dict(), "pid": job.pid}
-        payload = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
         temporary = self._path(job.job_id).with_suffix(".tmp")
         try:
+            # ensure_ascii로 깨진 대리 문자도 안전하게 적는다.
+            payload = json.dumps(document, ensure_ascii=True, indent=2, default=str) + "\n"
             descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            with os.fdopen(descriptor, "w", encoding="ascii") as handle:
                 handle.write(payload)
             os.replace(temporary, self._path(job.job_id))
-        except OSError:
+        except (OSError, ValueError, TypeError):
             # 기록을 못 남겨도 작업 자체는 계속한다. 상태는 이 프로세스 안에서 조회할 수 있다.
             return
 
@@ -205,16 +239,19 @@ class JobManager:
             ) from error
         if not isinstance(document, dict) or document.get("state") not in JOB_STATES:
             raise KODFCError("JOB_NOT_FOUND: 작업 기록 형식이 올바르지 않습니다.")
+        # 이 프로세스가 모르는 실행 중 기록: 그 서버가 사라졌으면 중단된 것으로 알린다.
+        if document["state"] == "running" and not _alive(document.get("pid")):
+            document.update(_INTERRUPTED)
+            document["finished_at"] = _now()
         document.pop("pid", None)
         return document
 
     def _mark_interrupted(self) -> None:
         """이전 서버가 실행 중으로 남긴 기록을 정리하고 오래된 기록을 지운다."""
 
-        try:
-            paths = sorted(self._directory.glob("*.json"), key=lambda path: path.stat().st_mtime)
-        except OSError:
-            return
+        for leftover in self._directory.glob("*.tmp"):
+            leftover.unlink(missing_ok=True)
+        paths = sorted(self._directory.glob("*.json"), key=_mtime)
         for path in paths[:-MAX_KEPT_RECORDS] if len(paths) > MAX_KEPT_RECORDS else []:
             path.unlink(missing_ok=True)
         for path in paths[-MAX_KEPT_RECORDS:]:
@@ -226,22 +263,39 @@ class JobManager:
                 continue
             if _alive(document.get("pid")):
                 continue
-            document.update(
-                {
-                    "state": "interrupted",
-                    "finished_at": _now(),
-                    "error": {
-                        "code": "JOB_INTERRUPTED",
-                        "message": "서버가 작업 중에 종료됐습니다. 작업을 다시 시작하세요.",
-                    },
-                }
-            )
+            document.update(_INTERRUPTED)
+            document["finished_at"] = _now()
+            temporary = path.with_suffix(".tmp")
             try:
-                path.write_text(
-                    json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+                temporary.write_text(
+                    json.dumps(document, ensure_ascii=True, indent=2) + "\n", encoding="ascii"
                 )
+                os.replace(temporary, path)
             except OSError:
                 continue
+
+
+_INTERRUPTED: Final[dict[str, Any]] = {
+    "state": "interrupted",
+    "error": {
+        "code": "JOB_INTERRUPTED",
+        "message": "서버가 작업 중에 종료됐습니다. 작업을 다시 시작하세요.",
+    },
+}
+
+
+def check_wait(wait_seconds: float) -> None:
+    if not 0 <= wait_seconds <= MAX_WAIT_SECONDS:
+        raise KODFCError(
+            f"INVALID_WAIT: wait_seconds는 0 이상 {MAX_WAIT_SECONDS:g} 이하여야 합니다."
+        )
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def _checked(job_id: str) -> str:
@@ -251,7 +305,12 @@ def _checked(job_id: str) -> str:
 
 
 def _alive(pid: object) -> bool:
+    """기록을 남긴 서버가 아직 살아 있는지. pid 재사용까지는 구분하지 못한다."""
+
     if not isinstance(pid, int) or pid <= 0 or pid == os.getpid():
+        return False
+    if os.name == "nt":
+        # Windows의 os.kill(pid, 0)은 확인이 아니라 신호 전송이다. 확인하지 않고 중단으로 본다.
         return False
     try:
         os.kill(pid, 0)

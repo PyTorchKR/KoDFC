@@ -300,8 +300,14 @@ def test_failed_download_leaves_nothing_and_can_be_retried(tmp_path: Path) -> No
     saved = workbench.download_dataset(ref, file_ids=["train.jsonl"])
     assert saved["file_count"] == 1 and (folder / "train.jsonl").is_file()
     assert sorted(p.name for p in folder.iterdir()) == [".kodfc-source.json", "train.jsonl"]
+    # 같은 내용을 다시 받으면 이미 받은 것으로 처리한다. 내용이 다른 파일은 덮어쓰지 않는다.
+    again = workbench.download_dataset(ref, file_ids=["train.jsonl"])
+    assert again["file_count"] == 1
+    assert sorted(p.name for p in folder.iterdir()) == [".kodfc-source.json", "train.jsonl"]
+    (folder / "train.jsonl").write_text("손으로 바꾼 내용\n", "utf-8")
     with pytest.raises(KODFCError, match="DOWNLOAD_TARGET_EXISTS"):
         workbench.download_dataset(ref, file_ids=["train.jsonl"])
+    assert (folder / "train.jsonl").read_text("utf-8") == "손으로 바꾼 내용\n"
     assert sorted(p.name for p in folder.iterdir()) == [".kodfc-source.json", "train.jsonl"]
 
 
@@ -403,7 +409,11 @@ def test_slow_download_returns_running_job_then_result(tmp_path: Path) -> None:
     gate.set()
     done = workbench.get_job(running["job_id"], wait_seconds=10)
     assert done["state"] == "succeeded" and done["result"]["file_count"] == 1
-    assert done["progress"]["bytes_received"] == len(ROWS)
+    assert done["progress"]["bytes_received"] >= len(ROWS)
+    other = workbench.start_download(ref, file_ids=[], wait_seconds=10)
+    assert other["job_id"] != running["job_id"]
+    with pytest.raises(KODFCError, match="INVALID_WAIT"):
+        workbench.start_download(ref, file_ids=["train.jsonl"], wait_seconds=500)
 
 
 def test_publish_prechecks_happen_before_a_job_is_created(tmp_path: Path) -> None:

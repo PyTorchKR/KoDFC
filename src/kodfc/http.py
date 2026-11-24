@@ -27,8 +27,11 @@ from kodfc.errors import KODFCError
 DEFAULT_TIMEOUT_SECONDS: Final[float] = 30.0
 DEFAULT_MAX_RESPONSE_BYTES: Final[int] = 8 * 1024 * 1024
 MAX_REDIRECTS: Final[int] = 5
-_CHUNK_BYTES: Final[int] = 1024 * 1024
-_SENSITIVE_HEADERS: Final[frozenset[str]] = frozenset({"authorization", "apikey"})
+# 취소 확인이 조각마다 한 번이므로 느린 연결에서도 곧 멈추도록 조각을 작게 둔다.
+_CHUNK_BYTES: Final[int] = 64 * 1024
+# 다른 호스트로 리다이렉트될 때는 이 헤더만 남긴다. 인증 헤더 이름은 제공처마다 달라서
+# 지울 목록이 아니라 남길 목록으로 관리한다.
+_FORWARDABLE_HEADERS: Final[frozenset[str]] = frozenset({"user-agent", "accept"})
 USER_AGENT: Final[str] = "kodfc (+https://github.com/PyTorchKorea)"
 
 
@@ -101,7 +104,7 @@ class HttpResponse:
     def json(self) -> Any:
         try:
             return json.loads(self.body.decode("utf-8-sig"))
-        except (UnicodeDecodeError, ValueError) as error:
+        except (UnicodeDecodeError, ValueError, RecursionError) as error:
             raise KODFCError(
                 "PROVIDER_RESPONSE_INVALID: 제공처 응답이 JSON 형식이 아닙니다."
             ) from error
@@ -173,6 +176,9 @@ class HttpClient:
             raise _unavailable(url) from error
         finally:
             response.close()
+        activity = _ACTIVITY.get()
+        if activity is not None:
+            activity.add_bytes(len(body))
         if len(body) > max_bytes:
             raise KODFCError(
                 f"PROVIDER_RESPONSE_TOO_LARGE: {_public_url(url)} 응답이 {max_bytes:,}바이트를 "
@@ -246,7 +252,7 @@ class HttpClient:
                 current_headers = {
                     key: value
                     for key, value in current_headers.items()
-                    if key.lower() not in _SENSITIVE_HEADERS
+                    if key.lower() in _FORWARDABLE_HEADERS
                 }
             current = target
         raise KODFCError(f"PROVIDER_UNAVAILABLE: {_public_url(url)} 리다이렉트가 너무 많습니다.")

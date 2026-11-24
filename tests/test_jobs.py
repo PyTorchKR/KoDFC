@@ -141,3 +141,39 @@ def test_activity_is_scoped_to_the_job_thread() -> None:
         client.get("https://example.kr/x")
     assert seen == []
     assert client.get("https://example.kr/x").body == b"ok"
+
+
+def test_unserializable_result_still_wakes_waiters(tmp_path: Path) -> None:
+    manager = JobManager(tmp_path / "jobs")
+    job = manager.submit("profile", {}, lambda: {"text": "\ud800", "obj": object()})
+    done = manager.get(job.job_id, wait_seconds=5)
+    assert done["state"] == "succeeded"
+    assert json.loads((tmp_path / "jobs" / f"{job.job_id}.json").read_text("ascii"))
+
+
+def test_cancel_requested_jobs_do_not_block_new_ones_and_real_failures_stay_failures(
+    tmp_path: Path,
+) -> None:
+    manager = JobManager(tmp_path / "jobs", max_running=1)
+    release = threading.Event()
+
+    def stuck() -> dict[str, Any]:
+        release.wait(10)
+        raise KODFCError("PROVIDER_AUTH_FAILED: 거부됨")
+
+    first = manager.submit("download", {}, stuck)
+    with pytest.raises(KODFCError, match="JOB_LIMIT_REACHED"):
+        manager.submit("profile", {}, lambda: {})
+    manager.cancel(first.job_id)
+    second = manager.submit("profile", {}, lambda: {"ok": True})
+    assert manager.get(second.job_id, wait_seconds=5)["state"] == "succeeded"
+    release.set()
+    failed = manager.get(first.job_id, wait_seconds=5)
+    assert failed["state"] == "failed" and failed["error"]["code"] == "PROVIDER_AUTH_FAILED"
+
+
+def test_running_record_of_a_server_that_died_later_reads_as_interrupted(tmp_path: Path) -> None:
+    manager = JobManager(tmp_path / "jobs")
+    record = {"job_id": "c" * 16, "kind": "download", "state": "running", "pid": 2**22 + 54321}
+    (tmp_path / "jobs" / f"{'c' * 16}.json").write_text(json.dumps(record), "utf-8")
+    assert manager.get("c" * 16)["state"] == "interrupted"

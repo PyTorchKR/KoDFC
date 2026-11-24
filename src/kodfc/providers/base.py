@@ -122,6 +122,7 @@ class SavedFile:
     path: str
     size_bytes: int
     sha256: str
+    note: str | None = None
 
 
 class Provider(Protocol):

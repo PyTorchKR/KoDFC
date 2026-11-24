@@ -395,7 +395,10 @@ def _job(operation: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     job = dict(_call(operation))
     error = job.get("error")
     if isinstance(error, dict):
-        job["error"] = error_payload(KODFCError(f"{error.get('code')}: {error.get('message')}"))
+        code = str(error.get("code") or "KODFC_ERROR")
+        payload = dict(error_payload(KODFCError(f"{code}: x")))
+        payload["message"] = str(error.get("message") or "")
+        job["error"] = payload
     state = job.get("state")
     if state == "running":
         job["next_action"] = (

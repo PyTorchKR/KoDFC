@@ -7,6 +7,7 @@ CLI와 MCP가 같은 서비스를 호출한다. 네트워크 호출·내려받�
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import time
@@ -20,7 +21,7 @@ from kodfc import analysis, publish
 from kodfc.catalog_backend import CatalogBackend
 from kodfc.errors import KODFCError
 from kodfc.fit import assess_fit
-from kodfc.jobs import JobManager
+from kodfc.jobs import JobManager, check_wait
 from kodfc.providers import PROVIDER_IDS, Provider, create_providers, split_ref
 from kodfc.secrets import SecretStore
 from kodfc.workspace import DEFAULT_MAX_DOWNLOAD_BYTES, DataRoot, Workspace
@@ -242,29 +243,49 @@ class Workbench:
                 max_bytes=self._config.max_download_bytes,
                 options=cleaned_options,
             )
-            if any((directory / item.path).exists() for item in saved):
-                raise KODFCError(
-                    "DOWNLOAD_TARGET_EXISTS: 같은 파일을 이미 받았습니다. list_workspace로 받은 "
-                    "자료를 확인하고 그대로 쓰세요."
-                )
+            # 같은 내용이 이미 있으면 받은 것으로 보고, 내용이 다르면 아무것도 옮기지 않는다.
+            pending = []
             for item in saved:
                 target = directory / item.path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                (staging / item.path).replace(target)
+                if not target.exists():
+                    pending.append(item)
+                elif target.is_symlink() or _file_sha256(target) != item.sha256:
+                    raise KODFCError(
+                        "DOWNLOAD_TARGET_EXISTS: 같은 이름의 다른 파일이 이미 있습니다. "
+                        "list_workspace로 받은 자료를 확인하세요."
+                    )
+            moved: list[Path] = []
+            try:
+                for item in pending:
+                    target = directory / item.path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    (staging / item.path).replace(target)
+                    moved.append(target)
+                self._workspace.record_source(directory, dataset, saved)
+            except BaseException:
+                # 옮기다 실패하면 이번에 옮긴 파일을 되돌려, 출처 기록 없는 파일을 남기지 않는다.
+                for target in moved:
+                    target.unlink(missing_ok=True)
+                raise
         except OSError as error:
             raise KODFCError("WORKSPACE_UNAVAILABLE: 받은 자료를 저장할 수 없습니다.") from error
         finally:
             shutil.rmtree(staging, ignore_errors=True)
-        self._workspace.record_source(directory, dataset, saved)
         return {
             "ref": ref,
             "location": location,
             "files": [
-                {"path": item.path, "size_bytes": item.size_bytes, "sha256": item.sha256}
+                {
+                    "path": item.path,
+                    "size_bytes": item.size_bytes,
+                    "sha256": item.sha256,
+                    "note": item.note,
+                }
                 for item in saved[:100]
             ],
             "file_count": len(saved),
             "total_size_bytes": sum(item.size_bytes for item in saved),
+            "incomplete": any(item.note for item in saved),
             "license_text": dataset.license_text,
             "license_url": dataset.license_url,
             "access_type": dataset.access_type,
@@ -366,14 +387,17 @@ class Workbench:
         options: Mapping[str, str] | None = None,
         wait_seconds: float = DEFAULT_WAIT_SECONDS,
     ) -> dict[str, Any]:
+        check_wait(wait_seconds)
         self._require("download")
         self._split(ref)
         ids = list(file_ids)
+        selection = json.dumps([sorted(ids), sorted((options or {}).items())], ensure_ascii=True)
+        selection_key = hashlib.sha256(selection.encode("ascii")).hexdigest()[:16]
         job = self._jobs.submit(
             "download",
             {"ref": ref, "file_ids": ids[:20], "file_id_count": len(ids)},
             lambda: self.download_dataset(ref, file_ids=ids, options=options),
-            dedupe_key=f"download:{ref}",
+            dedupe_key=f"download:{ref}:{selection_key}",
         )
         return self._jobs.get(job.job_id, wait_seconds=wait_seconds)
 
@@ -386,6 +410,7 @@ class Workbench:
         include_label_values: bool = False,
         wait_seconds: float = DEFAULT_WAIT_SECONDS,
     ) -> dict[str, Any]:
+        check_wait(wait_seconds)
         self._workspace.resolve(location)
         job = self._jobs.submit(
             "profile",
@@ -403,6 +428,7 @@ class Workbench:
     def start_prepare_publication(
         self, location: str, *, wait_seconds: float = DEFAULT_WAIT_SECONDS, **arguments: Any
     ) -> dict[str, Any]:
+        check_wait(wait_seconds)
         self._workspace.resolve(location)
         job = self._jobs.submit(
             "prepare_publication",
@@ -415,6 +441,7 @@ class Workbench:
         self, plan_id: str, *, confirm: bool, wait_seconds: float = DEFAULT_WAIT_SECONDS
     ) -> dict[str, Any]:
         # 권한·동의·토큰·계획 상태는 작업을 만들기 전에 확인해 바로 알린다.
+        check_wait(wait_seconds)
         self._require("publish")
         if confirm is not True:
             raise KODFCError(
@@ -465,3 +492,11 @@ def _remove_stale_staging(directory: Path) -> None:
                 shutil.rmtree(item, ignore_errors=True)
         except OSError:
             continue
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()

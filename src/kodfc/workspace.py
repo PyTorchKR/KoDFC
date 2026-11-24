@@ -222,6 +222,8 @@ class Workspace:
                 "size_bytes": saved.size_bytes,
                 "sha256": saved.sha256,
             }
+            if saved.note:
+                known[saved.path]["note"] = saved.note
         manifest.update(
             {
                 "format_version": "0.1.0",
