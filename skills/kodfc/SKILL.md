@@ -88,6 +88,22 @@ kodfc MCP 서버의 도구로 "찾기 → 맞는지 검토 → 받기 → 분석
 3. 파일 목록, 공개 범위(기본 비공개), 카드 초안, `pii_scan`, `warnings`를 사용자에게 보여 준다.
 4. 사용자가 동의하면 `publish_dataset(plan_id, confirm=true)`를 호출하고 주소를 전한다.
 
+## 작업으로 실행되는 도구
+
+`download_dataset`, `profile_data`, `prepare_publication`, `publish_dataset`은
+`{job_id, state, result, error}`를 돌려준다.
+
+- `state: succeeded`: `result`가 그 도구의 결과다. 위 절차의 "결과"는 모두 이 `result`를 말한다.
+- `state: running`: 아직 실행 중이다. `get_job(job_id, wait_seconds=30)`으로 기다린다. 같은 작업을
+  다시 시작하지 않는다. 오래 걸리면 사용자에게 진행 상황(`progress.bytes_received`)을 알린다.
+- `state: failed`: `error.next_action`을 따른다. `retryable`이 `false`면 반복하지 않는다.
+- `state: interrupted`: 서버가 중간에 종료됐다. 사용자에게 알리고 다시 시작한다.
+- 사용자가 그만하라고 하면 `cancel_job(job_id)`을 호출한다. 내려받기는 곧 멈추지만 프로파일과
+  업로드는 끝까지 실행된다.
+
+내려받기 결과의 `incomplete`가 `true`이거나 파일에 `note`가 있으면 일부만 받은 것이다(예: 행 수
+상한). 건수·대표성을 말할 때 반드시 함께 알린다.
+
 ## 오류가 났을 때
 
 도구 오류는 `{"error": {"code", "message", "retryable", "next_action"}}` 형식이다. `next_action`을

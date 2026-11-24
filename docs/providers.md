@@ -20,7 +20,7 @@
 | 공공데이터포털 | 검색 | `GET api.odcloud.kr/api/15077093/v1/dataset` (`Authorization: Infuser 키`, `cond[title::LIKE]`) | "목록개방현황 조회서비스"의 [공개 Swagger](https://infuser.odcloud.kr/oas/docs?namespace=15077093/v1). 활용신청 필요 |
 | | 상세 | `GET www.data.go.kr/catalog/{id}/fileData.json` (또는 `openapi.json`) | 포털이 공개하는 schema.org JSON |
 | | 파일 목록 | `GET infuser.odcloud.kr/oas/docs?namespace={id}/v1` | 파일데이터 자동 변환 API의 Swagger |
-| | 내려받기 | `GET api.odcloud.kr/api/{id}/v1/uddi:…?page=&perPage=1000` → CSV로 저장 | 위 Swagger의 경로. 데이터별 활용신청 필요 |
+| | 내려받기 | `GET api.odcloud.kr/api/{id}/v1/uddi:…?page=&perPage=1000` → CSV로 저장. `max_rows`(기본 10만 행)에서 끊기면 결과와 출처 기록에 표시 | 위 Swagger의 경로. 데이터별 활용신청 필요 |
 | AI Hub | 검색·상세(키 있음) | `GET aihub.or.kr/mcp/dataSetList.do`, `dataSetDetail.do` (`X-API-KEY`, `X-MCP-Tool` 헤더) | 공식 MCP 서버가 쓰는 메타데이터 API |
 | | 목록(키 없음) | `GET api.aihub.or.kr/info/dataset.do` | 공식 `aihubshell`이 쓰는 API |
 | | 파일 구조 | `GET api.aihub.or.kr/info/{datasetkey}.do` | 위와 같음 |

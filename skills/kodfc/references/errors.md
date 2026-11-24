@@ -18,3 +18,10 @@
 | `PUBLICATION_BLOCKED` | 계획에 막는 항목이 있음 | `blocking`을 사용자와 해결 후 다시 준비 |
 | `PUBLICATION_STALE` | 계획 이후 파일이 바뀜 | `prepare_publication` 다시 실행 |
 | `CONFIRMATION_REQUIRED` | 사용자 동의가 없음 | 계획을 보여 주고 동의를 받음 |
+| `JOB_LIMIT_REACHED` | 작업이 이미 2개 실행 중 | `get_job`으로 끝나기를 기다림 |
+| `JOB_NOT_FOUND` | 없는 `job_id` | 작업을 시작한 도구가 준 값을 그대로 사용 |
+| `JOB_CANCELLED` | 취소된 작업 | 사용자에게 확인한 뒤 필요하면 다시 시작 |
+| `JOB_INTERRUPTED` | 서버가 작업 중에 종료됨 | 다시 시작 |
+| `REPORT_MISMATCH` | 다른 자료의 프로파일을 넘김 | 그 데이터셋을 받은 위치를 프로파일한 `report_id` 사용 |
+| `NO_DOWNLOADABLE_FILES` | 이 도구로 받을 수 있는 파일이 없음 | 제공처에서 직접 받아 데이터 루트에 두도록 안내 |
+| `INTERNAL_ERROR` | 예상하지 못한 오류 | 같은 입력으로 반복되면 이슈로 알림 |

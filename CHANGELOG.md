@@ -4,6 +4,23 @@
 
 ## 0.1.0 - 개발 중
 
+### 2026-11-24 MCP 구조 재점검: 작업 방식, 색인 시작 시간
+
+- 작업 방식 `kodfc.jobs`: `download_dataset`·`profile_data`·`prepare_publication`·`publish_dataset`이
+  `{job_id, state, result, error}`를 반환. 짧은 작업은 `wait_seconds`(기본 20초) 안에 결과 포함.
+  새 도구 `get_job`(최대 50초 대기)·`cancel_job`. 작업 기록은 작업공간 `jobs/`, 서버가 중간에
+  끝난 작업은 `interrupted`. 동시 실행 2개
+- 수집 색인 `--index-verification cached`(서버 기본): 전체 검증에 한 번 성공하면 파일 identity와
+  manifest가 같은 동안 전체 지문 대조와 표 전체 읽기를 건너뜀. 실제 색인(3.5GB)에서 첫 시작
+  49.3초, 이후 MCP 초기화 0.6초. 라이브러리 기본은 `always`
+- 내려받기: 같은 지문의 파일이 이미 있으면 받은 것으로 처리, 다른 내용이면 아무것도 옮기지 않음.
+  옮기다 실패하면 되돌림. 다른 호스트로 리다이렉트될 때 `User-Agent`·`Accept` 외 헤더 제거
+- 공공데이터포털: Swagger 기준으로 검색 필드 정정, 자동 변환 API로 내려받기(행 수 상한에서 끊기면
+  `incomplete`·`note`로 표시), Swagger 경로 형식 제한
+- AI Hub: 키가 있으면 공식 메타데이터 API로 키워드 검색·상세 조회, 502·503과 함께 온 본문 처리,
+  키 거부 판정 문구 정정. Hugging Face: 파일 목록 다음 쪽, 끝나지 않는 목록 거부
+- 워크벤치는 MCP로만 제공(CLI는 `kodfc auth`만). 독립 코드 리뷰 2차 반영(주요 8건)
+
 ### 2026-11-24 에이전트 워크벤치 재설계
 
 [재설계안](docs/redesign-2026-11.md) 채택(로드맵 결정 대기 D3). 지원사업 gate 기준은 그대로

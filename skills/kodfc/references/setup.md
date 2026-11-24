@@ -54,6 +54,7 @@ args = ["--workspace", "~/kodfc-workspace", "--enable", "network,download"]
 | `--enable network,download,publish` | 켤 권한. 기본은 `network`만. `all`·`none`도 가능 |
 | `--max-download-bytes N` | 내려받기 한 번의 상한(기본 2GiB) |
 | `--repository-root DIR` / `--inventory-index DIR` | 카탈로그 조회 도구도 함께 켬(선택) |
+| `--index-verification cached\|always` | 수집 색인 전체 지문 대조. 기본 `cached`는 파일이 그대로면 건너뜀 |
 
 민감한 데이터는 `:preview` 없이 등록한다. 그러면 에이전트(와 그 뒤의 LLM)에는 건수·결측률 같은
 통계만 전달되고 원문 값과 열 이름은 해시로 가려진다.

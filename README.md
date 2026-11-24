@@ -15,7 +15,7 @@ CLI로 구성됩니다.
 |---|---|---|
 | 찾기 | "한국어 고객 상담 대화 데이터 찾아줘" | `search_live`, `get_live_dataset` |
 | 맞는지 검토 | "상업적으로 써도 되고 질문·답변 필드가 있어야 해" | `assess_fit` |
-| 받기 | "이 통계표 최근 24개월치 받아줘" | `list_dataset_files`, `download_dataset` |
+| 받기 | "이 통계표 최근 24개월치 받아줘" | `list_dataset_files`, `download_dataset`, `get_job` |
 | 분석 | "받은 파일이랑 내 데이터 구조 좀 봐줘" | `profile_data`, `preview_data` |
 | 공개 | "내 데이터를 비공개로 Hub에 올려줘" | `prepare_publication`, `publish_dataset` |
 
@@ -67,7 +67,9 @@ Codex 등 다른 호스트 설정, 시작 인자, 스킬 설치는
 | `download` | 작업공간으로 내려받기 | 꺼짐 |
 | `publish` | Hugging Face 업로드 | 꺼짐 |
 
-권한은 서버를 시작할 때만 정합니다. 에이전트가 대화 중에 켤 수 없습니다.
+권한은 서버를 시작할 때만 정합니다. 에이전트가 대화 중에 켤 수 없습니다. 내려받기·프로파일·공개는
+작업으로 실행되어, 오래 걸려도 호스트의 도구 시간 제한에 걸리지 않고 `get_job`으로 진행을 확인합니다.
+워크벤치는 MCP로만 제공하며 CLI는 키 설정(`kodfc auth`)만 합니다.
 
 ## 구성
 

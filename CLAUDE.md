@@ -92,7 +92,7 @@ repository trees it validates.
   allowlists or they collapse into a generic message.
 - `kodfc-mcp` runs `mcp_server.main`. `create_mcp_server(config, workbench)` registers two
   independent tool sets: the six read-only catalog tools (`_register_catalog`, needs
-  `--repository-root`, `--inventory-index`, or `KODFC_REPOSITORY_ROOT`) and the eleven workbench
+  `--repository-root`, `--inventory-index`, or `KODFC_REPOSITORY_ROOT`) and the thirteen workbench
   tools (`mcp_workbench.register_workbench_tools`, needs `--workspace`). At least one must be
   configured. The catalog tool set stays read-only and must not gain evidence or write
   capabilities; side effects belong to the workbench tools.
@@ -127,6 +127,22 @@ repository trees it validates.
 - `publish`: `prepare_publication` writes a plan (file hashes, PII-shape scan counts, card draft,
   blocking items); `publish` uploads only an unblocked, unchanged plan with `confirm=True`.
   `huggingface_hub` is the optional extra `hf`.
+
+- `jobs.JobManager`: `download_dataset`, `profile_data`, `prepare_publication`, and
+  `publish_dataset` run as in-process jobs (threads, at most two running) and return
+  `{job_id, state, result, error}`; `get_job` long-polls and `cancel_job` sets the job's
+  `http.Activity`, which `HttpClient` checks between chunks. The synchronous `Workbench` methods
+  stay the unit under test; the `start_*` methods wrap them. Prechecks that the agent should see
+  immediately (capability, confirm, token, plan state) run before a job is created.
+
+The workbench is exposed through MCP only. Do not add CLI equivalents of the workbench tools:
+a shell-capable agent could then grant itself the capabilities and skip the publish
+confirmation. `kodfc auth` is the only workbench-related CLI command.
+
+`InventoryIndexConfig.verification` is `"always"` for library callers; the MCP entry points
+default to `"cached"` (`--index-verification`), which remembers a successful full verification
+in the user cache dir and skips the full hash and table scans while the file identity and
+manifest are unchanged.
 
 Capabilities (`network`, `download`, `publish`) come only from `--enable` and are checked in
 `Workbench._require`, not in tool descriptions. `skills/kodfc/SKILL.md` documents the agent
