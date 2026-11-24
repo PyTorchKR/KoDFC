@@ -87,6 +87,10 @@ _NEXT_ACTIONS: dict[str, str] = {
     "CONFIRMATION_REQUIRED": "계획 내용을 사용자에게 보여 주고 명시적 동의를 받으세요.",
     "PUBLICATION_BLOCKED": "prepare_publication의 blocking 항목을 사용자와 해결하세요.",
     "PUBLICATION_STALE": "prepare_publication을 다시 실행하세요.",
+    "JOB_NOT_FOUND": "작업을 시작한 도구가 돌려준 job_id를 그대로 쓰세요.",
+    "JOB_LIMIT_REACHED": "get_job으로 실행 중인 작업이 끝나기를 기다린 뒤 다시 시도하세요.",
+    "JOB_CANCELLED": "취소된 작업입니다. 필요하면 사용자에게 확인한 뒤 다시 시작하세요.",
+    "JOB_INTERRUPTED": "작업을 다시 시작하세요.",
     "CARD_STALE": (
         "카드가 현재 카탈로그 항목보다 오래되었습니다. 카드 내용을 근거로 쓰지 말고 "
         "get_dataset 결과만 사용하세요."

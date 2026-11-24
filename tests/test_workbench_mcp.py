@@ -144,7 +144,8 @@ def test_full_flow_through_mcp_tools(tmp_path: Path) -> None:
     async def scenario() -> None:
         async with Client(create_mcp_server(workbench=workbench)) as client:
             listed = await client.list_tools()
-            assert {tool.name for tool in listed.tools} == {
+            assert len(listed.tools) == 13
+            assert {tool.name for tool in listed.tools} >= {
                 "get_setup_status",
                 "search_live",
                 "get_live_dataset",
@@ -179,15 +180,16 @@ def test_full_flow_through_mcp_tools(tmp_path: Path) -> None:
 
             files = await call(client, "list_dataset_files", {"ref": ref})
             assert files["files"][0]["file_id"] == "train.jsonl"
-            saved = await call(
-                client, "download_dataset", {"ref": ref, "file_ids": ["train.jsonl"]}
-            )
-            location = saved["location"]
+            job = await call(client, "download_dataset", {"ref": ref, "file_ids": ["train.jsonl"]})
+            assert job["state"] == "succeeded" and job["next_action"] is None
+            again = await call(client, "get_job", {"job_id": job["job_id"]})
+            assert again["result"] == job["result"]
+            location = job["result"]["location"]
             assert location == "downloads/huggingface/synthetic__korean-qa"
             listing = await call(client, "list_workspace", {})
             assert listing["downloads"][0]["ref"] == ref
 
-            profile = await call(client, "profile_data", {"location": location})
+            profile = (await call(client, "profile_data", {"location": location}))["result"]
             assert profile["record_count"] == 2
             preview = await call(
                 client, "preview_data", {"location": location + "/train.jsonl", "rows": 1}
@@ -207,7 +209,7 @@ def test_full_flow_through_mcp_tools(tmp_path: Path) -> None:
                 "pretty_name": "합성 QA 사본",
                 "description": "합성 자료",
             }
-            blocked = await call(client, "prepare_publication", arguments)
+            blocked = (await call(client, "prepare_publication", arguments))["result"]
             assert blocked["ready"] is False
             refused = await client.call_tool(
                 "publish_dataset", {"plan_id": blocked["plan_id"], "confirm": True}
@@ -216,21 +218,29 @@ def test_full_flow_through_mcp_tools(tmp_path: Path) -> None:
             error = parse_tool_error(refused.content[0].text)  # type: ignore[union-attr]
             assert error is not None and error["code"] == "PUBLICATION_BLOCKED"
 
-            ready = await call(
+            prepared = await call(
                 client, "prepare_publication", {**arguments, "rights_confirmed": True}
             )
+            ready = prepared["result"]
             unconfirmed = await client.call_tool("publish_dataset", {"plan_id": ready["plan_id"]})
             assert unconfirmed.is_error and uploader.repos == []
             published = await call(
                 client, "publish_dataset", {"plan_id": ready["plan_id"], "confirm": True}
             )
-            assert published["url"].endswith("tester/korean-qa-copy")
+            assert published["state"] == "succeeded"
+            assert published["result"]["url"].endswith("tester/korean-qa-copy")
             assert uploader.repos == ["tester/korean-qa-copy"]
 
             hidden = await client.call_tool("preview_data", {"location": "@mine/notes.csv"})
             assert hidden.is_error
             escaped = await client.call_tool("profile_data", {"location": "/etc/passwd"})
             assert escaped.is_error
+            too_big = await call(client, "download_dataset", {"ref": ref, "file_ids": ["nope"]})
+            assert too_big["state"] == "failed"
+            assert too_big["error"]["code"] == "INVALID_FILE_ID"
+            assert too_big["error"]["next_action"] is None or too_big["error"]["retryable"] is False
+            status = await call(client, "get_setup_status", {})
+            assert status["recent_jobs"][0]["kind"] == "download"
 
     asyncio.run(scenario())
 
@@ -245,7 +255,7 @@ def test_catalog_and_workbench_tools_can_be_served_together(
         async with Client(server) as client:
             names = {tool.name for tool in (await client.list_tools()).tools}
             assert {"search_datasets", "search_live", "assess_fit"} <= names
-            assert len(names) == 17
+            assert len(names) == 19
 
     asyncio.run(scenario())
     with pytest.raises(KODFCError, match="SERVER_NOT_CONFIGURED"):
@@ -363,3 +373,46 @@ def test_unexpected_exceptions_do_not_leak_details(tmp_path: Path) -> None:
             assert "secret" not in text and "hf_SECRET" not in text
 
     asyncio.run(scenario())
+
+
+def test_slow_download_returns_running_job_then_result(tmp_path: Path) -> None:
+    import threading
+
+    gate = threading.Event()
+    secrets = SecretStore(env={}, config_dir=tmp_path / "cfg")
+
+    def slow(request: HttpRequest) -> FakeResponse:
+        if urlsplit(request.url).path.endswith("/train.jsonl"):
+            gate.wait(10)
+        return _hf_handler(request)
+
+    providers = create_providers(secrets)
+    providers["huggingface"] = HuggingFaceProvider(
+        secrets, HttpClient(["huggingface.co"], opener=FakeOpener(slow))
+    )
+    workbench = Workbench(
+        WorkbenchConfig(workspace_root=tmp_path / "ws", capabilities=parse_capabilities("all")),
+        secrets=secrets,
+        providers=providers,
+    )
+    ref = "huggingface:synthetic/korean-qa"
+    running = workbench.start_download(ref, file_ids=["train.jsonl"], wait_seconds=0.1)
+    assert running["state"] == "running" and running["result"] is None
+    same = workbench.start_download(ref, file_ids=["train.jsonl"], wait_seconds=0)
+    assert same["job_id"] == running["job_id"]
+    gate.set()
+    done = workbench.get_job(running["job_id"], wait_seconds=10)
+    assert done["state"] == "succeeded" and done["result"]["file_count"] == 1
+    assert done["progress"]["bytes_received"] == len(ROWS)
+
+
+def test_publish_prechecks_happen_before_a_job_is_created(tmp_path: Path) -> None:
+    workbench = _workbench(tmp_path, uploader=RecordingUploader())
+    with pytest.raises(KODFCError, match="CONFIRMATION_REQUIRED"):
+        workbench.start_publish("0" * 16, confirm=False)
+    with pytest.raises(KODFCError, match="PLAN_NOT_FOUND"):
+        workbench.start_publish("0" * 16, confirm=True)
+    assert workbench.setup_status()["recent_jobs"] == []
+    no_download = _workbench(tmp_path, None)
+    with pytest.raises(KODFCError, match="CAPABILITY_DISABLED"):
+        no_download.start_download("huggingface:synthetic/korean-qa")

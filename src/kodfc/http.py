@@ -11,9 +11,12 @@ import hashlib
 import http.client
 import json
 import os
+import threading
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -27,6 +30,42 @@ MAX_REDIRECTS: Final[int] = 5
 _CHUNK_BYTES: Final[int] = 1024 * 1024
 _SENSITIVE_HEADERS: Final[frozenset[str]] = frozenset({"authorization", "apikey"})
 USER_AGENT: Final[str] = "kodfc (+https://github.com/PyTorchKorea)"
+
+
+class Activity:
+    """진행 중인 작업의 취소 신호와 받은 바이트 수. 작업 스레드와 조회 스레드가 함께 본다."""
+
+    def __init__(self) -> None:
+        self._cancelled = threading.Event()
+        self.bytes_received = 0
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancelled.is_set()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def check(self) -> None:
+        if self._cancelled.is_set():
+            raise KODFCError("JOB_CANCELLED: 사용자의 요청으로 작업을 취소했습니다.")
+
+    def add_bytes(self, count: int) -> None:
+        self.bytes_received += count
+
+
+_ACTIVITY: ContextVar[Activity | None] = ContextVar("kodfc_http_activity", default=None)
+
+
+@contextmanager
+def use_activity(activity: Activity) -> Iterator[None]:
+    """이 스레드의 HTTP 호출이 ``activity``에 진행 상황을 알리고 취소를 확인하게 한다."""
+
+    token = _ACTIVITY.set(activity)
+    try:
+        yield
+    finally:
+        _ACTIVITY.reset(token)
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +191,7 @@ class HttpClient:
     ) -> DownloadResult:
         """본문을 새 파일로 저장한다. 상한을 넘거나 실패하면 부분 파일을 지운다."""
 
+        activity = _ACTIVITY.get()
         response = self._open(_with_params(url, params), headers or {})
         digest = hashlib.sha256()
         written = 0
@@ -164,6 +204,9 @@ class HttpClient:
             try:
                 with os.fdopen(descriptor, "wb") as handle:
                     while chunk := response.read(_CHUNK_BYTES):
+                        if activity is not None:
+                            activity.check()
+                            activity.add_bytes(len(chunk))
                         written += len(chunk)
                         if written > max_bytes:
                             raise _too_large(max_bytes)
@@ -185,7 +228,10 @@ class HttpClient:
     def _open(self, url: str, headers: Mapping[str, str]) -> RawResponse:
         current = url
         current_headers = {"User-Agent": USER_AGENT, **headers}
+        activity = _ACTIVITY.get()
         for _ in range(MAX_REDIRECTS + 1):
+            if activity is not None:
+                activity.check()
             self._check_url(current)
             try:
                 response = self._opener(HttpRequest(current, current_headers, self._timeout))

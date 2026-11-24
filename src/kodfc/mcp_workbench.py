@@ -16,10 +16,10 @@ from pydantic import Field
 
 from kodfc.errors import KODFCError
 from kodfc.fit import DATA_ROLES, PRIORITIES, REQUIREMENT_KINDS
-from kodfc.mcp_contract import tool_error_text
+from kodfc.mcp_contract import error_payload, tool_error_text
 from kodfc.providers import PROVIDER_IDS
 from kodfc.publish import HF_LICENSES
-from kodfc.workbench import DEFAULT_LIVE_LIMIT, Workbench
+from kodfc.workbench import DEFAULT_LIVE_LIMIT, DEFAULT_WAIT_SECONDS, Workbench
 
 _READ_LOCAL = ToolAnnotations(
     read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
@@ -38,6 +38,9 @@ WORKBENCH_INSTRUCTIONS = (
     "워크벤치 도구 흐름: get_setup_status → search_live → get_live_dataset → assess_fit → "
     "list_dataset_files → download_dataset → profile_data/preview_data → (다시 assess_fit에 "
     "report_id) → prepare_publication → 사용자 동의 → publish_dataset. "
+    "download_dataset·profile_data·prepare_publication·publish_dataset은 작업으로 실행되어 "
+    "{job_id, state, result, error}를 돌려줍니다. state=succeeded면 result를 쓰고, running이면 "
+    "get_job(job_id, wait_seconds)로 기다립니다. "
     "규칙: (1) 인증키를 대화로 요청하거나 받지 않습니다. 없으면 사용자가 터미널에서 "
     "`kodfc auth set <제공처>`를 실행하도록 안내합니다. (2) 위치는 list_workspace가 돌려준 "
     "'downloads/…' 또는 '@루트/…'만 씁니다. 절대경로는 받지 않습니다. (3) 이용조건·승인 여부는 "
@@ -62,6 +65,17 @@ _REF = Annotated[
         max_length=200,
     ),
 ]
+_WAIT = Annotated[
+    float,
+    Field(
+        description=(
+            "끝나기를 기다릴 최대 초. 그 안에 끝나면 result가 함께 오고, 아니면 state=running과 "
+            "job_id가 오므로 get_job으로 이어서 확인"
+        ),
+        ge=0,
+        le=50,
+    ),
+]
 _LOCATION = Annotated[
     str,
     Field(
@@ -73,7 +87,7 @@ _LOCATION = Annotated[
 
 
 def register_workbench_tools(server: MCPServer[None], workbench: Workbench) -> None:
-    """워크벤치 도구 11개를 등록한다."""
+    """워크벤치 도구 13개를 등록한다."""
 
     @server.tool(
         name="get_setup_status",
@@ -161,9 +175,12 @@ def register_workbench_tools(server: MCPServer[None], workbench: Workbench) -> N
         options: Annotated[
             dict[str, str] | None, Field(description="제공처별 선택 인자(예: KOSIS periods)")
         ] = None,
+        wait_seconds: _WAIT = DEFAULT_WAIT_SECONDS,
     ) -> dict[str, Any]:
-        return _call(
-            lambda: workbench.download_dataset(ref, file_ids=file_ids or [], options=options)
+        return _job(
+            lambda: workbench.start_download(
+                ref, file_ids=file_ids or [], options=options, wait_seconds=wait_seconds
+            )
         )
 
     @server.tool(
@@ -205,13 +222,15 @@ def register_workbench_tools(server: MCPServer[None], workbench: Workbench) -> N
         include_label_values: Annotated[
             bool, Field(description="라벨 값을 원문으로 볼지(미리보기 허용 위치만)")
         ] = False,
+        wait_seconds: _WAIT = DEFAULT_WAIT_SECONDS,
     ) -> dict[str, Any]:
-        return _call(
-            lambda: workbench.profile_data(
+        return _job(
+            lambda: workbench.start_profile(
                 location,
                 label_column=label_column,
                 sample_size=sample_size,
                 include_label_values=include_label_values,
+                wait_seconds=wait_seconds,
             )
         )
 
@@ -298,10 +317,12 @@ def register_workbench_tools(server: MCPServer[None], workbench: Workbench) -> N
         pii_acknowledged: Annotated[
             bool, Field(description="개인정보 검사 결과를 사용자가 확인했는지")
         ] = False,
+        wait_seconds: _WAIT = DEFAULT_WAIT_SECONDS,
     ) -> dict[str, Any]:
-        return _call(
-            lambda: workbench.prepare_publication(
+        return _job(
+            lambda: workbench.start_prepare_publication(
                 location,
+                wait_seconds=wait_seconds,
                 repo_id=repo_id,
                 license_id=license,
                 pretty_name=pretty_name,
@@ -327,8 +348,65 @@ def register_workbench_tools(server: MCPServer[None], workbench: Workbench) -> N
     def publish_dataset(
         plan_id: Annotated[str, Field(description="prepare_publication의 plan_id", max_length=16)],
         confirm: Annotated[bool, Field(description="사용자가 동의했을 때만 true")] = False,
+        wait_seconds: _WAIT = DEFAULT_WAIT_SECONDS,
     ) -> dict[str, Any]:
-        return _call(lambda: workbench.publish_dataset(plan_id, confirm=confirm))
+        return _job(
+            lambda: workbench.start_publish(plan_id, confirm=confirm, wait_seconds=wait_seconds)
+        )
+
+    @server.tool(
+        name="get_job",
+        description=(
+            "작업 상태를 확인합니다. download_dataset·profile_data·prepare_publication·"
+            "publish_dataset이 state=running을 돌려줬을 때 그 job_id로 호출하세요. wait_seconds를 "
+            "주면 끝날 때까지 그만큼 기다립니다. state가 "
+            "succeeded면 result에 결과가 있고, failed면 "
+            "error의 next_action을 따릅니다."
+        ),
+        annotations=_READ_LOCAL,
+        structured_output=True,
+    )
+    def get_job(
+        job_id: Annotated[
+            str, Field(description="작업을 시작한 도구가 돌려준 job_id", max_length=16)
+        ],
+        wait_seconds: _WAIT = 0,
+    ) -> dict[str, Any]:
+        return _job(lambda: workbench.get_job(job_id, wait_seconds=wait_seconds))
+
+    @server.tool(
+        name="cancel_job",
+        description=(
+            "실행 중인 작업의 취소를 요청합니다. 내려받기는 곧 멈추고 받은 조각은 남기지 않습니다. "
+            "프로파일과 업로드는 중간에 멈출 수 없어 끝까지 실행됩니다."
+        ),
+        annotations=_WRITE_LOCAL,
+        structured_output=True,
+    )
+    def cancel_job(
+        job_id: Annotated[str, Field(description="취소할 작업의 job_id", max_length=16)],
+    ) -> dict[str, Any]:
+        return _job(lambda: workbench.cancel_job(job_id))
+
+
+def _job(operation: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """작업 상태에 다음 행동을 붙인다. 실패한 작업의 오류는 도구 오류와 같은 모양으로 낸다."""
+
+    job = dict(_call(operation))
+    error = job.get("error")
+    if isinstance(error, dict):
+        job["error"] = error_payload(KODFCError(f"{error.get('code')}: {error.get('message')}"))
+    state = job.get("state")
+    if state == "running":
+        job["next_action"] = (
+            f"아직 실행 중입니다. get_job(job_id='{job.get('job_id')}', wait_seconds=30)으로 "
+            "확인하세요. 같은 작업을 다시 시작하지 마세요."
+        )
+    elif state == "interrupted":
+        job["next_action"] = "서버가 작업 중에 종료됐습니다. 작업을 다시 시작하세요."
+    else:
+        job["next_action"] = None
+    return job
 
 
 def _call[T](operation: Callable[[], T]) -> T:

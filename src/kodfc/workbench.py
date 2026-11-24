@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from kodfc import analysis, publish
 from kodfc.catalog_backend import CatalogBackend
 from kodfc.errors import KODFCError
 from kodfc.fit import assess_fit
+from kodfc.jobs import JobManager
 from kodfc.providers import PROVIDER_IDS, Provider, create_providers, split_ref
 from kodfc.secrets import SecretStore
 from kodfc.workspace import DEFAULT_MAX_DOWNLOAD_BYTES, DataRoot, Workspace
@@ -30,6 +32,9 @@ DEFAULT_LIVE_LIMIT: Final[int] = 10
 _MAX_FILE_IDS: Final[int] = 200
 _MAX_LISTED_PROVIDER_FILES: Final[int] = 150
 _MAX_METADATA_CHARS: Final[int] = 6_000
+DEFAULT_WAIT_SECONDS: Final[float] = 20.0
+JOBS_DIR: Final[str] = "jobs"
+_STALE_STAGING_SECONDS: Final[float] = 6 * 3600
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +94,7 @@ class Workbench:
             {root.name: root for root in config.data_roots},
             protected_dirs=(self._secrets.path.parent,),
         )
+        self._jobs = JobManager(self._workspace.subdir(JOBS_DIR))
 
     @property
     def workspace(self) -> Workspace:
@@ -122,6 +128,7 @@ class Workbench:
             "max_download_bytes": self._config.max_download_bytes,
             "workspace": self._workspace.overview(),
             "catalog_available": self._catalog is not None,
+            "recent_jobs": self._jobs.recent(),
             "note": (
                 "인증키는 대화에 입력받지 않습니다. 사용자가 터미널에서 set_key_command를 "
                 "실행하거나 환경변수로 설정합니다. 꺼진 권한은 서버 시작 인자 --enable로만 켭니다."
@@ -224,6 +231,7 @@ class Workbench:
         dataset = provider.get(dataset_id)
         directory, location = self._workspace.download_dir(provider.provider_id, dataset_id)
         # 임시 폴더에 다 받은 뒤 옮긴다. 중간에 실패하면 받은 조각을 남기지 않는다.
+        _remove_stale_staging(directory)
         staging = directory / f".incoming-{uuid.uuid4().hex}"
         try:
             staging.mkdir(mode=0o700)
@@ -348,6 +356,87 @@ class Workbench:
             uploader=self._uploader,
         )
 
+    # --- 오래 걸릴 수 있는 일은 작업으로 실행한다 -------------------------------------------
+
+    def start_download(
+        self,
+        ref: str,
+        *,
+        file_ids: Sequence[str] = (),
+        options: Mapping[str, str] | None = None,
+        wait_seconds: float = DEFAULT_WAIT_SECONDS,
+    ) -> dict[str, Any]:
+        self._require("download")
+        self._split(ref)
+        ids = list(file_ids)
+        job = self._jobs.submit(
+            "download",
+            {"ref": ref, "file_ids": ids[:20], "file_id_count": len(ids)},
+            lambda: self.download_dataset(ref, file_ids=ids, options=options),
+            dedupe_key=f"download:{ref}",
+        )
+        return self._jobs.get(job.job_id, wait_seconds=wait_seconds)
+
+    def start_profile(
+        self,
+        location: str,
+        *,
+        label_column: str | None = None,
+        sample_size: int = 1_000,
+        include_label_values: bool = False,
+        wait_seconds: float = DEFAULT_WAIT_SECONDS,
+    ) -> dict[str, Any]:
+        self._workspace.resolve(location)
+        job = self._jobs.submit(
+            "profile",
+            {"location": location},
+            lambda: self.profile_data(
+                location,
+                label_column=label_column,
+                sample_size=sample_size,
+                include_label_values=include_label_values,
+            ),
+            dedupe_key=f"profile:{location}:{label_column}:{sample_size}:{include_label_values}",
+        )
+        return self._jobs.get(job.job_id, wait_seconds=wait_seconds)
+
+    def start_prepare_publication(
+        self, location: str, *, wait_seconds: float = DEFAULT_WAIT_SECONDS, **arguments: Any
+    ) -> dict[str, Any]:
+        self._workspace.resolve(location)
+        job = self._jobs.submit(
+            "prepare_publication",
+            {"location": location, "repo_id": arguments.get("repo_id")},
+            lambda: self.prepare_publication(location, **arguments),
+        )
+        return self._jobs.get(job.job_id, wait_seconds=wait_seconds)
+
+    def start_publish(
+        self, plan_id: str, *, confirm: bool, wait_seconds: float = DEFAULT_WAIT_SECONDS
+    ) -> dict[str, Any]:
+        # 권한·동의·토큰·계획 상태는 작업을 만들기 전에 확인해 바로 알린다.
+        self._require("publish")
+        if confirm is not True:
+            raise KODFCError(
+                "CONFIRMATION_REQUIRED: 사용자가 계획을 확인하고 동의한 뒤 confirm=true로 "
+                "호출해야 합니다."
+            )
+        self._secrets.require("huggingface")
+        publish.check_plan(self._workspace, plan_id)
+        job = self._jobs.submit(
+            "publish",
+            {"plan_id": plan_id},
+            lambda: self.publish_dataset(plan_id, confirm=True),
+            dedupe_key=f"publish:{plan_id}",
+        )
+        return self._jobs.get(job.job_id, wait_seconds=wait_seconds)
+
+    def get_job(self, job_id: str, *, wait_seconds: float = 0.0) -> dict[str, Any]:
+        return self._jobs.get(job_id, wait_seconds=wait_seconds)
+
+    def cancel_job(self, job_id: str) -> dict[str, Any]:
+        return self._jobs.cancel(job_id)
+
     def _split(self, ref: str) -> tuple[Provider, str]:
         provider_id, dataset_id = split_ref(ref)
         return self._providers[provider_id], dataset_id
@@ -360,3 +449,19 @@ class Workbench:
                 f"--enable 에 {capability}를 넣어 "
                 "다시 시작해야 합니다. 다른 방법으로 우회하지 마세요."
             )
+
+
+def _remove_stale_staging(directory: Path) -> None:
+    """끝나지 못한 이전 내려받기의 임시 폴더를 지운다(서버가 중간에 종료된 경우)."""
+
+    try:
+        candidates = [item for item in directory.iterdir() if item.name.startswith(".incoming-")]
+    except OSError:
+        return
+    cutoff = time.time() - _STALE_STAGING_SECONDS
+    for item in candidates:
+        try:
+            if item.is_dir() and not item.is_symlink() and item.stat().st_mtime < cutoff:
+                shutil.rmtree(item, ignore_errors=True)
+        except OSError:
+            continue

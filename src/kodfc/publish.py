@@ -323,6 +323,16 @@ def publish(
     }
 
 
+def check_plan(workspace: Workspace, plan_id: str) -> None:
+    """올리기 전에 계획이 있고 막는 항목이 없는지 확인한다."""
+
+    if _read_plan(workspace, plan_id)["blocking"]:
+        raise KODFCError(
+            "PUBLICATION_BLOCKED: 계획에 해결되지 않은 항목이 있습니다. prepare_publication 결과의 "
+            "blocking을 해결하고 다시 준비하세요."
+        )
+
+
 def _collect_files(target: Path) -> list[tuple[Path, str, int, str]]:
     try:
         if target.is_file():
