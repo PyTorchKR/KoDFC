@@ -35,6 +35,7 @@ from kodfc.program.roadmap_plan import (
 )
 from kodfc.timestamps import instant_follows_date, parse_rfc3339
 from kodfc.validation import (
+    MAX_CARD_BYTES,
     MAX_PROFILE_REPORT_BYTES,
     MAX_PYTORCH_RUN_REPORT_BYTES,
     parse_and_validate_profile_content,
@@ -105,6 +106,10 @@ class ExecutionEvidenceReport:
     final_profile_cards: FinalGoalIntersection
     final_large_profile_executions: FinalGoalIntersection
     final_pytorch_cpu_examples: FinalGoalIntersection
+    profile_source_commits: tuple[tuple[str, str], ...]
+    profile_repository_urls: tuple[tuple[str, str], ...]
+    large_profile_source_commits: tuple[tuple[str, str], ...]
+    large_profile_repository_urls: tuple[tuple[str, str], ...]
     pytorch_source_commits: tuple[tuple[str, str], ...]
     pytorch_repository_urls: tuple[tuple[str, str], ...]
 
@@ -120,6 +125,10 @@ class ExecutionEvidenceReport:
                 "large_profile_executions": self.final_large_profile_executions.as_dict(),
                 "pytorch_cpu_examples": self.final_pytorch_cpu_examples.as_dict(),
             },
+            "profile_source_commits": dict(self.profile_source_commits),
+            "profile_repository_urls": dict(self.profile_repository_urls),
+            "large_profile_source_commits": dict(self.large_profile_source_commits),
+            "large_profile_repository_urls": dict(self.large_profile_repository_urls),
             "pytorch_source_commits": dict(self.pytorch_source_commits),
             "pytorch_repository_urls": dict(self.pytorch_repository_urls),
         }
@@ -137,9 +146,22 @@ class _ProfileInspection:
     same_input: bool = False
     same_aggregate: bool = False
     card_linked: bool = False
+    repository_linked: bool = False
+    git_commit_exists: bool = False
+    commit_report_digests_match: bool = False
+    commit_card_digest_matches: bool = False
     resource_usage_recorded: bool = False
     large_input: bool = False
     resource_usage_within_limits: bool = False
+    source_commit_sha: str | None = None
+    repository_url: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ProfileAssessment:
+    decision: AcceptanceDecision
+    source_commit_sha: str | None
+    repository_url: str | None
 
 
 @dataclass(slots=True)
@@ -173,6 +195,27 @@ class _PytorchAssessment:
     repository_url: str | None
 
 
+def _accepted_source_values(
+    assessments: Sequence[_ProfileAssessment],
+    *,
+    attribute: Literal["source_commit_sha", "repository_url"],
+) -> tuple[tuple[str, str], ...]:
+    """Return accepted profile source attestations in deterministic order."""
+
+    values: list[tuple[str, str]] = []
+    for assessment in assessments:
+        if not assessment.decision.accepted:
+            continue
+        value = (
+            assessment.source_commit_sha
+            if attribute == "source_commit_sha"
+            else assessment.repository_url
+        )
+        if value is not None:
+            values.append((assessment.decision.item_id, value))
+    return tuple(sorted(values))
+
+
 def audit_execution_evidence(
     cards: Sequence[AuditableCard],
     *,
@@ -193,23 +236,25 @@ def audit_execution_evidence(
     )
     fitness_ids = tuple(decision.item_id for decision in fitness_cards.accepted)
 
-    profile_decisions = tuple(
+    profile_assessments = tuple(
         _assess_profile_execution(
             dataset_id,
             card=card_index.get(dataset_id),
             records=records,
             static_accepted=dataset_id in profile_static_ids,
             read_text=read_text,
+            git_evidence=git_evidence,
         )
         for dataset_id in records.dataset_ids_for_scope("profile_execution")
     )
-    large_profile_decisions = tuple(
+    large_profile_assessments = tuple(
         _assess_profile_execution(
             dataset_id,
             card=card_index.get(dataset_id),
             records=records,
             static_accepted=dataset_id in profile_static_ids,
             read_text=read_text,
+            git_evidence=git_evidence,
             record_scope="large_profile_execution",
             require_large=True,
         )
@@ -226,10 +271,30 @@ def audit_execution_evidence(
         )
         for dataset_id in records.dataset_ids_for_scope("pytorch_execution")
     )
-    profile_report = AcceptanceCategoryReport.from_decisions(profile_decisions)
-    large_profile_report = AcceptanceCategoryReport.from_decisions(large_profile_decisions)
+    profile_report = AcceptanceCategoryReport.from_decisions(
+        tuple(assessment.decision for assessment in profile_assessments)
+    )
+    large_profile_report = AcceptanceCategoryReport.from_decisions(
+        tuple(assessment.decision for assessment in large_profile_assessments)
+    )
     pytorch_report = AcceptanceCategoryReport.from_decisions(
         tuple(assessment.decision for assessment in pytorch_assessments)
+    )
+    profile_source_commits = _accepted_source_values(
+        profile_assessments,
+        attribute="source_commit_sha",
+    )
+    profile_repository_urls = _accepted_source_values(
+        profile_assessments,
+        attribute="repository_url",
+    )
+    large_profile_source_commits = _accepted_source_values(
+        large_profile_assessments,
+        attribute="source_commit_sha",
+    )
+    large_profile_repository_urls = _accepted_source_values(
+        large_profile_assessments,
+        attribute="repository_url",
     )
     pytorch_source_commits = tuple(
         sorted(
@@ -266,6 +331,10 @@ def audit_execution_evidence(
         profile_execution=profile_report,
         large_profile_execution=large_profile_report,
         pytorch_execution=pytorch_report,
+        profile_source_commits=profile_source_commits,
+        profile_repository_urls=profile_repository_urls,
+        large_profile_source_commits=large_profile_source_commits,
+        large_profile_repository_urls=large_profile_repository_urls,
         pytorch_source_commits=pytorch_source_commits,
         pytorch_repository_urls=pytorch_repository_urls,
         final_profile_cards=FinalGoalIntersection(
@@ -314,9 +383,10 @@ def _assess_profile_execution(
     records: AcceptanceRecordRegistry,
     static_accepted: bool,
     read_text: ArtifactTextReader,
+    git_evidence: LocalGitEvidence,
     record_scope: ProfileExecutionScope = "profile_execution",
     require_large: bool = False,
-) -> AcceptanceDecision:
+) -> _ProfileAssessment:
     inspection = _ProfileInspection()
 
     def verify(record: Mapping[str, Any]) -> Sequence[str]:
@@ -325,6 +395,7 @@ def _assess_profile_execution(
             card=card,
             inspection=inspection,
             read_text=read_text,
+            git_evidence=git_evidence,
             require_large=require_large,
         )
 
@@ -401,6 +472,30 @@ def _assess_profile_execution(
             "두 실행 보고서 모두가 현재 카드의 local_profile 근거에 연결되지 않았습니다.",
         ),
         _boolean_check(
+            "PROFILE_EXECUTION_REPOSITORY_LINK",
+            inspection.repository_linked,
+            "실행 승인 PR이 선언된 repository에 연결됩니다.",
+            "실행 승인 PR이 선언된 repository에 연결되지 않습니다.",
+        ),
+        _boolean_check(
+            "PROFILE_EXECUTION_GIT_COMMIT",
+            inspection.git_commit_exists,
+            "source commit이 실제 로컬 Git commit object입니다.",
+            "source commit을 실제 로컬 Git commit object로 확인할 수 없습니다.",
+        ),
+        _boolean_check(
+            "PROFILE_EXECUTION_COMMIT_REPORT_DIGESTS",
+            inspection.commit_report_digests_match,
+            "두 보고서 SHA-256이 source commit의 Git blob과 일치합니다.",
+            "보고서가 source commit에 없거나 Git blob SHA-256이 현재 보고서와 다릅니다.",
+        ),
+        _boolean_check(
+            "PROFILE_EXECUTION_COMMIT_CARD_DIGEST",
+            inspection.commit_card_digest_matches,
+            "현재 Fitness Card가 source commit의 Git blob과 정확히 일치합니다.",
+            "Fitness Card가 source commit에 없거나 현재 내용과 Git blob이 다릅니다.",
+        ),
+        _boolean_check(
             "PROFILE_EXECUTION_RESOURCE_USAGE",
             inspection.resource_usage_recorded,
             "두 run의 duration·peak memory·temporary disk 사용량이 기록되어 있습니다.",
@@ -428,7 +523,12 @@ def _assess_profile_execution(
                 "하나 이상의 run이 시간·memory·temporary disk 한도를 초과했습니다.",
             ),
         )
-    return AcceptanceDecision(item_id=dataset_id, checks=checks)
+    decision = AcceptanceDecision(item_id=dataset_id, checks=checks)
+    return _ProfileAssessment(
+        decision=decision,
+        source_commit_sha=inspection.source_commit_sha if decision.accepted else None,
+        repository_url=inspection.repository_url if decision.accepted else None,
+    )
 
 
 def _inspect_profile_record(
@@ -437,12 +537,30 @@ def _inspect_profile_record(
     card: AuditableCard | None,
     inspection: _ProfileInspection,
     read_text: ArtifactTextReader,
+    git_evidence: LocalGitEvidence,
     require_large: bool,
 ) -> tuple[str, ...]:
     dataset_id = cast(str, record["dataset_id"])
     assertions = cast(Mapping[str, Any], record["assertions"])
     runs = cast(Sequence[Mapping[str, Any]], assertions["runs"])
     reviewed_at = date.fromisoformat(cast(str, assertions["reviewed_at"]))
+    source_commit_sha = cast(str, assertions["source_commit_sha"])
+    declared_repository_url = canonical_repository_reference(assertions.get("repository_url"))
+    provenance = cast(Mapping[str, Any], record["provenance"])
+    provenance_evidence = cast(Mapping[str, Any], provenance["evidence"])
+    approval_reference = provenance_evidence.get("reference")
+    inspection.repository_linked = (
+        declared_repository_url is not None
+        and is_pull_request_reference(approval_reference)
+        and reference_matches_repository(
+            approval_reference,
+            declared_repository_url,
+            kind="pull_request",
+        )
+    )
+    inspection.repository_url = declared_repository_url if inspection.repository_linked else None
+    inspection.source_commit_sha = source_commit_sha
+    inspection.git_commit_exists = git_evidence.commit_exists(source_commit_sha)
     run_instants = tuple(_utc_instant(run.get("executed_at")) for run in runs)
     inspection.two_runs = (
         len(runs) == 2
@@ -569,6 +687,35 @@ def _inspect_profile_record(
     run_paths = {cast(str, run["report_path"]) for run in runs}
     inspection.card_linked = len(run_paths) == 2 and run_paths.issubset(card_uris)
 
+    if inspection.git_commit_exists:
+        inspection.commit_report_digests_match = all(
+            git_evidence.blob_sha256(
+                source_commit_sha,
+                cast(str, run["report_path"]),
+                max_bytes=MAX_PROFILE_REPORT_BYTES,
+            )
+            == cast(str, run["report_sha256"])
+            for run in runs
+        )
+        if card is not None:
+            card_snapshot = _read_stable_snapshot(
+                read_text,
+                card.card_path_parts,
+                MAX_CARD_BYTES,
+            )
+            card_path = PurePosixPath(*card.card_path_parts).as_posix()
+            inspection.commit_card_digest_matches = (
+                card_snapshot is not None
+                and card_snapshot.identity == card.snapshot_identity
+                and card_snapshot.state == card.snapshot_state
+                and git_evidence.blob_sha256(
+                    source_commit_sha,
+                    card_path,
+                    max_bytes=MAX_CARD_BYTES,
+                )
+                == _sha256(card_snapshot.content)
+            )
+
     issues: list[str] = []
     if not inspection.distinct_files:
         issues.append("profile run report 두 경로가 서로 다른 파일 inode를 가리키지 않습니다.")
@@ -589,6 +736,14 @@ def _inspect_profile_record(
             "profile run report 두 건 모두가 현재 카드의 서로 다른 local_profile "
             "evidence에 연결되지 않았습니다."
         )
+    if not inspection.repository_linked:
+        issues.append("profile 실행 승인 PR이 선언된 repository에 연결되지 않습니다.")
+    if not inspection.git_commit_exists:
+        issues.append("source commit을 실제 로컬 Git commit object로 확인할 수 없습니다.")
+    if not inspection.commit_report_digests_match:
+        issues.append("profile report가 source commit의 Git blob과 일치하지 않습니다.")
+    if not inspection.commit_card_digest_matches:
+        issues.append("현재 Fitness Card가 source commit의 Git blob과 일치하지 않습니다.")
     if not inspection.resource_usage_recorded:
         issues.append("profile run 두 건 모두에 구조화된 resource_usage가 기록되지 않았습니다.")
     if require_large and not inspection.large_input:

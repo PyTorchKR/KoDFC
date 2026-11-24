@@ -317,6 +317,8 @@
 - 동일 입력 profile 2회 실행의 명령·환경·fingerprint·보고서/집계 SHA-256 재현성 audit
 - profile 실행 명령의 단일 canonical 생성, 두 보고서의 서로 다른 inode·동일 실행 context와
   카드 evidence 2건 연결 검증
+- profile·대규모 profile 실행의 repository/source commit 선언, 승인 PR repository 일치,
+  두 보고서와 현재 Fitness Card의 정확한 Git blob 결속 및 최신 manifest·원격 CI 교차 검증
 - 모든 profile run의 구조화된 자원 사용량과 1 GiB/100만 레코드 규모·1시간/8 GiB 상한을
   검증하는 별도 `large_profile_execution` 목표 1건 교집합
 - 원본·절대경로·hostname·환경 변수·stdout을 금지하는 `pytorch-run-report` 스키마와 validator

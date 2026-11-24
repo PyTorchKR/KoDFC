@@ -188,6 +188,10 @@ uv run kodfc card init \
 저장소 acceptance에 profile 실행을 제출할 때 각 run은 외부 실행 계측으로 확인한
 `duration_seconds`, `peak_memory_bytes`, `temporary_disk_bytes`를 `resource_usage`에
 기록해야 합니다. 프로파일 보고서 자체가 이 값을 자동 생성하거나 추정하지 않습니다.
+assertions의 `source_commit_sha`에는 두 보고서와 현재 Fitness Card가 모두 추적된 실제 Git
+commit을 기록하고, `repository_url`에는 승인 pull request와 같은 repository를 기록합니다.
+commit 이후 보고서나 카드를 바꾸면 기존 실행 승인은 재사용할 수 없습니다. 최종 로드맵
+수량은 이 commit·repository가 최신 월별 manifest 및 원격 CI matrix와 같을 때만 증가합니다.
 
 10월 규모 목표는 같은 입력·설정의 보고서 두 건을 별도 `large_profile_execution` scope로
 검토합니다. 각 실제 보고서가 1 GiB 이상 또는 100만 레코드 이상이고, 각 run이 3600초,

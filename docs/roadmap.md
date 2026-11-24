@@ -235,6 +235,9 @@ schema-valid인지, symlink·경로 이탈이 없는지, 같은 보고서를 여
 - 1 GiB 이상 또는 100만 레코드 이상의 입력 한 건을 60분, 메모리 8 GiB, 임시 디스크 8 GiB
   예산 안에서 분석하고 명령·환경·자원 사용량을 기록. 같은 입력·설정의 독립 실행 두 건을 남기며,
   일반 실제 profile 카드 3건과 합산하지 않음
+- 일반·대규모 profile acceptance 모두 두 보고서와 현재 Fitness Card가 추적된 source commit,
+  같은 repository의 승인 PR을 요구하며, 최신 manifest·원격 CI commit과 일치할 때만 월별 수량에
+  반영
 - 낮춘 제한을 넘는 입력이 원문 노출 없이 거부되는지 별도 테스트로 검증
 - 경로 이탈, symlink, 파일·바이트·레코드 제한, no-clobber 테스트 통과
 - 문서만 받은 독립 사용자가 새 환경에서 collect → validate → profile → card 흐름을 재현

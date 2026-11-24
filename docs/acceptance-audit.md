@@ -94,7 +94,8 @@ Fitness Card 검토 예시는 다음과 같습니다.
 ```
 
 실행 scope의 전체 형식은 길이가 크므로 예시 레코드를 golden ledger에 넣지 않습니다.
-`profile_execution.assertions.runs`에는 정확히 두 run의 `report_path`, `report_sha256`,
+`profile_execution.assertions`에는 canonical `repository_url`, 실제 local Git object인
+`source_commit_sha`와 정확히 두 run을 기록합니다. 각 run에는 `report_path`, `report_sha256`,
 `executed_at`, 안전한 `kodfc profile` 명령, 실행환경, `input_fingerprint`, 집계 결과의
 `aggregate_sha256`과 `resource_usage`를 기록합니다. `large_profile_execution`도 같은 run
 형식을 사용하지만 일반 profile 목표와 별도 scope로 승인합니다.
@@ -168,12 +169,20 @@ Profile 실행 레코드는 두 JSON 보고서를 `reports/profiles/<dataset-id>
 - 두 보고서의 입력 fingerprint가 같고 실행 메타데이터를 제외한 모든 집계 결과가 같음
 - ledger의 `aggregate_sha256`이 실제 정규 JSON 집계 SHA-256과 같음
 - 공개 해시 모드이며 두 보고서 모두 현재 카드의 서로 다른 `local_profile` evidence에 연결됨
+- `source_commit_sha`가 실제 local Git commit object이고, 두 보고서와 현재 Fitness Card의
+  정확한 경로·바이트 SHA-256이 그 commit의 Git blob과 일치함
+- 승인 PR의 origin·repository 경로가 canonical `repository_url`과 같음
 - 각 run에 `duration_seconds`, `peak_memory_bytes`, `temporary_disk_bytes`가 구조화되어 기록됨
 
 `report_sha256`은 저장된 UTF-8 파일 바이트의 SHA-256입니다. `aggregate_sha256`은 보고서에서
 `schema_version`, `tool_version`, `dataset_id`, `execution_environment`, `input_fingerprint`,
 `input_path`, `reproduction_command`를 제외하고, 나머지 객체를 key 정렬·공백 없는 UTF-8
 JSON으로 직렬화한 바이트의 SHA-256입니다. 두 값 모두 `sha256:<64 lowercase hex>` 형식입니다.
+보고서나 카드가 source commit에 추적되지 않았거나 commit 이후 바뀌었으면 현재 파일의
+ledger SHA-256이 맞더라도 실행 acceptance에서 제외합니다. `repository_url`과
+`source_commit_sha`는 월별 최신 manifest 및 원격 CI matrix와 다시 교차하므로, 다른 저장소나
+과거 commit에서 승인한 profile은 로드맵 `local_profiles`·최종 profile·대규모 profile 수량에
+포함되지 않습니다.
 
 `large_profile_execution`은 위 조건을 모두 재사용하되 일반 `profile_execution` 수량과
 분리합니다. 두 실제 보고서가 각각 `total_size_bytes >= 1,073,741,824` 또는

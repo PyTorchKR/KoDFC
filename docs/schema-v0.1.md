@@ -145,8 +145,9 @@ KODFC 검토 범위를 나타냅니다.
 - `catalog` assertions는 승격 `status`, 공식 출처 URL, 확인일과 사람 reviewer를 요구합니다.
 - `fitness_card` assertions는 검토 `status`, 카드에 기록된 사람 reviewer와 검토일을
   요구합니다.
-- `profile_execution` assertions는 동일 입력으로 만든 두 profile run의 메타데이터와
-  보고서·집계 SHA-256 및 실행 시간·peak memory·temporary disk 사용량을 요구합니다.
+- `profile_execution` assertions는 canonical repository URL, 실제 source commit과 동일 입력으로
+  만든 두 profile run의 메타데이터, 보고서·집계 SHA-256 및 실행 시간·peak memory·temporary
+  disk 사용량을 요구합니다.
 - `large_profile_execution` assertions는 같은 run 형식에 실제 보고서 규모와 자원 상한을
   추가 적용하며 일반 profile 목표와 별도로 집계합니다.
 - `pytorch_execution` assertions는 합성 fixture와 승인 데이터 CPU run 보고서의 상대경로,
@@ -453,3 +454,12 @@ scope가 추가됩니다. 이전 실험 레코드는 측정값을 추정해 채�
 근거에서 다시 작성해야 합니다. 대규모 판정은 각 실제 보고서가 1 GiB 이상이거나 100만
 레코드 이상이고, 각 run이 1시간·8 GiB peak memory·8 GiB temporary disk 이내일 때만
 통과합니다.
+
+2026-08-01 source attestation 호환성 변경으로 `profile_execution`과
+`large_profile_execution` assertions에는 `repository_url`과 40자 lowercase
+`source_commit_sha`가 필수입니다. repository audit는 commit object 존재 여부뿐 아니라 두
+profile report와 현재 Fitness Card가 그 commit의 같은 경로 Git blob과 정확히 일치하는지
+확인합니다. 승인 pull request도 선언 repository와 같은 origin·경로여야 합니다. 이전 실험
+레코드에는 이 값을 추정해서 채우지 말고, 보존된 보고서·카드·Git review를 다시 확인해 새
+레코드를 작성해야 합니다. 이 변경은 `catalog`·`fitness_card` 레코드 및 profile-report 문서
+스키마에는 영향을 주지 않습니다.
