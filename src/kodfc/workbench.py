@@ -336,11 +336,16 @@ class Workbench:
         if report_id is not None:
             saved = analysis.load_report(self._workspace, report_id)
             profile, profile_location = saved["report"], str(saved.get("location"))
-            if is_live and not profile_location.startswith("@"):
+            if not profile_location.startswith("@"):
                 # 내려받은 자료의 프로파일은 그 데이터셋의 것이어야 한다. 사용자가 따로 확보해
                 # 데이터 루트에 둔 자료(@…)는 사용자가 대응을 정한 것으로 보고 받아들인다.
-                provider, dataset_id = self._split(dataset_ref)
-                expected = self._workspace.download_location(provider.provider_id, dataset_id)
+                expected = self._download_location_of(dataset_ref, dataset, is_live=is_live)
+                if expected is None:
+                    raise KODFCError(
+                        "REPORT_MISMATCH: 이 카탈로그 항목은 받은 위치와 대응시킬 수 없어 받은 "
+                        "자료의 프로파일을 근거로 쓸 수 없습니다. 받은 자료라면 그 자료의 "
+                        "'제공처:ID' 참조로 검토하세요."
+                    )
                 if not (
                     profile_location == expected or profile_location.startswith(expected + "/")
                 ):
@@ -525,6 +530,23 @@ class Workbench:
     def _split(self, ref: str) -> tuple[Provider, str]:
         provider_id, dataset_id = split_ref(ref)
         return self._providers[provider_id], dataset_id
+
+    def _download_location_of(self, dataset_ref: str, dataset: Any, *, is_live: bool) -> str | None:
+        """그 데이터셋을 받았다면 놓였을 위치. 카탈로그 항목은 출처 ID로 대응시킨다.
+
+        카탈로그 항목의 출처가 워크벤치 제공처가 아니거나 원 식별자가 없으면 ``None``이다.
+        """
+
+        if is_live:
+            provider, dataset_id = self._split(dataset_ref)
+            return self._workspace.download_location(provider.provider_id, dataset_id)
+        source = dataset.get("source") if isinstance(dataset, Mapping) else None
+        if not isinstance(source, Mapping):
+            return None
+        source_id, native_id = source.get("id"), source.get("source_dataset_id")
+        if source_id not in self._providers or not isinstance(native_id, str) or not native_id:
+            return None
+        return self._workspace.download_location(str(source_id), native_id)
 
     def _require(self, capability: str) -> None:
         if capability not in self.capabilities:

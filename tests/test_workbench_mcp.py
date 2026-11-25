@@ -342,6 +342,64 @@ def test_profile_of_other_data_cannot_back_a_live_dataset(tmp_path: Path) -> Non
     assert not (tmp_path / "ws" / "downloads" / "huggingface").exists()
 
 
+class _OneEntryCatalog:
+    """카탈로그 항목 하나만 돌려주는 합성 백엔드."""
+
+    def __init__(self, entries: dict[str, dict[str, Any]]) -> None:
+        self._entries = entries
+
+    def get_dataset(self, dataset_id: str) -> dict[str, Any]:
+        return self._entries[dataset_id]
+
+
+def _catalog_entry(dataset_id: str, source_id: str, native_id: str | None) -> dict[str, Any]:
+    return {
+        "dataset_id": dataset_id,
+        "name": {"ko": "합성 항목"},
+        "source": {"id": source_id, "source_dataset_id": native_id},
+        "modalities": ["text"],
+        "languages": ["ko"],
+        "access": {"type": "approval_required", "basis": "provider_declared"},
+        "license": {"commercial_use": "unknown", "redistribution": "unknown"},
+    }
+
+
+def test_profile_of_other_data_cannot_back_a_catalog_dataset(tmp_path: Path) -> None:
+    base = _workbench(tmp_path)
+    workbench = Workbench(
+        base._config,
+        secrets=base._secrets,
+        providers=base._providers,
+        catalog=_OneEntryCatalog(  # type: ignore[arg-type]
+            {
+                "aihub-71565": _catalog_entry("aihub-71565", "aihub", "71565"),
+                "community-x": _catalog_entry("community-x", "community", "X-1"),
+            }
+        ),
+    )
+    spec = {"goal": "g", "requirements": [{"kind": "min_records", "value": 1}]}
+    own_dir, own = workbench.workspace.download_dir("aihub", "71565")
+    (own_dir / "a.csv").write_text("a\n1\n", "utf-8")
+    other_dir, other = workbench.workspace.download_dir("huggingface", "fake/other")
+    (other_dir / "b.csv").write_text("b\n1\n2\n", "utf-8")
+    own_report = workbench.profile_data(own)["report_id"]
+    other_report = workbench.profile_data(other)["report_id"]
+    root_report = workbench.profile_data("@mine/notes.csv")["report_id"]
+
+    # 카탈로그 항목의 출처 ID로 받은 위치(downloads/aihub/71565)의 프로파일만 받아들인다.
+    matched = workbench.assess_fit(spec, dataset_ref="aihub-71565", report_id=own_report)
+    assert matched["evidence_used"]["profile_location"] == own
+    with pytest.raises(KODFCError, match="REPORT_MISMATCH: 이 프로파일은 다른 데이터셋"):
+        workbench.assess_fit(spec, dataset_ref="aihub-71565", report_id=other_report)
+    # 출처가 워크벤치 제공처가 아닌 항목은 받은 자료와 대응시킬 수 없다.
+    with pytest.raises(KODFCError, match="REPORT_MISMATCH: 이 카탈로그 항목은"):
+        workbench.assess_fit(spec, dataset_ref="community-x", report_id=own_report)
+    # 사용자가 데이터 루트에 둔 자료는 사용자가 대응을 정한 것으로 보고 받아들인다.
+    for ref in ("aihub-71565", "community-x"):
+        accepted = workbench.assess_fit(spec, dataset_ref=ref, report_id=root_report)
+        assert accepted["evidence_used"]["profile_location"] == "@mine/notes.csv"
+
+
 def test_publication_cannot_skip_rights_or_reach_hidden_files(tmp_path: Path) -> None:
     workbench = _workbench(tmp_path)
     workbench.download_dataset("huggingface:synthetic/korean-qa", file_ids=["train.jsonl"])

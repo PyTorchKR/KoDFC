@@ -96,7 +96,10 @@ _NEXT_ACTIONS: dict[str, str] = {
         "사용자가 제공처에서 직접 받아 데이터 루트(--data-root)에 두면 profile_data로 분석할 수 "
         "있습니다."
     ),
-    "REPORT_MISMATCH": "오류 문구의 위치를 profile_data로 프로파일한 report_id를 쓰세요.",
+    "REPORT_MISMATCH": (
+        "오류 문구가 알려 주는 위치를 profile_data로 프로파일한 report_id를 쓰거나, 받은 자료라면 "
+        "그 자료의 '제공처:ID' 참조로 다시 검토하세요."
+    ),
     "REPORT_NOT_FOUND": "profile_data를 먼저 실행하고 그 결과의 report_id를 쓰세요.",
     "PLAN_NOT_FOUND": "prepare_publication을 다시 실행하고 그 결과의 plan_id를 쓰세요.",
     "SOURCE_RECORD_MISSING": "list_workspace가 돌려준 'downloads/제공처/ID' 위치를 쓰세요.",
