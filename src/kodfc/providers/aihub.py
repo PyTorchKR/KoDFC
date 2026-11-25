@@ -62,6 +62,7 @@ _FILE_LINE = re.compile(
     r"^(?P<name>.*?)\s*\|\s*(?P<size>\d+(?:\.\d+)?)\s*(?P<unit>[KMGT]?B)\s*\|\s*(?P<key>\d+)\s*$"
 )
 _TREE_PREFIX = re.compile(r"^[\s│├└─|+\-`]+")
+_TREE_BRANCH = re.compile(r"[├└─+`\-]")
 _PART_SUFFIX = re.compile(r"^(?P<base>.+)\.part(?P<index>\d+)$")
 _UNITS: Final[dict[str, int]] = {"B": 1, "KB": 1024, "MB": 1024**2, "GB": 1024**3, "TB": 1024**4}
 _LIST_TTL_SECONDS: Final[float] = 600.0
@@ -334,19 +335,35 @@ def parse_dataset_list(text: str) -> dict[str, str]:
 
 
 def parse_file_tree(text: str) -> list[ProviderFile]:
-    """``이름 | 크기 | filekey`` 줄을 파일 목록으로 바꾼다."""
+    """``이름 | 크기 | filekey`` 줄을 파일 목록으로 바꾼다.
+
+    파일 이름 앞에 트리에서 읽은 상위 폴더를 ``/``로 붙인다. 원천데이터·라벨링데이터처럼 폴더만
+    다르고 파일 이름이 같은 경우가 흔해서, 폴더를 버리면 서로 다른 파일을 구분할 수 없다.
+    """
 
     files: list[ProviderFile] = []
+    folders: list[tuple[int, str]] = []  # (이름이 시작하는 열, 폴더 이름)
     for line in text.splitlines():
         match = _FILE_LINE.match(line)
-        if not match:
-            continue
-        name = _TREE_PREFIX.sub("", match.group("name")).strip()
+        raw = match.group("name") if match else line
+        prefix = _TREE_PREFIX.match(raw)
+        indent = prefix.end() if prefix else 0
+        name = raw[indent:].strip()
         if not name:
             continue
+        if match is None:
+            # 가지 표시(└─, +-- 등)로 시작하는 줄만 폴더다. 안내 문구 줄은 건너뛴다.
+            if prefix is not None and _TREE_BRANCH.search(prefix.group()) and "|" not in name:
+                while folders and folders[-1][0] >= indent:
+                    folders.pop()
+                folders.append((indent, name))
+            continue
+        while folders and folders[-1][0] >= indent:
+            folders.pop()
         size = int(float(match.group("size")) * _UNITS[match.group("unit")])
+        path = "/".join([*(folder for _, folder in folders), name])
         extension = name.rsplit(".", 1)[-1].lower() if "." in name else None
-        files.append(ProviderFile(match.group("key"), name, size, extension, "표시 크기는 근삿값"))
+        files.append(ProviderFile(match.group("key"), path, size, extension, "표시 크기는 근삿값"))
     return files
 
 

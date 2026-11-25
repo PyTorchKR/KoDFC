@@ -185,8 +185,21 @@ def safe_relative_path(value: str) -> str:
 
 
 def text_or_none(value: object) -> str | None:
-    if value is None:
+    """응답 값을 문구로 옮긴다.
+
+    객체는 문구가 아니므로 ``None``이다(파이썬 표기가 결과에 새지 않게 한다). 목록은 문구인
+    항목만 쉼표로 잇는다.
+    """
+
+    if value is None or isinstance(value, Mapping):
         return None
+    if isinstance(value, list | tuple):
+        parts = [
+            text
+            for item in value
+            if not isinstance(item, list | tuple) and (text := text_or_none(item)) is not None
+        ]
+        return ", ".join(parts) or None
     text = str(value).strip()
     return text or None
 

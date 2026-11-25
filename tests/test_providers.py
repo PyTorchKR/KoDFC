@@ -14,7 +14,7 @@ from kodfc.errors import KODFCError
 from kodfc.http import HttpClient, HttpRequest
 from kodfc.providers import PROVIDER_IDS, create_providers, split_ref
 from kodfc.providers.aihub import AihubProvider, parse_dataset_list, parse_file_tree
-from kodfc.providers.base import safe_relative_path, safe_segment
+from kodfc.providers.base import safe_relative_path, safe_segment, text_or_none
 from kodfc.providers.data_go_kr import DataGoKrProvider
 from kodfc.providers.huggingface import HuggingFaceProvider
 from kodfc.providers.kosis import KosisProvider
@@ -252,6 +252,47 @@ def test_data_go_kr_search_detail_files_download(tmp_path: Path) -> None:
         provider.get("15999999")
 
 
+@pytest.mark.parametrize(
+    ("license_value", "expected"),
+    [
+        # 실제 상세 JSON은 schema.org CreativeWork 객체로 준다(값은 합성).
+        (
+            {"@type": "CreativeWork", "name": "합성 이용허락", "url": "https://www.data.go.kr/p"},
+            ("합성 이용허락", "https://www.data.go.kr/p"),
+        ),
+        (
+            {"@type": "CreativeWork", "url": "https://www.data.go.kr/p"},
+            (None, "https://www.data.go.kr/p"),
+        ),
+        ({"name": "합성 이용허락", "url": "javascript:alert(1)"}, ("합성 이용허락", None)),
+        ("합성 이용허락", ("합성 이용허락", None)),
+        ("https://www.data.go.kr/p", (None, "https://www.data.go.kr/p")),
+        (["합성 이용허락", {"nested": "x"}], ("합성 이용허락", None)),
+        (None, (None, None)),
+    ],
+)
+def test_data_go_kr_license_shapes_never_leak_python_repr(
+    tmp_path: Path, license_value: object, expected: tuple[str | None, str | None]
+) -> None:
+    def handler(request: HttpRequest) -> FakeResponse:
+        if urlsplit(request.url).path == "/catalog/15000009/fileData.json":
+            return json_response({"name": "합성 자료", "license": license_value})
+        return FakeResponse(404)
+
+    provider = DataGoKrProvider(
+        _store(tmp_path), HttpClient(["data.go.kr"], opener=FakeOpener(handler))
+    )
+    detail = provider.get("15000009")
+    assert (detail.license_text, detail.license_url) == expected
+
+
+def test_text_or_none_keeps_objects_out_of_text() -> None:
+    assert text_or_none({"name": "x"}) is None
+    assert text_or_none([" a ", 1, None, {"b": 2}, ["c"]]) == "a, 1"
+    assert text_or_none([]) is None and text_or_none("  ") is None
+    assert text_or_none(3) == "3"
+
+
 def test_data_go_kr_without_auto_api_or_approval(tmp_path: Path) -> None:
     provider = _portal(tmp_path, DATA_GO_KR_KEY="PORTAL-KEY")
     assert provider.list_files("15000002") == []
@@ -282,9 +323,13 @@ AIHUB_LIST = """안내: 합성 목록입니다.
 71565, 합성 표 질의응답 데이터
 """
 AIHUB_TREE = """The contents are encoded in UTF-8.
+=================공지사항===================
     └─합성 데이터
         ├─Training
-        │  └─TL1.zip | 2 MB | 51937
+        │  ├─원천데이터
+        │  │  └─TL1.zip | 2 MB | 51937
+        │  └─라벨링데이터
+        │      └─TL1.zip | 1 MB | 51939
         └─Validation
            └─VL1.zip | 512 KB | 51938
 """
@@ -311,10 +356,22 @@ def test_aihub_parsers() -> None:
         "71565": "합성 표 질의응답 데이터",
     }
     files = parse_file_tree(AIHUB_TREE)
+    # 폴더만 다르고 이름이 같은 파일(원천·라벨)이 상위 폴더 경로로 구분된다.
     assert [(f.file_id, f.name, f.size_bytes) for f in files] == [
-        ("51937", "TL1.zip", 2 * 1024**2),
-        ("51938", "VL1.zip", 512 * 1024),
+        ("51937", "합성 데이터/Training/원천데이터/TL1.zip", 2 * 1024**2),
+        ("51939", "합성 데이터/Training/라벨링데이터/TL1.zip", 1024**2),
+        ("51938", "합성 데이터/Validation/VL1.zip", 512 * 1024),
     ]
+    # ASCII 트리와 폴더 없는 목록도 읽는다.
+    ascii_tree = (
+        "+-- 합성\n"
+        "|   +-- a\n"
+        "|   |   `-- x.csv | 3 KB | 1\n"
+        "|   `-- b\n"
+        "|       `-- x.csv | 3 KB | 2\n"
+    )
+    assert [f.name for f in parse_file_tree(ascii_tree)] == ["합성/a/x.csv", "합성/b/x.csv"]
+    assert [f.name for f in parse_file_tree("x.csv | 3 KB | 1")] == ["x.csv"]
 
 
 def test_aihub_search_download_extracts_and_merges_parts(tmp_path: Path) -> None:
@@ -347,7 +404,7 @@ def test_aihub_search_download_extracts_and_merges_parts(tmp_path: Path) -> None
     assert [item.dataset_id for item in result.items] == ["569"]
     assert result.items[0].access_type == "approval_required"
     assert result.items[0].license_text is None
-    assert len(provider.list_files("569")) == 2
+    assert len(provider.list_files("569")) == 3
 
     target = tmp_path / "out"
     target.mkdir()

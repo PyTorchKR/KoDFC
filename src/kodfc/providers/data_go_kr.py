@@ -104,8 +104,7 @@ class DataGoKrProvider:
         document, kind = self._catalog_document(dataset_id)
         creator = document.get("creator")
         organization = first_text(creator, "name") if isinstance(creator, dict) else None
-        license_value = text_or_none(document.get("license"))
-        is_url = (license_value or "").startswith(("https://", "http://"))
+        license_text, license_url = _license_fields(document.get("license"))
         return ProviderDataset(
             provider=self.provider_id,
             dataset_id=dataset_id,
@@ -114,8 +113,8 @@ class DataGoKrProvider:
             description=first_text(document, "description"),
             organization=organization,
             # 포털이 적은 이용허락범위 문구만 옮긴다. 주소만 있으면 문구는 없는 것으로 둔다.
-            license_text=None if is_url else license_value,
-            license_url=license_value if is_url else None,
+            license_text=license_text,
+            license_url=license_url,
             access_type="approval_required" if kind == "openapi" else "unknown",
             access_note=(
                 "오픈API는 포털에서 활용신청 후 인증키로 호출합니다. 이 도구는 기관 API를 대신 "
@@ -372,6 +371,24 @@ class DataGoKrProvider:
                 "providing_scope": first_text(row, "providing_scope"),
             },
         )
+
+
+def _license_fields(value: object) -> tuple[str | None, str | None]:
+    """상세 JSON의 ``license``를 (문구, 주소)로 나눈다.
+
+    포털은 이 값을 schema.org ``CreativeWork`` 객체(``name``, ``url``)로 주며, 문구나 주소 하나만
+    줄 수도 있다. 주소처럼 보이는 문구는 문구로 옮기지 않는다.
+    """
+
+    if isinstance(value, Mapping):
+        text, url = first_text(value, "name"), first_text(value, "url")
+    else:
+        text, url = text_or_none(value), None
+    if text is not None and text.startswith(("https://", "http://")):
+        text, url = None, url or text
+    if url is not None and not url.startswith(("https://", "http://")):
+        url = None
+    return text, url
 
 
 def _check_id(dataset_id: str) -> None:
