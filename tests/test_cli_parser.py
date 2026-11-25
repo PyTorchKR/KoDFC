@@ -5,6 +5,7 @@ from collections.abc import Sequence
 import pytest
 
 from kodfc.cli import main
+from kodfc.cli_parser import MCP_TARGET_REQUIRED
 from kodfc.mcp_server import main as mcp_main
 
 
@@ -104,6 +105,22 @@ def test_mcp_parser_uses_same_safe_korean_integer_error(
     assert output.err.startswith("사용법: kodfc-mcp ")
     assert "인수 --max-results: 정수가 필요합니다." in output.err
     assert hidden_value not in output.err
+
+
+def test_mcp_parser_names_the_missing_target(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("KODFC_REPOSITORY_ROOT", raising=False)
+    monkeypatch.delenv("KODFC_WORKSPACE", raising=False)
+
+    with pytest.raises(SystemExit) as captured:
+        mcp_main([])
+
+    output = capsys.readouterr()
+    assert captured.value.code == 2
+    # 일반 문구("명령줄 인수가 올바르지 않습니다.")로 뭉개지지 않고 무엇이 필요한지 알린다.
+    assert f"kodfc-mcp: 오류: {MCP_TARGET_REQUIRED}" in output.err
+    assert "--workspace" in MCP_TARGET_REQUIRED and "--inventory-index" in MCP_TARGET_REQUIRED
 
 
 @pytest.mark.parametrize(

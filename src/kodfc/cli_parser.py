@@ -8,9 +8,12 @@ from typing import Any, Never
 
 _REQUIRED_PREFIX = "the following arguments are required: "
 _ARGUMENT_PREFIX = "argument "
-_SAFE_DIRECT_ERRORS = frozenset(
-    {"--repository-root 또는 KODFC_REPOSITORY_ROOT 환경 변수를 지정해야 합니다."}
+MCP_TARGET_REQUIRED = (
+    "--workspace, --repository-root, --inventory-index 중 하나는 지정해야 합니다"
+    "(KODFC_WORKSPACE, KODFC_REPOSITORY_ROOT 환경 변수로도 지정할 수 있습니다)."
 )
+# parser.error()에 직접 넘기는 문구는 여기 있어야 그대로 출력된다. 없으면 일반 문구로 바뀐다.
+_SAFE_DIRECT_ERRORS = frozenset({MCP_TARGET_REQUIRED})
 _SAFE_ARGUMENT_DETAILS = frozenset(
     {
         "날짜는 YYYY-MM-DD 형식이어야 합니다.",

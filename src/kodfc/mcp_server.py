@@ -21,7 +21,7 @@ from kodfc.catalog_backend import (
     CatalogBackend,
     open_catalog_backend,
 )
-from kodfc.cli_parser import KoreanArgumentParser
+from kodfc.cli_parser import MCP_TARGET_REQUIRED, KoreanArgumentParser
 from kodfc.errors import KODFCError
 from kodfc.inventory_index import InventoryIndexConfig
 from kodfc.mcp_budget import (
@@ -628,7 +628,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     repository_root = args.repository_root or os.environ.get("KODFC_REPOSITORY_ROOT")
     has_workspace = bool(args.workspace or os.environ.get("KODFC_WORKSPACE"))
     if not repository_root and not args.inventory_index and not has_workspace:
-        parser.error("--workspace, --repository-root, --inventory-index 중 하나는 지정해야 합니다.")
+        parser.error(MCP_TARGET_REQUIRED)
 
     try:
         config: RepositoryConfig | InventoryIndexConfig | None = None
