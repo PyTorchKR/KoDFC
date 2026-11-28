@@ -91,6 +91,10 @@ _NEXT_ACTIONS: dict[str, str] = {
     "CONFIRMATION_REQUIRED": "계획 내용을 사용자에게 보여 주고 명시적 동의를 받으세요.",
     "PUBLICATION_BLOCKED": "prepare_publication의 blocking 항목을 사용자와 해결하세요.",
     "PUBLICATION_STALE": "prepare_publication을 다시 실행하세요.",
+    "PUBLICATION_ALREADY_DONE": (
+        "이미 올린 계획입니다. 다시 올려야 하면 prepare_publication으로 새 계획을 만들어 "
+        "사용자에게 보여 주고 동의를 받으세요."
+    ),
     "DOWNLOAD_TARGET_EXISTS": "list_workspace로 이미 받은 자료를 확인하고 그 자료를 쓰세요.",
     "NO_DOWNLOADABLE_FILES": (
         "사용자가 제공처에서 직접 받아 데이터 루트(--data-root)에 두면 profile_data로 분석할 수 "

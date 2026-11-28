@@ -151,7 +151,7 @@ def prepare_publication(
         raise KODFCError("INVALID_REPO_ID: repo_id는 '소유자/이름' 형식이어야 합니다.")
     if license_id not in HF_LICENSES:
         raise KODFCError("INVALID_LICENSE: license는 " + ", ".join(HF_LICENSES) + " 중 하나입니다.")
-    if not pretty_name.strip() or len(pretty_name) > 200 or "\n" in pretty_name:
+    if not pretty_name.strip() or len(pretty_name) > 200 or len(pretty_name.splitlines()) > 1:
         raise KODFCError(
             "INVALID_CARD_FIELD: pretty_name은 1자 이상 200자 이하 한 줄이어야 합니다."
         )
@@ -283,11 +283,7 @@ def publish(
             "확인하고 동의한 뒤 confirm=true로 호출해야 합니다."
         )
     plan = _read_plan(workspace, plan_id)
-    if plan["blocking"]:
-        raise KODFCError(
-            "PUBLICATION_BLOCKED: 계획에 해결되지 않은 항목이 있습니다. prepare_publication 결과의 "
-            "blocking을 해결하고 다시 준비하세요."
-        )
+    _check_publishable(plan)
     resolved = workspace.resolve(plan["location"])
     base = resolved.path if resolved.path.is_dir() else resolved.path.parent
     uploads: list[tuple[Path, str]] = []
@@ -326,10 +322,20 @@ def publish(
 def check_plan(workspace: Workspace, plan_id: str) -> None:
     """올리기 전에 계획이 있고 막는 항목이 없는지 확인한다."""
 
-    if _read_plan(workspace, plan_id)["blocking"]:
+    _check_publishable(_read_plan(workspace, plan_id))
+
+
+def _check_publishable(plan: dict[str, Any]) -> None:
+    if plan["blocking"]:
         raise KODFCError(
             "PUBLICATION_BLOCKED: 계획에 해결되지 않은 항목이 있습니다. prepare_publication 결과의 "
             "blocking을 해결하고 다시 준비하세요."
+        )
+    if plan.get("published_at"):
+        # 사용자의 동의 한 번은 업로드 한 번에만 쓴다.
+        raise KODFCError(
+            "PUBLICATION_ALREADY_DONE: 이 계획은 이미 올렸습니다. 다시 올리려면 "
+            "prepare_publication으로 새 계획을 만들어 사용자의 동의를 다시 받으세요."
         )
 
 
@@ -448,16 +454,24 @@ def _render_card(
     if profile is not None and isinstance(record_count, int):
         formats = ", ".join(profile.get("formats") or [])
         lines.append(f"- 레코드 {record_count:,}건 (형식: {formats})")
-    lines.extend(f"- `{name}` ({size:,}바이트)" for _, name, size, _ in files[:30])
+    lines.extend(
+        f"- `{_one_line(name).replace('`', "'")}` ({size:,}바이트)"
+        for _, name, size, _ in files[:30]
+    )
     if len(files) > 30:
         lines.append(f"- … 외 {len(files) - 30:,}개")
     lines.extend(["", "## 출처와 이용조건", ""])
     if source is not None:
+        # 제공처가 준 문구는 자료일 뿐이다. 카드에 제목·링크·줄을 만들지 못하게 옮긴다.
+        title = _inline(source.get("title") or source.get("dataset_id"))
+        url = source.get("url")
+        origin = f"[{title}]({url})" if _is_plain_url(url) else title
         lines.append(
-            f"- 원자료: [{source.get('title') or source.get('dataset_id')}]({source.get('url')}) "
-            f"({source.get('provider')}, 받은 시각 {source.get('retrieved_at')})"
+            f"- 원자료: {origin} "
+            f"({_inline(source.get('provider'))}, 받은 시각 {_inline(source.get('retrieved_at'))})"
         )
-        lines.append(f"- 제공처 이용조건 표기: {source.get('license_text') or '확인되지 않음'}")
+        license_text = _inline(source.get("license_text")) or "확인되지 않음"
+        lines.append(f"- 제공처 이용조건 표기: {license_text}")
         lines.append("- 재배포 가능 여부는 게시자가 제공처 이용조건을 확인했습니다.")
     else:
         lines.append(
@@ -492,6 +506,25 @@ def _render_card(
         ]
     )
     return "\n".join(lines)
+
+
+_MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]()<>#|!~])")
+_PLAIN_URL = re.compile(r"https?://[^\s()<>\[\]`\"]{1,2000}")
+_MAX_INLINE_CHARS: Final[int] = 1000
+
+
+def _one_line(value: Any) -> str:
+    return " ".join(str(value).split()) if value is not None else ""
+
+
+def _inline(value: Any) -> str:
+    """제공처가 준 값을 한 줄의 글자로만 옮긴다(Markdown 문법으로 읽히지 않게)."""
+
+    return _MARKDOWN_SPECIAL.sub(r"\\\1", _one_line(value)[:_MAX_INLINE_CHARS])
+
+
+def _is_plain_url(value: Any) -> bool:
+    return isinstance(value, str) and _PLAIN_URL.fullmatch(value) is not None
 
 
 def _size_category(count: int) -> str:

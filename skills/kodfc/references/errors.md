@@ -17,6 +17,7 @@
 | `INVALID_PROBLEM_SPEC` | 문제 정의 형식 오류 | 오류 문구가 가리키는 필드 수정 |
 | `PUBLICATION_BLOCKED` | 계획에 막는 항목이 있음 | `blocking`을 사용자와 해결 후 다시 준비 |
 | `PUBLICATION_STALE` | 계획 이후 파일이 바뀜 | `prepare_publication` 다시 실행 |
+| `PUBLICATION_ALREADY_DONE` | 이미 올린 계획을 다시 올리려 함. 동의 한 번은 업로드 한 번에만 쓰임 | 다시 올려야 하면 새 계획을 만들어 사용자 동의를 다시 받음 |
 | `CONFIRMATION_REQUIRED` | 사용자 동의가 없음 | 계획을 보여 주고 동의를 받음 |
 | `JOB_LIMIT_REACHED` | 작업이 이미 2개 실행 중 | `get_job`으로 끝나기를 기다림 |
 | `JOB_NOT_FOUND` | 없는 `job_id` | 작업을 시작한 도구가 준 값을 그대로 사용 |

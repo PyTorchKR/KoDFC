@@ -76,6 +76,15 @@ def test_own_data_plan_then_confirmed_publish(workspace: Workspace) -> None:
     assert uploader.calls[0]["names"] == ["sub/notes.txt", "train.jsonl"]
     assert "hf_T" not in str(result)
 
+    # 동의 한 번은 업로드 한 번에만 쓰인다. 다시 올리려면 새 계획이 필요하다.
+    with pytest.raises(KODFCError, match="PUBLICATION_ALREADY_DONE"):
+        publish(workspace, plan["plan_id"], confirm=True, token="hf_T", uploader=uploader)
+    assert len(uploader.calls) == 1
+    again = _prepare(workspace)
+    assert again["ready"] is True
+    publish(workspace, again["plan_id"], confirm=True, token="hf_T", uploader=uploader)
+    assert len(uploader.calls) == 2
+
 
 def test_changed_files_invalidate_the_plan(workspace: Workspace) -> None:
     plan = _prepare(workspace)
@@ -113,6 +122,40 @@ def test_provider_data_requires_rights_confirmation(workspace: Workspace) -> Non
     assert plan["source"]["provider"] == "aihub" and plan["warnings"]
     confirmed = _prepare(workspace, location, rights_confirmed=True)
     assert confirmed["ready"] is True and "합성 행정 문서" in confirmed["card_preview"]
+
+
+def test_provider_text_cannot_add_markup_to_the_card(workspace: Workspace) -> None:
+    directory, location = workspace.download_dir("huggingface", "synthetic/qa")
+    (directory / "data.txt").write_text("합성 문장\n", "utf-8")
+    dataset = ProviderDataset(
+        "huggingface",
+        "synthetic/qa",
+        "제목](https://evil.example/x)\n# 가짜 제목\n[click",
+        "javascript:alert(1)",
+        license_text="자유 이용\n\n## 가짜 절\n[여기](https://evil.example/y)",
+    )
+    workspace.record_source(directory, dataset, [SavedFile("data.txt", 14, "0" * 64)])
+
+    card = _prepare(workspace, location, rights_confirmed=True)["card_preview"]
+    headings = [line for line in card.splitlines() if line.startswith("#")]
+    assert headings == [
+        "# 한국어 인사말",
+        "## 구성",
+        "## 출처와 이용조건",
+        "## 프로파일 요약",
+        "## 한계",
+    ]
+    assert "](https://evil.example" not in card and "(javascript:" not in card
+    # 글자는 남는다. 문법으로 읽히지 않을 뿐이다.
+    assert "가짜 제목" in card and "자유 이용" in card
+
+    workspace.record_source(
+        directory,
+        ProviderDataset("huggingface", "synthetic/qa", "합성 QA", "https://huggingface.co/x"),
+        [SavedFile("data.txt", 14, "0" * 64)],
+    )
+    linked = _prepare(workspace, location, rights_confirmed=True)["card_preview"]
+    assert "[합성 QA](https://huggingface.co/x)" in linked
 
 
 @pytest.mark.parametrize(
