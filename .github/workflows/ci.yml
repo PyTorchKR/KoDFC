@@ -96,6 +96,16 @@ jobs:
           uv run --frozen kodfc evidence status --repository-root .sdist-inspect/kodfc-0.1.0
           uv run --frozen python scripts/release_artifacts.py checksums verify --dist-dir dist
 
+      # `uv sync --frozen`은 잠금 파일의 주소로 바로 받아 패키지 색인이 캐시에 남지 않는다.
+      # 그 상태에서는 아래 smoke test의 오프라인 설치가 의존성 버전을 찾지 못하므로, 같은 wheel을
+      # 한 번 온라인으로 설치해 색인과 wheel을 캐시에 채운다. smoke test의 명령은 그대로 둔다.
+      - name: smoke test용 의존성 캐시 준비
+        if: matrix.python-version == '3.12'
+        shell: bash
+        run: |
+          uv venv .venv-smoke-cache --python 3.12
+          uv pip install --python .venv-smoke-cache/bin/python dist/kodfc-0.1.0-py3-none-any.whl
+
       - name: 설치본 CLI·프로파일러·MCP smoke test
         if: matrix.python-version == '3.12'
         shell: bash
