@@ -249,8 +249,9 @@ enforces that `torch` stays out of the core dependencies.
 
 ## Further reading
 
-`docs/project-overview.md` explains the background and design, `docs/roadmap.md` separates the
-adopted v0.1 plan from the unadopted redesign proposal, and `docs/current-work.md` is the work
-board. `docs/schema-v0.1.md` covers field rules, `docs/acceptance-audit.md`,
+`docs/README.md` indexes every document by audience. `docs/project-overview.md` explains the
+background and design, `docs/redesign-2026-11.md` is the adopted workbench design, `docs/roadmap.md`
+holds the support-program gates and decisions, and `docs/current-work.md` is the work board.
+`CONTRIBUTING.md` section 6 holds the documentation writing rules. `docs/schema-v0.1.md` covers field rules, `docs/acceptance-audit.md`,
 `docs/program-evidence.md`, and `docs/roadmap-readiness.md` cover the evidence stack,
 `docs/mcp-preview.md` covers the MCP boundary, and `docs/roadmap-status.md` holds current counts.

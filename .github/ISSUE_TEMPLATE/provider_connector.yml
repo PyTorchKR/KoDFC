@@ -1,5 +1,5 @@
-name: 제공처 커넥터 제안·오류
-description: 새 제공처 커넥터를 제안하거나, 기존 커넥터가 실제 응답과 맞지 않는 문제를 알립니다.
+name: 제공처 커넥터 제안·확인 결과
+description: 새 제공처를 제안하거나, 기존 커넥터를 실제로 호출해 본 결과(정상 동작 포함)를 알립니다.
 title: "[provider] "
 labels: ["provider"]
 body:
@@ -7,34 +7,62 @@ body:
     attributes:
       value: |
         **인증키, 개인정보, 원문 데이터를 붙이지 마세요.** 응답은 필드 이름과 구조만 적어 주세요.
+        실제 호출 확인 절차는 `docs/providers.md`의 "실제 호출 확인 절차"에 있습니다.
+        잘 동작했다는 결과도 검증 표를 채우는 데 쓰입니다.
   - type: dropdown
     id: kind
     attributes:
       label: 종류
       options:
-        - 새 제공처 제안
+        - 실제 호출 확인 결과 (정상 동작)
         - 기존 커넥터가 실제 응답과 다름
+        - 새 제공처 제안
     validations:
       required: true
   - type: input
     id: provider
     attributes:
       label: 제공처
-      description: 이름과 공식 누리집 주소
+      description: 기존 커넥터면 ID(data-go-kr, aihub, kosis, huggingface), 새 제공처면 이름과 공식 누리집 주소
     validations:
       required: true
-  - type: textarea
-    id: api
+  - type: checkboxes
+    id: steps
     attributes:
-      label: 공식 API 문서
-      description: 검색·상세·파일 목록·내려받기에 쓸 API의 공식 문서 주소와 인증 방식
+      label: 해 본 단계
+      description: 실제로 호출해 본 단계만 고릅니다.
+      options:
+        - label: 검색 (search_live)
+        - label: 상세 (get_live_dataset)
+        - label: 파일 목록 (list_dataset_files)
+        - label: 내려받기 (download_dataset)
+        - label: 프로파일 (profile_data)
+        - label: 공개 (prepare_publication, publish_dataset)
+  - type: dropdown
+    id: key
+    attributes:
+      label: 인증키 사용
+      options:
+        - 키를 설정하고 호출함
+        - 키 없이 호출함
+        - 해당 없음 (새 제공처 제안)
     validations:
       required: true
   - type: textarea
     id: observed
     attributes:
       label: 관찰한 내용
-      description: 호출한 도구, 오류 코드, 응답의 필드 이름과 구조(값은 가림)
+      description: 실제 호출 결과라면 필수입니다. 단계별 결과, 오류 코드, 응답의 필드 이름과 구조(값은 가림)
+  - type: textarea
+    id: api
+    attributes:
+      label: 공식 API 문서
+      description: 새 제공처 제안이면 필수입니다. 검색·상세·파일 목록·내려받기에 쓸 API의 공식 문서 주소와 인증 방식
+  - type: input
+    id: version
+    attributes:
+      label: KODFC 버전과 환경
+      placeholder: kodfc 0.1.0 (commit 4b87dd8), macOS, Claude Code
   - type: checkboxes
     id: checks
     attributes:

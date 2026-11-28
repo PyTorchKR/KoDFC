@@ -1,0 +1,58 @@
+name: 사용 경험·환경 보고
+description: 설치, 에이전트 연결, 튜토리얼을 해 본 결과나 미검증 환경에서의 동작을 알립니다.
+title: "[Usage] "
+labels:
+  - feedback
+  - triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        잘 된 경험도, 막힌 경험도 모두 도움이 됩니다. **인증키, 개인정보, 원문 데이터는 넣지
+        마세요.** 재현 가능한 오류라면 "버그 신고"를 써 주세요.
+  - type: dropdown
+    id: activity
+    attributes:
+      label: 해 본 일
+      multiple: true
+      options:
+        - 설치 (uv tool install)
+        - 인증키 설정 (kodfc auth)
+        - 에이전트 호스트 연결 (kodfc-mcp)
+        - 워크벤치 흐름 (찾기·검토·받기·분석·공개)
+        - 클린룸 튜토리얼 (docs/end-to-end-tutorial.md)
+        - 기타
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 환경
+      description: OS, Python 버전, 에이전트 호스트와 그 버전
+      placeholder: Windows 11, Python 3.13, Codex
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 한 일과 결과
+      description: 어떤 순서로 무엇을 했고 어떻게 됐는지 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: 막히거나 헷갈린 곳
+      description: 이해하기 어려웠던 문서, 기대와 다른 응답, 오래 걸린 단계
+  - type: input
+    id: version
+    attributes:
+      label: KODFC 버전
+      placeholder: kodfc 0.1.0 (commit 4b87dd8)
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: 데이터 안전
+      options:
+        - label: 인증키, 개인정보, 원문 데이터를 넣지 않았습니다.
+          required: true

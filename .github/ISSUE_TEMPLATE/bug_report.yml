@@ -1,10 +1,29 @@
 name: 버그 신고
-description: KODFC CLI, 스키마 또는 문서의 재현 가능한 문제를 신고합니다.
+description: CLI, MCP 도구, 스키마 또는 문서가 기대와 다르게 동작하는 문제를 신고합니다.
 title: "[Bug] "
 labels:
   - bug
   - triage
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **인증키, 개인정보, 원문 데이터를 붙이지 마세요.** 키 노출, 작업공간 밖 파일 접근,
+        권한 우회 같은 보안 문제는 이 이슈 대신 저장소의 `SECURITY.md`를 먼저 봐 주세요.
+  - type: dropdown
+    id: component
+    attributes:
+      label: 구성요소
+      options:
+        - MCP 워크벤치 도구 (search_live, download_dataset, assess_fit 등)
+        - MCP 카탈로그 도구 (search_datasets, get_fitness_card 등)
+        - CLI (kodfc)
+        - 에이전트 스킬 (skills/kodfc)
+        - 스키마·검증
+        - 문서
+        - 기타
+    validations:
+      required: true
   - type: textarea
     id: summary
     attributes:
@@ -16,24 +35,32 @@ body:
     id: reproduce
     attributes:
       label: 재현 방법
-      description: 제한 데이터와 개인정보를 제외한 최소 재현 절차를 적어 주세요.
+      description: 제한 데이터와 개인정보를 제외한 최소 재현 절차를 적어 주세요. MCP 도구라면 도구 이름과 인자(키·원문 제외)를 적어 주세요.
       placeholder: |
-        1. uv run kodfc ...
-        2. ...
+        1. kodfc-mcp --workspace ... --enable network 로 연결
+        2. search_live {"query": "...", "providers": ["kosis"]}
+        3. ...
     validations:
       required: true
+  - type: input
+    id: error
+    attributes:
+      label: 오류 코드·메시지
+      description: 오류 본문의 code와 message. 키나 개인정보가 섞여 있으면 가려 주세요.
+      placeholder: PROVIDER_RESPONSE_INVALID
   - type: input
     id: version
     attributes:
       label: KODFC 버전
-      placeholder: 0.1.0
+      description: "`kodfc --version` 출력과, 소스로 설치했다면 commit"
+      placeholder: kodfc 0.1.0 (commit 4b87dd8)
     validations:
       required: true
   - type: input
     id: environment
     attributes:
       label: 실행 환경
-      placeholder: Python 3.12, macOS / Ubuntu 등
+      placeholder: macOS 15 / Ubuntu 24.04, Python 3.12, Claude Code 또는 Codex
     validations:
       required: true
   - type: checkboxes
