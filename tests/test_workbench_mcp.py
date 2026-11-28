@@ -342,6 +342,46 @@ def test_profile_of_other_data_cannot_back_a_live_dataset(tmp_path: Path) -> Non
     assert not (tmp_path / "ws" / "downloads" / "huggingface").exists()
 
 
+def test_reports_of_identical_content_do_not_overwrite_each_other(tmp_path: Path) -> None:
+    content = "question,answer\n질문,답변\n"
+    shown = tmp_path / "shown"
+    hidden = tmp_path / "hidden"
+    for folder in (shown, hidden):
+        folder.mkdir()
+        (folder / "qa.csv").write_text(content, "utf-8")
+    workbench = Workbench(
+        WorkbenchConfig(
+            workspace_root=tmp_path / "ws",
+            data_roots=(
+                DataRoot("shown", shown.resolve(), preview=True),
+                DataRoot("hidden", hidden.resolve()),
+            ),
+            capabilities=parse_capabilities("all"),
+        ),
+        secrets=_workbench(tmp_path)._secrets,
+        providers=_workbench(tmp_path)._providers,
+    )
+    plain = workbench.profile_data("@shown/qa.csv")
+    # 내용이 같은 파일을 열 이름이 가려지는 위치에서 다시 프로파일해도 앞의 보고서가 남는다.
+    masked = workbench.profile_data("@hidden/qa.csv")
+    resampled = workbench.profile_data("@shown/qa.csv", sample_size=1)
+    assert plain["input_fingerprint"] == masked["input_fingerprint"]
+    assert len({plain["report_id"], masked["report_id"], resampled["report_id"]}) == 3
+    assert workbench.profile_data("@shown/qa.csv")["report_id"] == plain["report_id"]
+
+    spec = {
+        "goal": "g",
+        "requirements": [{"kind": "required_fields", "value": ["question", "answer"]}],
+    }
+    ref = "huggingface:synthetic/korean-qa"
+    with_names = workbench.assess_fit(spec, dataset_ref=ref, report_id=plain["report_id"])
+    assert with_names["results"][0]["status"] == "met"
+    assert with_names["evidence_used"]["profile_location"] == "@shown/qa.csv"
+    without = workbench.assess_fit(spec, dataset_ref=ref, report_id=masked["report_id"])
+    assert without["results"][0]["status"] == "unknown"
+    assert without["evidence_used"]["profile_location"] == "@hidden/qa.csv"
+
+
 class _OneEntryCatalog:
     """카탈로그 항목 하나만 돌려주는 합성 백엔드."""
 

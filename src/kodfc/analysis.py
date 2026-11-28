@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import os
@@ -63,7 +64,21 @@ def profile_location(
         raise KODFCError(f"INVALID_PROFILE_OPTION: {error}") from error
     report = profile_path(resolved.relative, config=config)
     document = build_profile_document(report, config=config)
-    report_id = str(document["input_fingerprint"]).removeprefix("sha256:")[:16]
+    # 같은 내용을 다른 위치나 다른 옵션으로 프로파일한 보고서가 서로를 덮어쓰지 않게 한다.
+    # 내용 지문만으로 정하면, 먼저 받은 report_id가 나중 보고서(다른 위치, 가려진 열 이름)를
+    # 가리키게 된다.
+    identity = json.dumps(
+        [
+            document["input_fingerprint"],
+            location,
+            label_column,
+            sample_size,
+            include_label_values,
+            resolved.preview_allowed,
+        ],
+        ensure_ascii=False,
+    )
+    report_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
     _save_report(workspace, report_id, {"location": location, "report": document})
     return _summary(document, location=location, report_id=report_id, resolved=resolved)
 
