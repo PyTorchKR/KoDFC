@@ -8,7 +8,8 @@ Hugging Face에 공개할 수 있게 하는 PyTorchKR 커뮤니티 오픈소스 
 > **상태: 개발 snapshot (2026-11).** 2026-11-24에 [에이전트 워크벤치 재설계](docs/redesign-2026-11.md)를
 > 채택했습니다. 제공처 커넥터는 공개 문서·Swagger와 키 없는 실제 호출(2026-11-25)로 응답 형식을
 > 확인했고, 테스트는 합성 응답으로 합니다. 인증키를 쓴 호출과 Hugging Face 실제 업로드는 아직
-> 확인하지 못했습니다. PyPI 게시와 공식 원격 저장소도 아직 없습니다.
+> 확인하지 못했습니다. PyPI에는 아직 게시하지 않았고, 저장소
+> [PyTorchKR/KoDFC](https://github.com/PyTorchKR/KoDFC)는 현재 비공개입니다.
 
 ## 왜 만들었나
 
@@ -78,7 +79,7 @@ KoDFC는 이 질문에 **점수 대신 근거와 미확인 항목**으로 답합
 Python 3.12 이상과 [uv](https://docs.astral.sh/uv/)가 필요합니다.
 
 ```bash
-git clone <이 저장소 주소> && cd KoDFC
+git clone https://github.com/PyTorchKR/KoDFC.git && cd KoDFC   # 비공개인 동안은 접근 권한 필요
 uv tool install ".[hf]"          # kodfc, kodfc-mcp 설치 (Hub 업로드 포함)
 
 kodfc auth set kosis             # 필요한 제공처만. 입력은 화면에 보이지 않습니다

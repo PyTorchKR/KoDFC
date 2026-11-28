@@ -4,7 +4,7 @@ Python 3.12 이상과 [uv](https://docs.astral.sh/uv/)가 필요하다. 아직 P
 저장소를 받아 설치한다(게시 뒤에는 `uvx --from "kodfc[hf]" kodfc-mcp …`로 바로 실행할 수 있다).
 
 ```bash
-git clone <KoDFC 저장소 주소> && cd KoDFC
+git clone https://github.com/PyTorchKR/KoDFC.git && cd KoDFC   # 비공개인 동안은 접근 권한 필요
 uv tool install ".[hf]"      # kodfc, kodfc-mcp 명령을 설치
 ```
 

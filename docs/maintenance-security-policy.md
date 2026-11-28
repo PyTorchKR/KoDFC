@@ -18,7 +18,8 @@
 
 ## 연락 채널 상태
 
-- 공식 저장소·이슈·Pull Request URL: 미지정 또는 이 snapshot에서 검증되지 않음
+- 저장소·이슈·Pull Request: `https://github.com/PyTorchKR/KoDFC` (2026-11-28 기준 비공개.
+  공개 전환과 branch protection은 미정)
 - 일반 유지보수 연락 채널: 미지정
 - 비공개 security 연락 주소 또는 advisory 채널: 미지정
 - 응답 시간과 수정 기한 SLA: 미정, 현재 약속하지 않음
