@@ -15,7 +15,7 @@
 | `data-go-kr` | [공공데이터포털](https://www.data.go.kr/) | 공공데이터 포털 | 99,303 |
 | `seoul-open-data` | [서울 열린데이터광장](https://data.seoul.go.kr/) | 지역 공공데이터 | 8,297 |
 | `busan-open-data` | [부산 Big-데이터웨이브](https://data.busan.go.kr/) | 지역 공공데이터 | 12,653 |
-| `community` | [커뮤니티 추천 공개 데이터셋](https://github.com/PyTorchKorea) | community_curated | 0 |
+| `community` | [커뮤니티 추천 공개 데이터셋](https://github.com/PyTorchKR) | community_curated | 0 |
 | `mafra-open-data` | [농식품 공공데이터 포털](https://data.mafra.go.kr/) | 공공데이터 포털 | 2,153 |
 | `kisti-aida` | [KISTI 인공지능 데이터 공유·활용 서비스 AIDA](https://aida.kisti.re.kr/) | AI 데이터 목록 | 34 |
 | `kli-corpus` | [국립국어원 모두의 말뭉치](https://kli.korean.go.kr/main/requestMain.do) | AI 데이터 목록 | 154 |

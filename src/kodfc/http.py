@@ -32,7 +32,7 @@ _CHUNK_BYTES: Final[int] = 64 * 1024
 # 다른 호스트로 리다이렉트될 때는 이 헤더만 남긴다. 인증 헤더 이름은 제공처마다 달라서
 # 지울 목록이 아니라 남길 목록으로 관리한다.
 _FORWARDABLE_HEADERS: Final[frozenset[str]] = frozenset({"user-agent", "accept"})
-USER_AGENT: Final[str] = "kodfc (+https://github.com/PyTorchKorea)"
+USER_AGENT: Final[str] = "kodfc (+https://github.com/PyTorchKR/KoDFC)"
 
 
 class Activity:

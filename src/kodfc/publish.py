@@ -501,7 +501,7 @@ def _render_card(
             f"- 개인정보 점검: {pii['method']}",
             "",
             "이 카드는 "
-            f"[KoDFC](https://github.com/PyTorchKorea) {__version__}로 초안을 만들었습니다.",
+            f"[KoDFC](https://github.com/PyTorchKR/KoDFC) {__version__}로 초안을 만들었습니다.",
             "",
         ]
     )
