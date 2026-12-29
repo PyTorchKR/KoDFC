@@ -12,7 +12,7 @@ import random
 import stat
 import tempfile
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -33,6 +33,7 @@ from kodfc.profilers.models import (
     ProfileReport,
     SamplingInfo,
 )
+from kodfc.text_encoding import ENCODING_LABELS, TextEncoding, detect_text_encoding
 
 SUPPORTED_SUFFIXES: Final[frozenset[str]] = frozenset({".jsonl", ".csv", ".tsv", ".txt"})
 AUTO_LABEL_COLUMNS: Final[tuple[str, ...]] = ("label", "labels", "target", "class")
@@ -132,6 +133,7 @@ def profile_path(
     seen_hashes: set[bytes] = set()
     aggregate = _Aggregate()
     file_reports: list[FileProfile] = []
+    encodings: Counter[TextEncoding] = Counter()
     dataset_hash = hashlib.sha256(b"kodfc-profile-input-v1\0")
     total_size = 0
 
@@ -152,9 +154,16 @@ def profile_path(
                         raise ProfileError("전체 입력 크기가 허용 한도를 초과했습니다.")
                     _update_dataset_hash(dataset_hash, item.relative_path, snapshot.digest)
 
+                    encoding = detect_text_encoding(snapshot.stream)
+                    if encoding is None:
+                        raise ProfileError(
+                            "UNSUPPORTED_ENCODING: UTF-8, CP949, UTF-16(BOM 포함) 가운데 어느 "
+                            f"것으로도 읽을 수 없는 파일입니다: {item.relative_path}"
+                        )
+                    encodings[encoding] += 1
                     text_handle = io.TextIOWrapper(
                         snapshot.stream,
-                        encoding="utf-8-sig",
+                        encoding=encoding,
                         newline="",
                     )
                     try:
@@ -231,6 +240,7 @@ def profile_path(
             else None
         ),
         label_distribution=label_distribution,
+        encodings=encodings,
     )
 
     relative_target = target.relative_to(config.allowed_root).as_posix() or "."
@@ -838,8 +848,16 @@ def _warnings(
     selected_label: str | None,
     requested_label: str | None,
     label_distribution: dict[str, int],
+    encodings: Mapping[TextEncoding, int],
 ) -> tuple[str, ...]:
     warnings: list[str] = []
+    converted = [
+        f"{label} {encodings[encoding]}개"
+        for encoding, label in ENCODING_LABELS.items()
+        if encoding != "utf-8-sig" and encodings.get(encoding)
+    ]
+    if converted:
+        warnings.append(f"UTF-8이 아닌 파일을 변환해 읽었습니다({', '.join(converted)}).")
     if analyzed_size < aggregate.sample_population:
         warnings.append("열·길이·라벨 통계는 결정적으로 선택한 샘플을 기준으로 계산했습니다.")
     if aggregate.invalid_record_count:

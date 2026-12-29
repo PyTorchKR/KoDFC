@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import kodfc.profilers.local as profiler_local
+from kodfc.mcp_contract import _NEXT_ACTIONS
 from kodfc.profilers import ProfileConfig, ProfileError, profile_path
 
 
@@ -416,3 +417,34 @@ def test_unknown_home_path_becomes_profile_error(tmp_path: Path) -> None:
             Path("~kodfc-user-that-does-not-exist/data.csv"),
             config=_config(tmp_path),
         )
+
+
+@pytest.mark.parametrize(("encoding", "label"), [("cp949", "CP949"), ("utf-16", "UTF-16")])
+def test_korean_encodings_give_the_same_statistics_as_utf8(
+    tmp_path: Path, encoding: str, label: str
+) -> None:
+    text = "이름,label\n똠방각하,서울\n라마바,부산\n라마바,부산\n"
+    reports = {}
+    for name in ("utf-8", encoding):
+        root = tmp_path / name
+        root.mkdir()
+        (root / "data.csv").write_text(text, encoding=name)
+        config = ProfileConfig(allowed_root=root, include_column_names=True)
+        reports[name] = profile_path(Path("data.csv"), config=config)
+    plain, converted = reports["utf-8"], reports[encoding]
+    assert converted.files[0].columns == ("이름", "label")
+    assert (converted.columns, converted.label_distribution, converted.duplicate_signal) == (
+        plain.columns,
+        plain.label_distribution,
+        plain.duplicate_signal,
+    )
+    notice = f"UTF-8이 아닌 파일을 변환해 읽었습니다({label} 1개)."
+    assert notice in converted.warnings and not any("변환" in item for item in plain.warnings)
+
+
+def test_undecodable_file_is_rejected_with_a_reason(tmp_path: Path) -> None:
+    (tmp_path / "broken.csv").write_bytes(b"name\ncaf\xe9 au lait\n")
+    with pytest.raises(ProfileError) as raised:
+        profile_path(Path("broken.csv"), config=ProfileConfig(allowed_root=tmp_path))
+    assert raised.value.code == "UNSUPPORTED_ENCODING" and "broken.csv" in raised.value.detail
+    assert "UNSUPPORTED_ENCODING" in _NEXT_ACTIONS

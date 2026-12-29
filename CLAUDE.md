@@ -224,6 +224,8 @@ of adding another copy:
   directory's mtime and size.
 - `json_safety.py`: finite-number JSON loading, `iter_jsonl_lines` (never `str.splitlines()`,
   which also splits on U+2028 inside valid JSON strings), duplicate-key and depth checks.
+- `text_encoding.py`: picks UTF-8, CP949, or BOM-marked UTF-16 for user data files by strict
+  decoding, never by guessing. Returns `None` when nothing decodes; callers must report that.
 - `identities.py`: the single rule for automated versus human reviewer identities and for
   comparing two identities.
 - `urls.py`: public URL safety. `collectors/urls.py` is only a shim that converts its error

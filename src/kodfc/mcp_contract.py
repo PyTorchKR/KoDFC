@@ -104,6 +104,10 @@ _NEXT_ACTIONS: dict[str, str] = {
         "오류 문구가 알려 주는 위치를 profile_data로 프로파일한 report_id를 쓰거나, 받은 자료라면 "
         "그 자료의 '제공처:ID' 참조로 다시 검토하세요."
     ),
+    "UNSUPPORTED_ENCODING": (
+        "사용자에게 파일을 UTF-8로 저장해 달라고 안내한 뒤 다시 실행하세요. 다른 인코딩으로 "
+        "추측하지 마세요."
+    ),
     "REPORT_NOT_FOUND": "profile_data를 먼저 실행하고 그 결과의 report_id를 쓰세요.",
     "PLAN_NOT_FOUND": "prepare_publication을 다시 실행하고 그 결과의 plan_id를 쓰세요.",
     "SOURCE_RECORD_MISSING": "list_workspace가 돌려준 'downloads/제공처/ID' 위치를 쓰세요.",
