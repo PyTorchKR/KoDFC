@@ -28,6 +28,20 @@ def test_short_job_returns_result_within_wait(tmp_path: Path) -> None:
     assert manager.recent()[0]["job_id"] == job.job_id and "result" not in manager.recent()[0]
 
 
+def test_recent_lists_newest_first_even_within_one_second(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 기록 시각은 초 단위다. 같은 초에 만든 작업도 나중 것이 먼저 나오고, 개수 제한은 오래된
+    # 작업부터 잘라야 한다.
+    monkeypatch.setattr("kodfc.jobs._now", lambda: "2026-12-29T00:00:00+00:00")
+    manager = JobManager(tmp_path / "jobs")
+    kinds = [f"job{index}" for index in range(12)]
+    for kind in kinds:
+        manager.get(manager.submit(kind, {}, dict).job_id, wait_seconds=5)
+    assert [job["kind"] for job in manager.recent()] == kinds[:1:-1]
+    assert [job["kind"] for job in manager.recent(limit=1)] == ["job11"]
+
+
 def test_long_job_reports_running_then_finishes_and_dedupes(tmp_path: Path) -> None:
     manager = JobManager(tmp_path / "jobs")
     release = threading.Event()

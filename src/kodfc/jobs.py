@@ -169,7 +169,9 @@ class JobManager:
 
     def recent(self, limit: int = 10) -> list[dict[str, Any]]:
         with self._lock:
-            jobs = sorted(self._jobs.values(), key=lambda job: job.created_at, reverse=True)
+            # 시작한 순서는 dict에 넣은 순서로 안다. created_at은 초 단위라 같은 초에 시작한
+            # 작업을 구분하지 못한다.
+            jobs = list(reversed(self._jobs.values()))
             return [
                 {key: value for key, value in job.to_dict().items() if key != "result"}
                 for job in jobs[:limit]
@@ -215,10 +217,7 @@ class JobManager:
     def _evict_finished(self) -> None:
         """끝난 작업을 메모리에 무한히 쌓지 않는다. 기록 파일은 남아 있어 계속 조회된다."""
 
-        finished = sorted(
-            (job for job in self._jobs.values() if job.state != "running"),
-            key=lambda job: job.created_at,
-        )
+        finished = [job for job in self._jobs.values() if job.state != "running"]
         for job in finished[:-MAX_KEPT_IN_MEMORY] if len(finished) > MAX_KEPT_IN_MEMORY else []:
             del self._jobs[job.job_id]
 
