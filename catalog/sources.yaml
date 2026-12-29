@@ -18,7 +18,7 @@ sources:
     kind: local_public_data_portal
   - id: community
     name: 커뮤니티 추천 공개 데이터셋
-    homepage: https://github.com/PyTorchKorea
+    homepage: https://github.com/PyTorchKR
     kind: community_curated
   - id: mafra-open-data
     name: 농식품 공공데이터 포털
