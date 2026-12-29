@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -8,7 +9,7 @@ import pytest
 
 from kodfc.errors import KODFCError
 from kodfc.providers.base import ProviderDataset, SavedFile
-from kodfc.publish import prepare_publication, publish
+from kodfc.publish import _PII_PATTERNS, prepare_publication, publish
 from kodfc.workspace import DataRoot, Workspace
 
 
@@ -177,3 +178,92 @@ def test_unknown_plan_id(workspace: Workspace) -> None:
         with pytest.raises(KODFCError) as raised:
             publish(workspace, plan_id, confirm=True, token="t", uploader=RecordingUploader())
         assert raised.value.code in {"PLAN_NOT_FOUND", "INVALID_PLAN_ID"}
+
+
+def _scan(workspace: Workspace, data: bytes, name: str = "people.csv") -> dict[str, Any]:
+    (workspace.data_roots["mine"].path / name).write_bytes(data)
+    scan: dict[str, Any] = _prepare(workspace)["pii_scan"]
+    return scan
+
+
+# 모두 합성 값이다.
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("900101-1234567", "resident_registration_number"),
+        ("900101-5234567", "resident_registration_number"),
+        ("050101-8234567", "resident_registration_number"),
+        ("900101 - 2234567", "resident_registration_number"),
+        ("900101\u20131234567", "resident_registration_number"),
+        ("9001011234567", "possible_resident_registration_number"),
+        ("9001011234567.0", "possible_resident_registration_number"),
+        ("900101 5234567", "possible_resident_registration_number"),
+        ("010-0000-0000", "mobile_phone_number"),
+        ("01000000000", "mobile_phone_number"),
+        ("010 0000 0000", "mobile_phone_number"),
+        ("010.0000.0000", "mobile_phone_number"),
+        ("H.P.010 - 0000 - 0000", "mobile_phone_number"),
+        ("(010)0000-0000", "mobile_phone_number"),
+        ("011-000-0000", "mobile_phone_number"),
+        ("+82-10-0000-0000", "mobile_phone_number"),
+        ("+82 (0)10 0000 0000", "mobile_phone_number"),
+        ("821000000000", "mobile_phone_number"),
+        ("tester.name+tag@example.com", "email_address"),
+    ],
+)
+def test_pii_shapes_are_found_once_and_block(workspace: Workspace, text: str, kind: str) -> None:
+    (workspace.data_roots["mine"].path / "people.csv").write_text(f"v\n{text}\n", "utf-8")
+    plan = _prepare(workspace)
+    assert plan["pii_scan"]["matches"] == {kind: 1}
+    assert plan["pii_scan"]["files_with_matches"] == ["people.csv"]
+    assert [item["code"] for item in plan["blocking"]] == ["PII_REVIEW_REQUIRED"]
+    assert ("바코드" in plan["blocking"][0]["message"]) == kind.startswith("possible_")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1767225600000",  # 밀리초 시각: 앞 여섯 자리가 날짜가 아니다
+        "0.9001011234567",  # 소수점 아래 숫자
+        "19001011234567",  # 14자리
+        "900101-9234567",
+        "2026-12-29 10:00:00",
+        "02-000-0000",  # 유선 전화는 기관 대표 번호가 많아 세지 않는다
+        "user@localhost",
+    ],
+)
+def test_other_numbers_are_not_counted_as_pii(workspace: Workspace, text: str) -> None:
+    assert _scan(workspace, f"v\n{text}\n".encode())["matches"] == {}
+
+
+@pytest.mark.parametrize("encoding", ["cp949", "utf-16"])
+def test_pii_scan_reads_korean_encodings(workspace: Workspace, encoding: str) -> None:
+    scan = _scan(workspace, "이름,번호\n홍길동,900101-1234567\n".encode(encoding))
+    assert scan["matches"] == {"resident_registration_number": 1}
+    assert (scan["scanned_file_count"], scan["not_scanned_file_count"]) == (3, 0)
+
+
+@pytest.mark.parametrize(
+    "data",
+    ["번호\n900101-1234567\n".encode("utf-16-le"), "v\n900101-1234567\n".encode("utf-16-le")],
+)
+def test_unreadable_text_is_not_reported_as_scanned(workspace: Workspace, data: bytes) -> None:
+    (workspace.data_roots["mine"].path / "people.csv").write_bytes(data)
+    plan = _prepare(workspace)
+    assert plan["pii_scan"]["scanned_file_count"] == 2
+    assert plan["pii_scan"]["not_scanned_file_count"] == 1
+    assert any("검사 안 함 1개" in item for item in plan["warnings"])
+
+
+def test_pii_found_in_a_partly_broken_file_still_blocks(workspace: Workspace) -> None:
+    scan = _scan(workspace, b"caf\xe9 au lait\n900101-1234567\n")
+    assert scan["matches"] == {"resident_registration_number": 1}
+    assert scan["not_scanned_file_count"] == 1
+
+
+def test_pii_scan_time_does_not_explode_on_long_unbroken_text() -> None:
+    # 고치기 전에는 길이의 제곱에 비례해 이 길이에서 30초가량 걸렸다. 지금은 몇 밀리초다.
+    text = "A" * 200_000
+    started = time.perf_counter()
+    assert all(not pattern.findall(text) for pattern in _PII_PATTERNS.values())
+    assert time.perf_counter() - started < 5

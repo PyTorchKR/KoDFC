@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -21,6 +22,7 @@ from kodfc import __version__
 from kodfc.analysis import profile_location
 from kodfc.errors import KODFCError
 from kodfc.fit import classify_license
+from kodfc.text_encoding import detect_text_encoding
 from kodfc.workspace import PUBLICATIONS_DIR, Workspace, write_private_json
 
 HF_LICENSES: Final[tuple[str, ...]] = (
@@ -44,10 +46,28 @@ MAX_PUBLISH_BYTES: Final[int] = 5 * 1024**3
 _SCAN_EXTENSIONS: Final[frozenset[str]] = frozenset({"csv", "tsv", "jsonl", "json", "txt", "md"})
 _SCAN_BYTES_PER_FILE: Final[int] = 5 * 1024 * 1024
 _SCAN_MAX_FILES: Final[int] = 200
+_POSSIBLE_RRN: Final[str] = "possible_resident_registration_number"
+# 하이픈 자리에 쓰이는 글자(하이픈·대시·빼기 기호)
+_DASH: Final[str] = "\\-\u2010-\u2015\u2212"
+_PHONE_SEPARATOR: Final[str] = f"[{_DASH}. \u00a0]{{0,3}}"
+# 놓치면 그대로 공개되므로 넓게 찾는다. 잘못 찾은 것은 사용자가 확인하고 넘어갈 수 있다.
 _PII_PATTERNS: Final[dict[str, re.Pattern[str]]] = {
-    "resident_registration_number": re.compile(r"(?<!\d)\d{6}-[1-4]\d{6}(?!\d)"),
-    "mobile_phone_number": re.compile(r"(?<!\d)01[016789]-?\d{3,4}-?\d{4}(?!\d)"),
-    "email_address": re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
+    # 뒤 첫 자리 1~4는 내국인, 5~8은 외국인등록번호·국내거소신고번호다.
+    "resident_registration_number": re.compile(rf"(?<!\d)\d{{6}} ?[{_DASH}] ?[1-8]\d{{6}}(?!\d)"),
+    # 구분자가 없으면 바코드·일련번호와 모양이 같다. 앞 여섯 자리가 날짜일 때만 세고 따로 알린다.
+    # 소수점 아래 숫자는 뺀다.
+    _POSSIBLE_RRN: re.compile(
+        r"(?<!\d)(?<!\d\.)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]) ?[1-8]\d{6}(?!\d)"
+    ),
+    # 010-0000-0000, 010 0000 0000, 010.0000.0000, (010)0000-0000, +82-10-0000-0000
+    "mobile_phone_number": re.compile(
+        rf"(?<!\d)(?:(?:\+|00)?82{_PHONE_SEPARATOR}(?:\(0\)|0)?|0)1[016789]\)?{_PHONE_SEPARATOR}"
+        rf"\d{{3,4}}{_PHONE_SEPARATOR}\d{{4}}(?!\d)"
+    ),
+    # 앞을 고정하지 않으면 공백 없는 긴 문자열(base64 등)에서 길이의 제곱만큼 느려진다.
+    "email_address": re.compile(
+        r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+    ),
 }
 _REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 _PLAN_ID = re.compile(r"^[0-9a-f]{16}$")
@@ -197,15 +217,16 @@ def prepare_publication(
             f"{pii['partially_scanned_file_count']}개). 사용자가 직접 확인해야 합니다."
         )
     if pii["matches"] and not pii_acknowledged:
-        blocking.append(
-            {
-                "code": "PII_REVIEW_REQUIRED",
-                "message": (
-                    "개인정보 형태의 문자열이 있습니다. 사용자가 확인·정리한 뒤 "
-                    "pii_acknowledged=true로 다시 준비해야 합니다."
-                ),
-            }
+        message = (
+            "개인정보 형태의 문자열이 있습니다. 사용자가 확인·정리한 뒤 "
+            "pii_acknowledged=true로 다시 준비해야 합니다."
         )
+        if _POSSIBLE_RRN in pii["matches"]:
+            message += (
+                f" {_POSSIBLE_RRN}는 하이픈 없는 13자리 숫자입니다. 주민등록번호인지 "
+                "바코드·일련번호인지 사용자가 확인해야 합니다."
+            )
+        blocking.append({"code": "PII_REVIEW_REQUIRED", "message": message})
     if any(name.lower() == "readme.md" for _, name, _, _ in files):
         warnings.append(
             "폴더의 README.md는 올리지 않고, 생성한 데이터셋 카드를 README.md로 올립니다."
@@ -377,12 +398,13 @@ def _scan_pii(files: list[tuple[Path, str, int, str]]) -> dict[str, Any]:
 
     counts = {name: 0 for name in _PII_PATTERNS}
     flagged: list[str] = []
+    opened = 0
     scanned = 0
     skipped = 0
     partial = 0
     for path, name, _, _ in files:
         extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-        if extension not in _SCAN_EXTENSIONS or scanned >= _SCAN_MAX_FILES:
+        if extension not in _SCAN_EXTENSIONS or opened >= _SCAN_MAX_FILES:
             skipped += 1
             continue
         try:
@@ -391,10 +413,18 @@ def _scan_pii(files: list[tuple[Path, str, int, str]]) -> dict[str, Any]:
         except OSError:
             skipped += 1
             continue
-        scanned += 1
-        if len(data) > _SCAN_BYTES_PER_FILE:
-            partial += 1
-        text = data[:_SCAN_BYTES_PER_FILE].decode("utf-8", errors="replace")
+        opened += 1
+        truncated = len(data) > _SCAN_BYTES_PER_FILE
+        data = data[:_SCAN_BYTES_PER_FILE]
+        encoding = detect_text_encoding(io.BytesIO(data), complete=not truncated)
+        text = data.decode(encoding or "utf-8", errors="replace")
+        if encoding is None or "\0" in text:
+            # 글자로 제대로 해석하지 못한 파일(BOM 없는 UTF-16, 이진 자료 등)은 찾은 것만 세고
+            # 검사한 파일로 치지 않는다.
+            skipped += 1
+        else:
+            scanned += 1
+            partial += truncated
         found = False
         for kind, pattern in _PII_PATTERNS.items():
             matches = len(pattern.findall(text))

@@ -92,6 +92,8 @@ CP949로 읽은 일본어·중국어 자료면 깨진 글자를 내용으로 해
 2. `prepare_publication`을 호출한다. `rights_confirmed`와 `pii_acknowledged`는 사용자가 직접
    확인했다고 말한 경우에만 `true`로 준다.
 3. 파일 목록, 공개 범위(기본 비공개), 카드 초안, `pii_scan`, `warnings`를 사용자에게 보여 준다.
+   `possible_resident_registration_number`는 하이픈 없는 13자리 숫자라 바코드·일련번호일 수 있다.
+   어느 쪽인지 대신 판단하지 말고 사용자에게 확인을 요청한다.
 4. 사용자가 동의하면 `publish_dataset(plan_id, confirm=true)`를 호출하고 주소를 전한다.
    계획 하나는 한 번만 올릴 수 있다. 다시 올려야 하면 2번부터 새 계획으로 동의를 다시 받는다.
 
