@@ -4,6 +4,13 @@
 
 ## 0.1.0 - 개발 중
 
+### 2026-12-29 CP949 파일
+
+- `profile_data`·`kodfc profile`·`preview_data`: CP949(EUC-KR)와 BOM이 있는 UTF-16 파일을 읽음. CP949
+  CSV의 미리보기가 경고 없이 깨진 글자로 나오고 프로파일이 이유 없이 실패하던 문제. 프로파일은
+  변환해 읽은 파일 수를 `warnings`에, 미리보기는 `encoding`에 적음. 어느 인코딩으로도 읽을 수 없는
+  파일은 `UNSUPPORTED_ENCODING`으로 거부
+
 ### 2026-12-29 작업 순서, 취약 의존성, 공개 상태 문구
 
 - `get_setup_status`: `recent_jobs`가 시작한 순서의 역순으로 나옴. 시각을 초 단위로만 비교해, 같은

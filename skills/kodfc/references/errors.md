@@ -14,6 +14,7 @@
 | `DOWNLOAD_TARGET_EXISTS` | 같은 파일이 이미 있음 | 이미 받은 자료를 그대로 사용 |
 | `INVALID_LOCATION`, `LOCATION_NOT_FOUND` | 위치가 잘못됨 | `list_workspace`의 값을 그대로 사용 |
 | `PREVIEW_NOT_ALLOWED` | 원문 미리보기가 꺼진 데이터 루트 | `profile_data` 통계만 사용 |
+| `UNSUPPORTED_ENCODING` | UTF-8·CP949·UTF-16(BOM 포함)으로 읽을 수 없는 파일 | 사용자에게 UTF-8로 다시 저장해 달라고 안내 |
 | `INVALID_PROBLEM_SPEC` | 문제 정의 형식 오류 | 오류 문구가 가리키는 필드 수정 |
 | `PUBLICATION_BLOCKED` | 계획에 막는 항목이 있음 | `blocking`을 사용자와 해결 후 다시 준비 |
 | `PUBLICATION_STALE` | 계획 이후 파일이 바뀜 | `prepare_publication` 다시 실행 |

@@ -172,3 +172,24 @@ def test_manifest_write_is_atomic_and_tolerates_broken_text(workspace: Workspace
     assert {item["path"] for item in after["files"]} == {"data.csv", "more.csv"}
     assert after["access_type"] == before["access_type"] == "api_key"
     assert [p.name for p in directory.iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_preview_reads_cp949_and_reports_the_encoding(workspace: Workspace) -> None:
+    root = workspace.data_roots["shared"].path
+    (root / "cp949.csv").write_bytes("이름,지역\n가나다,서울\n".encode("cp949"))
+    shown = preview_location(workspace, "@shared/cp949.csv")
+    assert (shown["encoding"], shown["columns"]) == ("CP949", ["이름", "지역"])
+    assert shown["rows"] == [{"이름": "가나다", "지역": "서울"}]
+
+    # 앞부분만 읽으면 글자 가운데에서 잘릴 수 있다. 어디서 잘려도 CP949로 알아본다.
+    for shift in range(12):
+        body = "a" * shift + "\n" + "가나다,서울\n" * 30_000
+        (root / "long.csv").write_bytes(("이름,지역\n" + body).encode("cp949"))
+        shown = preview_location(workspace, "@shared/long.csv")
+        assert shown["file_truncated"] is True and shown["encoding"] == "CP949"
+
+    (root / "utf8.csv").write_text("이름\n가\n", encoding="utf-8")
+    assert preview_location(workspace, "@shared/utf8.csv")["encoding"] == "UTF-8"
+    (root / "broken.csv").write_bytes(b"name\ncaf\xe9 au lait\n")
+    shown = preview_location(workspace, "@shared/broken.csv")
+    assert shown["encoding"] == "unknown" and "깨져 보일 수" in shown["note"]

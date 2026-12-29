@@ -10,7 +10,10 @@ KODFC 프로파일러는 사용자가 명시한 로컬 파일 또는 디렉터�
 - 최소 Python 3.12 (`v0.1` 목표 tested matrix: CPython 3.12·3.13, Linux·macOS)
 - JSONL, CSV, TSV, TXT
 - 단일 파일 또는 허용 루트 아래의 디렉터리
-- UTF-8 및 UTF-8 BOM 텍스트
+- UTF-8(BOM 포함), CP949(EUC-KR 포함), BOM이 있는 UTF-16 텍스트. UTF-16 BOM이 없으면 UTF-8, CP949
+  순서로 파일 끝까지 오류 없이 해석되는 것을 고릅니다. UTF-8이 아닌 파일이 있으면 `warnings`에
+  개수를 적고, 어느 것으로도 해석되지 않으면 `UNSUPPORTED_ENCODING`으로 거부합니다. 일본어
+  Shift-JIS나 중국어 GBK 파일은 CP949로 잘못 읽힐 수 있으니 먼저 UTF-8로 바꾸세요
 - 결정적 reservoir sampling
 - 형식을 구분한 SHA-256 정확 중복 신호
 - JSON, YAML, 한국어 Markdown 출력
