@@ -18,9 +18,9 @@
 |---|---|---|---|
 | 검증 | 제공처 커넥터의 실제 호출(4곳) | 차단 | 본인 인증키. [확인 절차](providers.md#실제-호출-확인-절차) |
 | 검증 | Hugging Face 실제 업로드 | 차단 | 쓰기 권한 토큰 |
-| 운영 | 원격 저장소 공개 전환, branch protection, owner 지정 | 결정 필요 | 원격은 `PyTorchKR/KoDFC`(비공개)로 올림(2026-11-25). 나머지는 D1 |
+| 운영 | 원격 저장소 branch protection, owner 지정 | 결정 필요 | 원격 `PyTorchKR/KoDFC`는 2026-11-25부터 공개 상태. 나머지는 D1 |
 | 운영 | 원격 CI 증거 기록 | 차단 | 2026-11-28에 `main`(`66c0e19`)에서 4-cell matrix와 PyTorch 예제가 처음 통과함(그 전에는 설치본 smoke test의 오프라인 설치가 의존성을 찾지 못해 실패). gate가 인정하는 `remote-ci-matrix` 기록은 사람이 PR에서 선언해야 하며 아직 없음 |
-| 운영 | Dependabot 취약점 경고 43건과 갱신 PR 검토 | 대기 | 저장소 Security 탭 |
+| 운영 | Dependabot 취약점 경고 70건과 갱신 PR 9건 정리 | 확인 대기 | 2026-12-29에 `uv.lock`을 수정 버전으로 올림. `main`에 반영한 뒤 Security 탭의 경고와 PR이 닫히는지 확인 |
 | 운영 | 평소 쓰는 MCP 서버를 작업 폴더와 분리 설치 | 대기 | `uv tool install ".[hf]"` 후 호스트 설정의 `command` 변경 |
 | 설계 | 검사할 수 없는 형식(이미지 등)이 있을 때 개인정보 점검을 경고에서 차단으로 올릴지 | 결정 필요 | 프로젝트 리드 판단 |
 | 설계 | `assess_fit` 결과의 `conclusion`(후보·확인 필요·제외) 유지 여부 | 결정 필요 | "종합 판정 없음" 원칙과의 관계 |

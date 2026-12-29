@@ -4,6 +4,18 @@
 
 ## 0.1.0 - 개발 중
 
+### 2026-12-29 작업 순서, 취약 의존성, 공개 상태 문구
+
+- `get_setup_status`: `recent_jobs`가 시작한 순서의 역순으로 나옴. 시각을 초 단위로만 비교해, 같은
+  초에 시작한 작업은 오래된 것이 먼저 나오고 10개가 넘으면 최신 작업이 빠지던 문제. CI가 가끔
+  실패하던 원인이기도 함
+- 의존성: 취약점이 알려진 버전을 `uv.lock`에서 올림(`mcp` 2.4.1, `pyjwt` 2.15.1, `cryptography`
+  51.0.1, `httpx2`·`httpcore2` 2.18.4, `filelock` 4.7.0, `opentelemetry-api` 1.46.2, `setuptools`
+  84.2.1, `pytest` 9.2.0). 개발 의존성 `pytest`의 상한을 `<10`으로 넓힘
+- 공개 카드와 HTTP `User-Agent`, `community` 출처의 주소를 `PyTorchKR`로 고침. 없는 주소
+  (`github.com/PyTorchKorea`)를 가리키던 문제
+- 문서: 저장소가 2026-11-25부터 공개 상태인 것을 README·설치 안내·기여 가이드·유지보수 정책에 반영
+
 ### 2026-11-28 실제 서버 점검 반영
 
 - `profile_data`: `report_id`를 내용 지문·위치·프로파일 옵션으로 정함. 내용이 같은 파일을 다른
